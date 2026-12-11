@@ -121,7 +121,8 @@
             </radialGradient>
           </defs>
           <ellipse cx="120" cy="120" rx="120" ry="95" fill="url(#aura)" class="bau-aura" />
-          <ellipse cx="120" cy="196" rx="92" ry="9" fill="#000" opacity=".55" />
+          <ellipse class="bau-sombra" cx="120" cy="196" rx="92" ry="9" fill="#000" opacity=".55" />
+          <g class="bau-corpo">
           <!-- boca -->
           <rect x="48" y="66" width="144" height="56" rx="6" fill="url(#goela)" />
           <path class="lingua" d="M90,113 C98,90 142,90 150,113 C140,121 100,122 90,113 Z" fill="#d1457f" />
@@ -144,9 +145,10 @@
             <rect x="174" y="40" width="10" height="64" fill="url(#ouro)" />
             <g class="olho">
               <ellipse cx="120" cy="54" rx="17" ry="12" fill="#f6efe0" stroke="#120818" stroke-width="2.5" />
-              <ellipse class="pupila" cx="120" cy="54" rx="4" ry="10" fill="#7c3aed" />
+              <g class="mira"><ellipse class="pupila" cx="120" cy="54" rx="4" ry="10" fill="#7c3aed" /></g>
               <rect class="palpebra" x="100" y="40" width="40" height="28" fill="#2d1a40" />
             </g>
+          </g>
           </g>
         </svg>
       </div>

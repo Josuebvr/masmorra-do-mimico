@@ -407,9 +407,58 @@ h2 {
 @keyframes respirar { 50% { transform: translateY(-4px); } }
 @keyframes pulsar-aura { 50% { transform: scale(1.08); opacity: .8; } }
 @keyframes piscar { 0%, 92%, 100% { transform: scaleY(0); } 95% { transform: scaleY(1); } }
-.bau:hover .bau-tampa, .bau.aberto .bau-tampa { animation: none; transform: translateY(-30px); }
-.bau:hover .lingua, .bau.aberto .lingua { transform: scaleY(1); }
-.bau:hover .pupila, .bau.aberto .pupila { transform: scaleX(.5); }
+/* corpo: respira com "squash & stretch" */
+.bau-corpo { transform-box: fill-box; transform-origin: 50% 100%; animation: respirar-corpo 3.5s ease-in-out infinite; }
+.bau-sombra { transform-box: fill-box; transform-origin: center; }
+.mira { transition: transform .18s ease-out; }
+@keyframes respirar-corpo { 50% { transform: scale(1.015, .985); } }
+
+/* hover: boca aberta e tremendo de vontade */
+.bau:hover .bau-tampa { animation: none; transform: translateY(-30px); }
+.bau:hover .lingua { transform: scaleY(1); }
+.bau:hover .pupila { transform: scaleX(.5); }
+.bau:hover .bau-corpo { animation: ansioso .18s linear infinite; }
+@keyframes ansioso { 25% { transform: rotate(-.8deg); } 75% { transform: rotate(.8deg); } }
+
+/* ações (ativadas pelo script) */
+.bau.pulo .bau-corpo { animation: pulo .75s cubic-bezier(.3, .7, .4, 1); }
+.bau.pulo .bau-sombra { animation: sombra-pulo .75s cubic-bezier(.3, .7, .4, 1); }
+.bau.pulo .bau-tampa { animation: tampa-pulo .75s cubic-bezier(.3, .7, .4, 1); }
+@keyframes pulo {
+  0%   { transform: scale(1.08, .9); }
+  30%  { transform: translateY(-26px) scale(.94, 1.08); }
+  55%  { transform: translateY(0) scale(1.1, .88); }
+  72%  { transform: scale(.97, 1.04); }
+  100% { transform: none; }
+}
+@keyframes sombra-pulo { 30% { transform: scale(.65); opacity: .25; } 55% { transform: scale(1.08); } }
+@keyframes tampa-pulo { 30% { transform: translateY(-10px); } 55% { transform: translateY(0); } }
+
+.bau.mordida .bau-tampa { animation: mordida .7s ease-in-out; }
+.bau.mordida .bau-corpo { animation: sacudir .7s ease-in-out; }
+@keyframes mordida {
+  15% { transform: translateY(-32px); }
+  32% { transform: translateY(2px); }
+  50% { transform: translateY(-24px); }
+  68% { transform: translateY(1px); }
+  100% { transform: none; }
+}
+@keyframes sacudir { 32%, 68% { transform: scale(1.05, .95); } 50% { transform: scale(.98, 1.02); } }
+
+.bau.lamber .bau-tampa { animation: entreabrir 1.6s ease-in-out; }
+.bau.lamber .lingua { animation: lambida 1.6s ease-in-out; }
+@keyframes entreabrir { 15%, 80% { transform: translateY(-26px); } 100% { transform: none; } }
+@keyframes lambida {
+  0%, 15%  { transform: scaleY(0); }
+  30%      { transform: scaleY(1.15) translateX(-6px); }
+  45%      { transform: scaleY(1) translateX(6px); }
+  60%      { transform: scaleY(1.15) translateX(-6px); }
+  80%      { transform: scaleY(1) translateX(0); }
+  100%     { transform: scaleY(0); }
+}
+
+.bau.desconfiado .palpebra { animation: semicerrar 1.6s ease-in-out; }
+@keyframes semicerrar { 20%, 80% { transform: scaleY(.45); } }
 .mimico-texto p { color: var(--texto-suave); }
 .mimico-texto strong { color: var(--ouro-claro); font-weight: 600; }
 .dica { font-style: italic; font-size: .95em; color: var(--lilas) !important; }

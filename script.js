@@ -250,12 +250,70 @@ const observador = new IntersectionObserver((entradas) => {
 }, { threshold: 0.15 });
 document.querySelectorAll(".revelar, .carta-casca").forEach((el) => observador.observe(el));
 
-/* ---------- O baú (toque no celular) ---------- */
+/* ---------- O Mímico: vida própria ---------- */
 const bau = document.querySelector(".bau");
+const mira = bau.querySelector(".mira");
+const olho = bau.querySelector(".olho ellipse");
 bau.setAttribute("tabindex", "0");
-const alternarBau = () => bau.classList.toggle("aberto");
-bau.addEventListener("click", alternarBau);
-bau.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternarBau(); } });
+
+const DURACAO = { pulo: 750, mordida: 700, lamber: 1600, desconfiado: 1600 };
+let emAcao = false;
+
+function agir(acao) {
+  if (reduzirMovimento || emAcao) return;
+  emAcao = true;
+  bau.classList.add(acao);
+  setTimeout(() => { bau.classList.remove(acao); emAcao = false; }, DURACAO[acao]);
+}
+
+// clique, toque ou Enter: ele morde
+const morder = () => agir("mordida");
+bau.addEventListener("click", morder);
+bau.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); morder(); } });
+
+// olho segue o cursor
+let ultimoMovimento = 0;
+function mirar(x, y) { mira.style.transform = `translate(${x}px, ${y}px)`; }
+if (!reduzirMovimento) {
+  window.addEventListener("pointermove", (e) => {
+    const r = olho.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    const dist = Math.hypot(dx, dy) || 1;
+    const forca = Math.min(1, dist / 250);
+    mirar((dx / dist) * 9 * forca, (dy / dist) * 3 * forca);
+    ultimoMovimento = Date.now();
+  });
+}
+
+// rotina: de tempos em tempos ele faz alguma coisa sozinho
+const rotina = [
+  ["pulo", 3], ["mordida", 2], ["lamber", 2], ["desconfiado", 1], ["olhar", 2],
+];
+function sortear() {
+  const total = rotina.reduce((s, [, peso]) => s + peso, 0);
+  let n = Math.random() * total;
+  return rotina.find(([, peso]) => (n -= peso) < 0)[0];
+}
+function olharEmVolta() {
+  if (Date.now() - ultimoMovimento < 2000) return; // quem manda é o cursor
+  mirar(-9, 1);
+  setTimeout(() => mirar(9, 1), 600);
+  setTimeout(() => mirar(0, 0), 1200);
+}
+
+let bauVisivel = false;
+new IntersectionObserver(([e]) => { bauVisivel = e.isIntersecting; }).observe(bau);
+
+(function viver() {
+  setTimeout(() => {
+    if (bauVisivel && !bau.matches(":hover") && !document.hidden) {
+      const acao = sortear();
+      acao === "olhar" ? olharEmVolta() : agir(acao);
+    }
+    viver();
+  }, 2200 + Math.random() * 2800);
+})();
 
 /* ---------- Luz do cursor ---------- */
 if (ponteiroFino && !reduzirMovimento) {
