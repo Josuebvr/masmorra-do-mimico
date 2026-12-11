@@ -118,8 +118,27 @@ function mostrarMensagem(texto, duracao = 3200) {
      - carta.classList.add("tremer")    → faz a carta tremer (remova no fim: evento "animationend")
      - portal.nome / portal.tipo        → dados da carta clicada
 */
+const FALAS_DO_MIMICO = [
+  (p) => `“${p.nome}” ainda está acorrentado, aventureiro… volte em breve.`,
+  (p) => `O selo de ${p.tipo.split("— ")[1]} resiste. Ainda não é hora.`,
+  () => "O Mímico ri baixinho: “Insistência não abre correntes… ainda.”",
+  () => "Siga os Sinais da Masmorra para saber quando este portal abrir.",
+];
+let falaAtual = 0;
+
 function aoTocarPortalSelado(portal, carta) {
-  // TODO(human): decida o que acontece quando alguém tenta abrir um portal selado.
+  // Cada clique traz uma fala diferente, em rodízio.
+  mostrarMensagem(FALAS_DO_MIMICO[falaAtual](portal));
+  falaAtual = (falaAtual + 1) % FALAS_DO_MIMICO.length;
+
+  // Treme, mas só se não estiver tremendo (cliques seguidos não empilham).
+  if (reduzirMovimento || carta.classList.contains("tremer")) return;
+  carta.classList.add("tremer");
+  carta.addEventListener("animationend", function fim(e) {
+    if (e.target !== carta) return; // ignora animações dos filhos (selo, ícone)
+    carta.classList.remove("tremer");
+    carta.removeEventListener("animationend", fim);
+  });
 }
 
 /* ---------- Montar as cartas ---------- */
