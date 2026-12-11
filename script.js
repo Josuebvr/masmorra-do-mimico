@@ -10,7 +10,7 @@
 const PORTAIS = [
   {
     nome: "Comunidade",
-    custo: ["✦", "✦"],
+    custo: 2,
     tipo: "Conversa e grupos",
     icone: "taverna",
     texto: "Converse com outros membros, encontre gente para jogar e participe das discussões.",
@@ -20,7 +20,7 @@ const PORTAIS = [
   },
   {
     nome: "Eventos",
-    custo: ["☾", "✦"],
+    custo: 2,
     tipo: "Agenda",
     icone: "eventos",
     texto: "Lives, mesas de RPG abertas e encontros da comunidade.",
@@ -30,7 +30,7 @@ const PORTAIS = [
   },
   {
     nome: "Vídeos",
-    custo: ["✦", "✦", "✦"],
+    custo: 3,
     tipo: "Assista",
     icone: "videos",
     texto: "Gameplays, análises e outros vídeos sobre RPG, games e cultura pop.",
@@ -40,7 +40,7 @@ const PORTAIS = [
   },
   {
     nome: "Podcasts",
-    custo: ["☾"],
+    custo: 1,
     tipo: "Ouça",
     icone: "podcasts",
     texto: "Episódios com conversas e debates sobre o mundo nerd.",
@@ -50,7 +50,7 @@ const PORTAIS = [
   },
   {
     nome: "Blog",
-    custo: ["✦", "☾"],
+    custo: 2,
     tipo: "Leia",
     icone: "grimorio",
     texto: "Textos, guias, resenhas e notícias.",
@@ -60,7 +60,7 @@ const PORTAIS = [
   },
   {
     nome: "Loja",
-    custo: ["◆", "◆"],
+    custo: 2,
     ouro: true,
     mitica: true,
     tipo: "Produtos",
@@ -151,7 +151,7 @@ function montarCarta(portal, i) {
     carta.setAttribute("aria-label", `${portal.nome}: disponível em breve.`);
   }
 
-  const custo = portal.custo.map((s) => `<i class="${portal.ouro ? "ouro" : ""}">${s}</i>`).join("");
+  const custo = `<i class="${portal.ouro ? "ouro" : ""}"></i>`.repeat(portal.custo);
   const numero = String(i + 1).padStart(3, "0");
   const total = String(PORTAIS.length).padStart(3, "0");
 
