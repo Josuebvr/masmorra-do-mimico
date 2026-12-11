@@ -9,69 +9,63 @@
    ---------------------------------------------------------- */
 const PORTAIS = [
   {
-    nome: "A Taverna",
+    nome: "Comunidade",
     custo: ["✦", "✦"],
-    tipo: "Portal — Comunidade",
+    tipo: "Conversa e grupos",
     icone: "taverna",
-    texto: "Reúna seu grupo. Converse, troque ideias e encontre parceiros de mesa.",
-    sabor: "“Toda grande aventura começa numa mesa de taverna.”",
+    texto: "Converse com outros membros, encontre gente para jogar e participe das discussões.",
     poder: "∞/∞",
     cores: ["#5b21b6", "#2e1065", "#a78bfa"],
     link: null,
   },
   {
-    nome: "Convocação",
+    nome: "Eventos",
     custo: ["☾", "✦"],
-    tipo: "Portal — Eventos",
+    tipo: "Agenda",
     icone: "eventos",
-    texto: "Sessões ao vivo, mesas abertas e encontros da comunidade.",
-    sabor: "“Quando a lua roxa nasce, os aventureiros se reúnem.”",
+    texto: "Lives, mesas de RPG abertas e encontros da comunidade.",
     poder: "3/4",
     cores: ["#7e22ce", "#3b0764", "#e879f9"],
     link: null,
   },
   {
-    nome: "Espelho Arcano",
+    nome: "Vídeos",
     custo: ["✦", "✦", "✦"],
-    tipo: "Portal — Vídeos",
+    tipo: "Assista",
     icone: "videos",
-    texto: "Assista às crônicas em vídeo: análises, partidas e histórias da masmorra.",
-    sabor: "“Olhe fundo no espelho. Ele olha de volta.”",
+    texto: "Gameplays, análises e outros vídeos sobre RPG, games e cultura pop.",
     poder: "5/3",
     cores: ["#4338ca", "#1e1b4b", "#818cf8"],
     link: null,
   },
   {
-    nome: "Ecos da Masmorra",
+    nome: "Podcasts",
     custo: ["☾"],
-    tipo: "Portal — Podcasts",
+    tipo: "Ouça",
     icone: "podcasts",
-    texto: "Ouça conversas, causos e debates nerds direto das profundezas.",
-    sabor: "“Nas paredes de pedra, toda voz vira lenda.”",
+    texto: "Episódios com conversas e debates sobre o mundo nerd.",
     poder: "2/5",
     cores: ["#6d28d9", "#2e1065", "#c4b5fd"],
     link: null,
   },
   {
-    nome: "O Grimório",
+    nome: "Blog",
     custo: ["✦", "☾"],
-    tipo: "Portal — Crônicas",
+    tipo: "Leia",
     icone: "grimorio",
-    texto: "Textos, guias, resenhas e segredos anotados à luz de velas.",
-    sabor: "“Algumas páginas só se revelam a quem sabe ler.”",
+    texto: "Textos, guias, resenhas e notícias.",
     poder: "1/6",
     cores: ["#86198f", "#3b0a3f", "#f0abfc"],
     link: null,
   },
   {
-    nome: "Tesouro do Mímico",
+    nome: "Loja",
     custo: ["◆", "◆"],
     ouro: true,
     mitica: true,
-    tipo: "Portal Lendário — Loja",
+    tipo: "Produtos",
     icone: "tesouro",
-    texto: "Itens raros para aventureiros dignos. Cuidado onde coloca a mão.",
-    sabor: "“Nem todo baú guarda tesouro… mas este guarda.”",
+    texto: "Produtos oficiais da Masmorra do Mímico.",
     poder: "7/7",
     cores: ["#92400e", "#2e1065", "#fcd34d"],
     link: null,
@@ -118,18 +112,8 @@ function mostrarMensagem(texto, duracao = 3200) {
      - carta.classList.add("tremer")    → faz a carta tremer (remova no fim: evento "animationend")
      - portal.nome / portal.tipo        → dados da carta clicada
 */
-const FALAS_DO_MIMICO = [
-  (p) => `“${p.nome}” ainda está acorrentado, aventureiro… volte em breve.`,
-  (p) => `O selo de ${p.tipo.split("— ")[1]} resiste. Ainda não é hora.`,
-  () => "O Mímico ri baixinho: “Insistência não abre correntes… ainda.”",
-  () => "Siga os Sinais da Masmorra para saber quando este portal abrir.",
-];
-let falaAtual = 0;
-
 function aoTocarPortalSelado(portal, carta) {
-  // Cada clique traz uma fala diferente, em rodízio.
-  mostrarMensagem(FALAS_DO_MIMICO[falaAtual](portal));
-  falaAtual = (falaAtual + 1) % FALAS_DO_MIMICO.length;
+  mostrarMensagem(`${portal.nome} ainda não está disponível. Acompanhe as redes para saber quando lançar.`);
 
   // Treme, mas só se não estiver tremendo (cliques seguidos não empilham).
   if (reduzirMovimento || carta.classList.contains("tremer")) return;
@@ -161,10 +145,10 @@ function montarCarta(portal, i) {
   if (aberta) {
     carta.href = portal.link;
     if (/^https?:/.test(portal.link)) { carta.target = "_blank"; carta.rel = "noopener"; }
-    carta.setAttribute("aria-label", `${portal.nome} — ${portal.tipo}`);
+    carta.setAttribute("aria-label", portal.nome);
   } else {
     carta.type = "button";
-    carta.setAttribute("aria-label", `${portal.nome} — ${portal.tipo}. Selado, em breve.`);
+    carta.setAttribute("aria-label", `${portal.nome}: disponível em breve.`);
   }
 
   const custo = portal.custo.map((s) => `<i class="${portal.ouro ? "ouro" : ""}">${s}</i>`).join("");
@@ -178,7 +162,7 @@ function montarCarta(portal, i) {
       <div class="placa"><span class="carta-tipo">${portal.tipo}</span><span class="raridade ${portal.mitica ? "mitica" : ""}" aria-hidden="true"></span></div>
       <div class="carta-texto">
         <p>${portal.texto}</p>
-        <p class="carta-sabor">${portal.sabor}</p>
+        <p class="carta-sabor">${aberta ? "Acessar →" : "Disponível em breve"}</p>
       </div>
       <span class="carta-poder" aria-hidden="true">${portal.poder}</span>
       <span class="carta-rodape" aria-hidden="true">MdM · ${numero}/${total}</span>
