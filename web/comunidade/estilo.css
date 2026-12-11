@@ -275,16 +275,46 @@ a { color: var(--lilas); }
   line-height: 18px;
   text-align: center;
 }
-.sala-breve {
-  font-size: .65rem;
-  font-weight: 600;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  color: var(--texto-3);
-  border: 1px solid var(--linha);
-  border-radius: 4px;
-  padding: 0 4px;
+/* Quem está em cada sala de voz */
+.voz-participante {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 1px 0 1px 1.6rem;
+  padding: .25rem .5rem;
+  border-radius: 6px;
+  color: var(--texto-2);
+  font-size: .88rem;
 }
+.voz-participante .avatar {
+  width: 24px;
+  height: 24px;
+  font-size: .7rem;
+  transition: box-shadow .12s;
+}
+.voz-participante.falando { color: var(--texto); }
+.voz-participante.falando .avatar { box-shadow: 0 0 0 2px var(--fundo-1), 0 0 0 4px var(--verde); }
+.voz-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Painel da chamada (acima do usuário) */
+.painel-voz {
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+  padding: .5rem .5rem .5rem .75rem;
+  border-top: 1px solid var(--linha);
+  background: #0d0816;
+}
+.pv-info { flex: 1; min-width: 0; line-height: 1.25; }
+.pv-status { font-size: .8rem; font-weight: 700; color: var(--verde); }
+.pv-status[data-estado="conectando"] { color: var(--ouro); }
+.pv-status[data-estado="ruim"] { color: var(--perigo); }
+.pv-sala { font-size: .75rem; color: var(--texto-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.painel-voz .ic-desligado { display: none; }
+.painel-voz [aria-pressed="true"] { color: var(--perigo); }
+.painel-voz [aria-pressed="true"] .ic-ligado { display: none; }
+.painel-voz [aria-pressed="true"] .ic-desligado { display: block; }
+.pv-sair:hover { background: #7f1d1d; color: #fff; }
 
 /* Painel do usuário */
 .eu {

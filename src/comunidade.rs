@@ -7,10 +7,14 @@
 //!
 //! Protocolo (JSON com o campo `tipo`):
 //! - Navegador -> servidor: `autenticar` (primeira mensagem), `enviar`, `historico`,
-//!   `digitando`, `criar_sala`, `apagar`. O texto `ping` é respondido com `pong`
-//!   pela própria Cloudflare, sem acordar o objeto.
+//!   `digitando`, `criar_sala`, `apagar`, `entrar_voz`, `sair_voz`, `sinal`.
+//!   O texto `ping` é respondido com `pong` pela própria Cloudflare, sem acordar o objeto.
 //! - Servidor -> navegador: `pronto`, `mensagem`, `historico`, `presenca`, `membro`,
-//!   `sala`, `apagada`, `digitando`, `erro`.
+//!   `sala`, `apagada`, `digitando`, `voz_entrou`, `voz_estado`, `sinal`, `erro`.
+//!
+//! Voz: o áudio NÃO passa pelo servidor. Ele vai direto de navegador para navegador
+//! (WebRTC). O servidor só faz a "apresentação": repassa as ofertas, respostas e
+//! endereços (`sinal`) entre quem está na mesma sala de voz.
 
 use std::{
     cell::RefCell,
@@ -27,6 +31,9 @@ const MENSAGENS_POR_PAGINA: i64 = 50;
 /// Maior inteiro que o JavaScript representa sem perder precisão.
 const MAIOR_ID: i64 = 9_007_199_254_740_991;
 const TAMANHO_MAXIMO_PEDIDO: usize = 16 * 1024;
+/// Com áudio de navegador para navegador, cada pessoa envia o próprio som para
+/// todas as outras. Acima de ~8 pessoas, a internet de quem está na sala não aguenta.
+const LIMITE_VOZ: usize = 8;
 
 /// Salas criadas na primeira vez: (nome, tipo, categoria, tópico).
 const SALAS_INICIAIS: &[(&str, &str, &str, &str)] = &[
@@ -44,6 +51,18 @@ const SALAS_INICIAIS: &[(&str, &str, &str, &str)] = &[
 struct Anexo {
     nome: String,
     admin: bool,
+    /// Identifica esta conexão (a mesma pessoa pode ter várias abas abertas).
+    #[serde(default)]
+    conexao: String,
+    /// Sala de voz em que esta conexão está, se estiver em alguma.
+    #[serde(default)]
+    voz: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct Participante {
+    conexao: String,
+    nome: String,
 }
 
 #[derive(Serialize)]
@@ -114,6 +133,10 @@ enum Pedido {
     Digitando { sala: i64 },
     CriarSala { nome: String },
     Apagar { sala: i64, id: i64 },
+    EntrarVoz { sala: i64 },
+    SairVoz,
+    /// Mensagem do WebRTC (oferta, resposta ou endereço) para outra conexão da sala.
+    Sinal { para: String, dados: Value },
 }
 
 fn agora() -> i64 {
@@ -345,15 +368,23 @@ impl Comunidade {
         };
 
         let ja_estava_online = self.online(None).contains(&membro.nome);
-        ws.serialize_attachment(Anexo { nome: membro.nome.clone(), admin: membro.admin })?;
+        let conexao = seguranca::novo_token()[..16].to_string();
+        ws.serialize_attachment(Anexo {
+            nome: membro.nome.clone(),
+            admin: membro.admin,
+            conexao: conexao.clone(),
+            voz: None,
+        })?;
 
         ws.send_with_str(
             json!({
                 "tipo": "pronto",
                 "usuario": &membro,
+                "conexao": conexao,
                 "salas": self.salas()?,
                 "membros": self.membros()?,
                 "online": self.online(None),
+                "voz": self.voz_de_todas(),
             })
             .to_string(),
         )?;
@@ -371,6 +402,44 @@ impl Comunidade {
         if !self.online(Some(ws)).contains(&eu.nome) {
             self.anunciar(&json!({ "tipo": "presenca", "nome": eu.nome, "online": false }));
         }
+        if let Some(sala) = eu.voz {
+            self.anunciar_voz(sala, Some(ws));
+        }
+    }
+
+    // ---------- voz ----------
+
+    /// Quem está na sala de voz (opcionalmente ignorando uma conexão que está saindo).
+    fn participantes(&self, sala: i64, ignorar: Option<&WebSocket>) -> Vec<Participante> {
+        self.state
+            .get_websockets()
+            .into_iter()
+            .filter(|ws| Some(ws) != ignorar)
+            .filter_map(|ws| ws.deserialize_attachment::<Anexo>().ok().flatten())
+            .filter(|a| a.voz == Some(sala))
+            .map(|a| Participante { conexao: a.conexao, nome: a.nome })
+            .collect()
+    }
+
+    /// Sala de voz -> participantes, para quem acabou de entrar ver quem está em cada uma.
+    fn voz_de_todas(&self) -> HashMap<i64, Vec<Participante>> {
+        let mut salas: HashMap<i64, Vec<Participante>> = HashMap::new();
+        for ws in self.state.get_websockets() {
+            if let Ok(Some(a)) = ws.deserialize_attachment::<Anexo>() {
+                if let Some(sala) = a.voz {
+                    salas.entry(sala).or_default().push(Participante { conexao: a.conexao, nome: a.nome });
+                }
+            }
+        }
+        salas
+    }
+
+    fn anunciar_voz(&self, sala: i64, ignorar: Option<&WebSocket>) {
+        self.anunciar(&json!({
+            "tipo": "voz_estado",
+            "sala": sala,
+            "participantes": self.participantes(sala, ignorar),
+        }));
     }
 
     /// Nomes de quem tem pelo menos uma conexão autenticada.
@@ -509,6 +578,58 @@ impl Comunidade {
                 }
                 self.sql.exec("DELETE FROM mensagens WHERE id = ?", vec![id.into()])?;
                 self.anunciar(&json!({ "tipo": "apagada", "sala": sala, "id": id }));
+            }
+
+            Pedido::EntrarVoz { sala } => {
+                let Some(s) = self.sala(sala)? else {
+                    return responder("sala_inexistente");
+                };
+                if s.tipo != "voz" {
+                    return responder("sala_de_texto");
+                }
+                // Quem já está lá (sem contar esta conexão, caso esteja trocando de sala).
+                let presentes = self.participantes(sala, Some(ws));
+                if presentes.len() >= LIMITE_VOZ {
+                    return responder("sala_cheia");
+                }
+                let sala_anterior = eu.voz;
+                ws.serialize_attachment(Anexo { voz: Some(sala), ..eu.clone() })?;
+
+                // Quem chega é quem "liga" para os que já estão: assim duas pessoas
+                // nunca ligam uma para a outra ao mesmo tempo.
+                ws.send_with_str(
+                    json!({ "tipo": "voz_entrou", "sala": sala, "conexao": eu.conexao, "participantes": presentes })
+                        .to_string(),
+                )?;
+                if let Some(anterior) = sala_anterior.filter(|a| *a != sala) {
+                    self.anunciar_voz(anterior, None);
+                }
+                self.anunciar_voz(sala, None);
+            }
+
+            Pedido::SairVoz => {
+                if let Some(sala) = eu.voz {
+                    ws.serialize_attachment(Anexo { voz: None, ..eu.clone() })?;
+                    self.anunciar_voz(sala, None);
+                }
+            }
+
+            Pedido::Sinal { para, dados } => {
+                let Some(sala) = eu.voz else {
+                    return Ok(());
+                };
+                // Só repassa para alguém que está na MESMA sala de voz.
+                let destino = self.state.get_websockets().into_iter().find(|outro| {
+                    matches!(
+                        outro.deserialize_attachment::<Anexo>(),
+                        Ok(Some(a)) if a.conexao == para && a.voz == Some(sala)
+                    )
+                });
+                if let Some(destino) = destino {
+                    let _ = destino.send_with_str(
+                        json!({ "tipo": "sinal", "de": eu.conexao, "nome": eu.nome, "dados": dados }).to_string(),
+                    );
+                }
             }
         }
         Ok(())

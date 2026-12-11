@@ -13,6 +13,8 @@ const ERROS = {
   sem_permissao: "Você não tem permissão para isso.",
   nome_sala_invalido: "Use de 2 a 24 letras, números ou hífens no nome da sala.",
   pedido_invalido: "Algo deu errado. Recarregue a página.",
+  sala_de_texto: "Essa é uma sala de texto.",
+  sala_cheia: "Essa sala de voz está cheia (máximo de 8 pessoas).",
 };
 const AGRUPAR_MS = 5 * 60 * 1000;
 
@@ -179,6 +181,7 @@ async function sair() {
   const token = estado.token;
   estado.token = null;
   localStorage.removeItem("mdm-token");
+  encerrarVoz();
   estado.ws?.close();
   estado.ws = null;
   if (token) {
@@ -229,6 +232,9 @@ function tratarEvento(ev) {
       estado.mensagens.clear();
       estado.completas.clear();
       estado.carregando.clear();
+      voz.conexao = ev.conexao;
+      voz.participantes = new Map(Object.entries(ev.voz || {}).map(([sala, lista]) => [Number(sala), lista]));
+      reconectarVoz();
       renderEu();
       renderMembros();
       const existe = estado.salas.some((s) => s.id === estado.salaAtual);
@@ -288,6 +294,18 @@ function tratarEvento(ev) {
       if (ev.nome !== estado.usuario?.nome) marcarDigitando(ev.sala, ev.nome);
       break;
 
+    case "voz_entrou":
+      vozEntrou(ev);
+      break;
+
+    case "voz_estado":
+      vozEstado(ev);
+      break;
+
+    case "sinal":
+      tratarSinal(ev);
+      break;
+
     case "erro":
       if (ev.codigo === "sessao_invalida") {
         avisar(ERROS.sessao_invalida);
@@ -309,7 +327,7 @@ function selecionarSala(id, { focar = true } = {}) {
   const sala = estado.salas.find((s) => s.id === id);
   if (!sala) return;
   if (sala.tipo === "voz") {
-    avisar("As salas de voz chegam na próxima fase.");
+    entrarVoz(sala.id);
     return;
   }
   estado.salaAtual = id;
@@ -359,21 +377,34 @@ function renderSalas() {
       const botao = criar("button", "sala");
       botao.type = "button";
       const naoLidas = estado.naoLidas.get(s.id) || 0;
-      if (s.id === estado.salaAtual) {
+      const ehVoz = s.tipo === "voz";
+      if (!ehVoz && s.id === estado.salaAtual) {
         botao.classList.add("atual");
         botao.setAttribute("aria-current", "page");
       }
+      if (ehVoz && s.id === voz.sala) botao.classList.add("atual");
       if (naoLidas) botao.classList.add("nao-lida");
 
       const icone = criar("span", "sala-icone");
-      if (s.tipo === "voz") icone.innerHTML = ICONE_VOZ;
+      if (ehVoz) icone.innerHTML = ICONE_VOZ;
       else icone.textContent = "#";
       botao.append(icone, criar("span", "sala-nome", s.nome));
-      if (s.tipo === "voz") botao.append(criar("span", "sala-breve", "em breve"));
       if (naoLidas) botao.append(criar("span", "sala-contador", naoLidas > 99 ? "99+" : String(naoLidas)));
+      if (ehVoz) botao.title = s.id === voz.sala ? "Você está nesta sala" : "Entrar na sala de voz";
 
       botao.addEventListener("click", () => selecionarSala(s.id));
       frag.append(botao);
+
+      // Quem está na sala de voz aparece logo abaixo dela, como no Discord.
+      if (ehVoz) {
+        for (const p of voz.participantes.get(s.id) || []) {
+          const linha = criar("div", "voz-participante");
+          linha.dataset.voz = p.conexao;
+          if (voz.falando.has(p.conexao)) linha.classList.add("falando");
+          linha.append(avatar(p.nome, true), criar("span", "voz-nome", p.nome));
+          frag.append(linha);
+        }
+      }
     }
   }
   caixa.replaceChildren(frag);
@@ -571,6 +602,274 @@ $("#compositor").addEventListener("submit", (e) => {
   campo.value = "";
   ajustarAltura();
 });
+
+/* ---------- Salas de voz (WebRTC) ----------
+   O áudio vai direto de navegador para navegador. O servidor só repassa os
+   "sinais" (oferta, resposta e endereços) para cada par se encontrar.
+   Quem entra na sala liga para quem já está lá. */
+
+// Servidores STUN: ajudam cada navegador a descobrir o próprio endereço na internet.
+const SERVIDORES_ICE = [
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:stun.l.google.com:19302" },
+];
+const LIMIAR_FALA = 0.02; // volume a partir do qual consideramos que a pessoa está falando
+const SEGURAR_FALA_MS = 350; // evita o indicador piscar entre uma palavra e outra
+
+const voz = {
+  conexao: null, // id desta aba no servidor
+  sala: null, // sala de voz em que estou
+  quererSala: null, // sala para voltar se a conexão cair
+  microfone: null, // MediaStream do microfone
+  mudo: false,
+  surdo: false,
+  pares: new Map(), // conexao -> { pc, nome, audio, pendentes }
+  participantes: new Map(), // sala -> [{ conexao, nome }]
+  medidores: new Map(), // conexao -> { analisador, dados, ultimaFala }
+  falando: new Set(),
+  contexto: null,
+  laco: null,
+};
+
+async function entrarVoz(id) {
+  if (voz.sala === id) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    avisar("Seu navegador não permite chamadas de voz.");
+    return;
+  }
+  if (!voz.microfone) {
+    try {
+      voz.microfone = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch {
+      avisar("Não consegui acessar seu microfone. Libere a permissão no navegador e tente de novo.");
+      return;
+    }
+  }
+  fecharPares();
+  aplicarMudo();
+  voz.quererSala = id;
+  enviar({ tipo: "entrar_voz", sala: id });
+}
+
+function sairVoz() {
+  enviar({ tipo: "sair_voz" });
+  encerrarVoz();
+}
+
+/** Desliga tudo do lado de cá: conexões, microfone e medidores. */
+function encerrarVoz() {
+  fecharPares();
+  voz.microfone?.getTracks().forEach((t) => t.stop());
+  voz.microfone = null;
+  for (const chave of [...voz.medidores.keys()]) pararMedidor(chave);
+  voz.sala = null;
+  voz.quererSala = null;
+  renderPainelVoz();
+  renderSalas();
+}
+
+/** Depois de uma queda, a conexão nova ainda não está na sala: entra de novo. */
+function reconectarVoz() {
+  const sala = voz.quererSala;
+  fecharPares();
+  voz.sala = null;
+  if (sala != null && voz.microfone) {
+    medir(voz.conexao, voz.microfone);
+    enviar({ tipo: "entrar_voz", sala });
+  }
+}
+
+function vozEntrou(ev) {
+  voz.sala = ev.sala;
+  voz.quererSala = ev.sala;
+  medir(voz.conexao, voz.microfone);
+  for (const p of ev.participantes) criarPar(p, true);
+  renderPainelVoz();
+  renderSalas();
+}
+
+function vozEstado(ev) {
+  voz.participantes.set(ev.sala, ev.participantes);
+  if (ev.sala === voz.sala) {
+    const presentes = new Set(ev.participantes.map((p) => p.conexao));
+    for (const conexao of [...voz.pares.keys()]) if (!presentes.has(conexao)) fecharPar(conexao);
+  }
+  renderSalas();
+  renderPainelVoz();
+}
+
+function criarPar(p, iniciar) {
+  const existente = voz.pares.get(p.conexao);
+  if (existente) return existente;
+
+  const pc = new RTCPeerConnection({ iceServers: SERVIDORES_ICE });
+  const audio = new Audio();
+  audio.autoplay = true;
+  const par = { pc, nome: p.nome, audio, pendentes: [] };
+  voz.pares.set(p.conexao, par);
+
+  voz.microfone.getTracks().forEach((t) => pc.addTrack(t, voz.microfone));
+  pc.addEventListener("icecandidate", (e) => {
+    if (e.candidate) enviar({ tipo: "sinal", para: p.conexao, dados: { candidato: e.candidate } });
+  });
+  pc.addEventListener("track", (e) => {
+    audio.srcObject = e.streams[0];
+    audio.muted = voz.surdo;
+    audio.play().catch(() => {});
+    medir(p.conexao, e.streams[0]);
+  });
+  pc.addEventListener("connectionstatechange", () => {
+    if (pc.connectionState === "failed") pc.restartIce();
+    renderPainelVoz();
+  });
+
+  if (iniciar) {
+    (async () => {
+      try {
+        await pc.setLocalDescription(await pc.createOffer());
+        enviar({ tipo: "sinal", para: p.conexao, dados: { descricao: pc.localDescription } });
+      } catch (erro) {
+        console.warn("Não consegui iniciar a chamada", erro);
+      }
+    })();
+  }
+  return par;
+}
+
+async function tratarSinal(ev) {
+  if (voz.sala == null || !voz.microfone) return;
+  const { descricao, candidato } = ev.dados || {};
+  let par = voz.pares.get(ev.de);
+  if (!par) {
+    if (descricao?.type !== "offer") return;
+    par = criarPar({ conexao: ev.de, nome: ev.nome }, false);
+  }
+  const pc = par.pc;
+  try {
+    if (descricao) {
+      await pc.setRemoteDescription(descricao);
+      // Endereços que chegaram antes da oferta ficam guardados até aqui.
+      for (const c of par.pendentes.splice(0)) await pc.addIceCandidate(c);
+      if (descricao.type === "offer") {
+        await pc.setLocalDescription(await pc.createAnswer());
+        enviar({ tipo: "sinal", para: ev.de, dados: { descricao: pc.localDescription } });
+      }
+    } else if (candidato) {
+      if (pc.remoteDescription) await pc.addIceCandidate(candidato);
+      else par.pendentes.push(candidato);
+    }
+  } catch (erro) {
+    console.warn("Erro na negociação de voz", erro);
+  }
+}
+
+function fecharPar(conexao) {
+  const par = voz.pares.get(conexao);
+  if (!par) return;
+  par.pc.close();
+  par.audio.srcObject = null;
+  voz.pares.delete(conexao);
+  pararMedidor(conexao);
+}
+
+function fecharPares() {
+  for (const conexao of [...voz.pares.keys()]) fecharPar(conexao);
+}
+
+function aplicarMudo() {
+  const mudo = voz.mudo || voz.surdo;
+  voz.microfone?.getAudioTracks().forEach((t) => (t.enabled = !mudo));
+  for (const par of voz.pares.values()) par.audio.muted = voz.surdo;
+  const botaoMudo = $("#pv-mudo");
+  botaoMudo.setAttribute("aria-pressed", String(mudo));
+  botaoMudo.setAttribute("aria-label", mudo ? "Ligar microfone" : "Desligar microfone");
+  botaoMudo.title = botaoMudo.getAttribute("aria-label");
+  const botaoSurdo = $("#pv-surdo");
+  botaoSurdo.setAttribute("aria-pressed", String(voz.surdo));
+  botaoSurdo.setAttribute("aria-label", voz.surdo ? "Ligar o som da sala" : "Desligar o som da sala");
+  botaoSurdo.title = botaoSurdo.getAttribute("aria-label");
+}
+
+$("#pv-mudo").addEventListener("click", () => {
+  if (voz.surdo) voz.surdo = false; // como no Discord: ligar o microfone também liga o som
+  voz.mudo = !voz.mudo;
+  aplicarMudo();
+});
+$("#pv-surdo").addEventListener("click", () => {
+  voz.surdo = !voz.surdo;
+  aplicarMudo();
+});
+$("#pv-sair").addEventListener("click", sairVoz);
+
+function renderPainelVoz() {
+  const painel = $("#painel-voz");
+  painel.hidden = voz.sala == null;
+  if (voz.sala == null) return;
+  const sala = estado.salas.find((s) => s.id === voz.sala);
+  $("#pv-sala").textContent = sala ? sala.nome : "";
+  const estados = [...voz.pares.values()].map((p) => p.pc.connectionState);
+  const status = $("#pv-status");
+  if (estados.some((e) => e === "failed")) {
+    status.textContent = "Problema na conexão";
+    status.dataset.estado = "ruim";
+  } else if (estados.some((e) => e === "new" || e === "connecting")) {
+    status.textContent = "Conectando…";
+    status.dataset.estado = "conectando";
+  } else {
+    status.textContent = "Voz conectada";
+    status.dataset.estado = "ok";
+  }
+}
+
+/* Medidor de volume: acende o contorno verde de quem está falando. */
+
+function medir(chave, stream) {
+  if (!chave || !stream || voz.medidores.has(chave)) return;
+  voz.contexto ??= new AudioContext();
+  if (voz.contexto.state === "suspended") voz.contexto.resume();
+  const fonte = voz.contexto.createMediaStreamSource(stream);
+  const analisador = voz.contexto.createAnalyser();
+  analisador.fftSize = 512;
+  fonte.connect(analisador);
+  voz.medidores.set(chave, { fonte, analisador, dados: new Uint8Array(analisador.fftSize), nivel: 0, ultimaFala: 0 });
+  // setInterval (e não requestAnimationFrame) para continuar medindo com a aba em segundo plano.
+  voz.laco ??= setInterval(atualizarNiveis, 100);
+}
+
+function pararMedidor(chave) {
+  const m = voz.medidores.get(chave);
+  if (!m) return;
+  m.fonte.disconnect();
+  voz.medidores.delete(chave);
+  voz.falando.delete(chave);
+  if (!voz.medidores.size) {
+    clearInterval(voz.laco);
+    voz.laco = null;
+  }
+}
+
+function atualizarNiveis() {
+  const agora = Date.now();
+  for (const [chave, m] of voz.medidores) {
+    m.analisador.getByteTimeDomainData(m.dados);
+    let soma = 0;
+    for (const v of m.dados) {
+      const x = (v - 128) / 128;
+      soma += x * x;
+    }
+    m.nivel = Math.sqrt(soma / m.dados.length);
+    const silenciado = chave === voz.conexao && (voz.mudo || voz.surdo);
+    if (m.nivel > LIMIAR_FALA && !silenciado) m.ultimaFala = agora;
+    const falando = agora - m.ultimaFala < SEGURAR_FALA_MS;
+    if (falando !== voz.falando.has(chave)) {
+      if (falando) voz.falando.add(chave);
+      else voz.falando.delete(chave);
+      document.querySelectorAll(`[data-voz="${chave}"]`).forEach((el) => el.classList.toggle("falando", falando));
+    }
+  }
+}
 
 /* ---------- Membros e painel do usuário ---------- */
 
