@@ -1,0 +1,649 @@
+"use strict";
+
+/* Comunidade · Masmorra do Mímico
+   Fala com o servidor Rust por HTTP (entrar/criar conta) e WebSocket (todo o resto). */
+
+const CORES = ["#c4b5fd", "#f0abfc", "#fcd34d", "#6ee7b7", "#93c5fd", "#fca5a5", "#fdba74", "#5eead4"];
+const ERROS = {
+  sessao_invalida: "Sua sessão expirou. Entre de novo.",
+  devagar: "Calma! Você está mandando mensagens rápido demais.",
+  mensagem_invalida: "A mensagem está vazia ou passou de 2000 caracteres.",
+  sala_inexistente: "Essa sala não existe mais.",
+  sala_de_voz: "Salas de voz ainda não aceitam mensagens.",
+  sem_permissao: "Você não tem permissão para isso.",
+  nome_sala_invalido: "Use de 2 a 24 letras, números ou hífens no nome da sala.",
+  pedido_invalido: "Algo deu errado. Recarregue a página.",
+};
+const AGRUPAR_MS = 5 * 60 * 1000;
+
+const $ = (seletor) => document.querySelector(seletor);
+
+const estado = {
+  token: localStorage.getItem("mdm-token"),
+  usuario: null,
+  salas: [],
+  membros: new Map(), // nome -> { nome, admin }
+  online: new Set(),
+  salaAtual: null,
+  mensagens: new Map(), // sala -> [mensagem]
+  completas: new Set(), // salas cujo histórico já chegou ao começo
+  carregando: new Set(), // salas pedindo histórico
+  naoLidas: new Map(), // sala -> quantidade
+  digitando: new Map(), // sala -> Map(nome -> timeout)
+  ws: null,
+  tentativas: 0,
+  ultimoTexto: "",
+  ultimoDigitando: 0,
+};
+
+/* ---------- Utilidades ---------- */
+
+function corDe(nome) {
+  let h = 0;
+  for (const c of nome.toLowerCase()) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return CORES[h % CORES.length];
+}
+
+function criar(tag, classe, texto) {
+  const el = document.createElement(tag);
+  if (classe) el.className = classe;
+  if (texto != null) el.textContent = texto;
+  return el;
+}
+
+function avatar(nome, pequeno = false, online = null) {
+  const el = criar("div", pequeno ? "avatar pequeno" : "avatar", [...nome][0] || "?");
+  el.style.setProperty("--cor", corDe(nome));
+  el.setAttribute("aria-hidden", "true");
+  if (online !== null) el.append(criar("span", online ? "bolinha on" : "bolinha"));
+  return el;
+}
+
+const fmtHora = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const fmtData = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+const fmtDia = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long", year: "numeric" });
+
+function mesmoDia(a, b) {
+  const x = new Date(a), y = new Date(b);
+  return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate();
+}
+
+function quando(ms) {
+  const d = new Date(ms);
+  const ontem = new Date();
+  ontem.setDate(ontem.getDate() - 1);
+  if (mesmoDia(d, Date.now())) return `hoje às ${fmtHora.format(d)}`;
+  if (mesmoDia(d, ontem)) return `ontem às ${fmtHora.format(d)}`;
+  return `${fmtData.format(d)} ${fmtHora.format(d)}`;
+}
+
+/** Coloca o texto no elemento transformando links em <a>, sem nunca interpretar HTML. */
+function preencherTexto(el, texto) {
+  const link = /https?:\/\/[^\s<]+[^\s<.,:;"')\]!?]/g;
+  let i = 0;
+  for (const m of texto.matchAll(link)) {
+    el.append(texto.slice(i, m.index));
+    const a = criar("a", null, m[0]);
+    a.href = m[0];
+    a.target = "_blank";
+    a.rel = "noopener noreferrer nofollow";
+    el.append(a);
+    i = m.index + m[0].length;
+  }
+  el.append(texto.slice(i));
+}
+
+let temporizadorAviso;
+function avisar(texto, duracao = 3200) {
+  const el = $("#aviso");
+  el.textContent = texto;
+  el.classList.add("visivel");
+  clearTimeout(temporizadorAviso);
+  temporizadorAviso = setTimeout(() => el.classList.remove("visivel"), duracao);
+}
+
+function enviar(pedido) {
+  if (estado.ws?.readyState !== WebSocket.OPEN) return false;
+  estado.ws.send(JSON.stringify(pedido));
+  return true;
+}
+
+const ehCelular = () => matchMedia("(max-width: 760px)").matches;
+const membrosFlutuantes = () => matchMedia("(max-width: 1100px)").matches;
+
+/* ---------- Entrar / criar conta ---------- */
+
+let modo = "entrar";
+
+function trocarModo(novo) {
+  modo = novo;
+  const criarConta = novo === "criar";
+  $("#aba-entrar").setAttribute("aria-selected", String(!criarConta));
+  $("#aba-criar").setAttribute("aria-selected", String(criarConta));
+  $("#botao-entrada").textContent = criarConta ? "Criar conta" : "Entrar";
+  $("#campo-senha").autocomplete = criarConta ? "new-password" : "current-password";
+  $("#entrada-dica").hidden = !criarConta;
+  $("#entrada-erro").textContent = "";
+}
+
+$("#aba-entrar").addEventListener("click", () => trocarModo("entrar"));
+$("#aba-criar").addEventListener("click", () => trocarModo("criar"));
+
+$("#form-entrada").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const nome = $("#campo-nome").value.trim();
+  const senha = $("#campo-senha").value;
+  const erro = $("#entrada-erro");
+  if (!nome || !senha) {
+    erro.textContent = "Preencha o nome e a senha.";
+    return;
+  }
+  const botao = $("#botao-entrada");
+  botao.disabled = true;
+  erro.textContent = "";
+  try {
+    const r = await fetch(modo === "criar" ? "/api/registrar" : "/api/entrar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nome, senha }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      erro.textContent = dados.erro || "Não foi possível entrar agora. Tente de novo.";
+      return;
+    }
+    estado.token = dados.token;
+    localStorage.setItem("mdm-token", dados.token);
+    $("#campo-senha").value = "";
+    mostrarApp();
+  } catch {
+    erro.textContent = "Não consegui falar com o servidor. Verifique sua internet.";
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+function mostrarEntrada() {
+  $("#app").hidden = true;
+  $("#tela-entrada").hidden = false;
+  $("#campo-nome").focus();
+}
+
+function mostrarApp() {
+  $("#tela-entrada").hidden = true;
+  $("#app").hidden = false;
+  conectar();
+}
+
+async function sair() {
+  const token = estado.token;
+  estado.token = null;
+  localStorage.removeItem("mdm-token");
+  estado.ws?.close();
+  estado.ws = null;
+  if (token) {
+    fetch("/api/sair", { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+  }
+  mostrarEntrada();
+}
+
+/* ---------- Conexão em tempo real ---------- */
+
+function conectar() {
+  const protocolo = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${protocolo}://${location.host}/ws`);
+  estado.ws = ws;
+
+  ws.addEventListener("open", () => ws.send(JSON.stringify({ tipo: "autenticar", token: estado.token })));
+  ws.addEventListener("message", (e) => {
+    let evento;
+    try { evento = JSON.parse(e.data); } catch { return; }
+    tratarEvento(evento);
+  });
+  ws.addEventListener("close", () => {
+    if (estado.ws !== ws) return; // conexão antiga, já substituída
+    estado.ws = null;
+    if (!estado.token) return; // saiu de propósito
+    $("#aviso-conexao").hidden = false;
+    const espera = Math.min(30000, 1000 * 2 ** estado.tentativas++);
+    setTimeout(() => estado.token && !estado.ws && conectar(), espera);
+  });
+}
+
+// Mantém a conexão viva. "ping" é respondido com "pong" pela própria Cloudflare,
+// sem acordar o servidor (e sem gastar a cota grátis).
+setInterval(() => {
+  if (estado.ws?.readyState === WebSocket.OPEN) estado.ws.send("ping");
+}, 25000);
+
+function tratarEvento(ev) {
+  switch (ev.tipo) {
+    case "pronto": {
+      estado.tentativas = 0;
+      $("#aviso-conexao").hidden = true;
+      estado.usuario = ev.usuario;
+      estado.salas = ev.salas;
+      estado.membros = new Map(ev.membros.map((m) => [m.nome, m]));
+      estado.online = new Set(ev.online);
+      // Depois de uma queda podemos ter perdido mensagens: recomeça o histórico.
+      estado.mensagens.clear();
+      estado.completas.clear();
+      estado.carregando.clear();
+      renderEu();
+      renderMembros();
+      const existe = estado.salas.some((s) => s.id === estado.salaAtual);
+      const primeira = estado.salas.find((s) => s.tipo === "texto");
+      selecionarSala(existe ? estado.salaAtual : primeira?.id, { focar: false });
+      break;
+    }
+
+    case "mensagem": {
+      const m = ev.mensagem;
+      pararDigitando(m.sala, m.autor);
+      const lista = estado.mensagens.get(m.sala);
+      if (lista) lista.push(m);
+      if (m.sala === estado.salaAtual) {
+        renderMensagens(m.autor === estado.usuario?.nome ? "fim" : "auto", m.id);
+      } else {
+        estado.naoLidas.set(m.sala, (estado.naoLidas.get(m.sala) || 0) + 1);
+        renderSalas();
+      }
+      break;
+    }
+
+    case "historico": {
+      estado.carregando.delete(ev.sala);
+      const lista = estado.mensagens.get(ev.sala) || [];
+      const ids = new Set(lista.map((m) => m.id));
+      estado.mensagens.set(ev.sala, [...ev.mensagens.filter((m) => !ids.has(m.id)), ...lista]);
+      if (ev.fim) estado.completas.add(ev.sala);
+      if (ev.sala === estado.salaAtual) renderMensagens(ev.antes == null ? "fim" : "manter");
+      break;
+    }
+
+    case "apagada": {
+      const lista = estado.mensagens.get(ev.sala);
+      if (lista) estado.mensagens.set(ev.sala, lista.filter((m) => m.id !== ev.id));
+      if (ev.sala === estado.salaAtual) renderMensagens("manter");
+      break;
+    }
+
+    case "presenca":
+      if (ev.online) estado.online.add(ev.nome);
+      else estado.online.delete(ev.nome);
+      renderMembros();
+      break;
+
+    case "membro":
+      estado.membros.set(ev.membro.nome, ev.membro);
+      renderMembros();
+      break;
+
+    case "sala":
+      estado.salas.push(ev.sala);
+      renderSalas();
+      break;
+
+    case "digitando":
+      if (ev.nome !== estado.usuario?.nome) marcarDigitando(ev.sala, ev.nome);
+      break;
+
+    case "erro":
+      if (ev.codigo === "sessao_invalida") {
+        avisar(ERROS.sessao_invalida);
+        sair();
+        return;
+      }
+      if (ev.codigo === "devagar" && !$("#campo-mensagem").value) {
+        $("#campo-mensagem").value = estado.ultimoTexto;
+        ajustarAltura();
+      }
+      avisar(ERROS[ev.codigo] || "Algo deu errado.");
+      break;
+  }
+}
+
+/* ---------- Salas ---------- */
+
+function selecionarSala(id, { focar = true } = {}) {
+  const sala = estado.salas.find((s) => s.id === id);
+  if (!sala) return;
+  if (sala.tipo === "voz") {
+    avisar("As salas de voz chegam na próxima fase.");
+    return;
+  }
+  estado.salaAtual = id;
+  estado.naoLidas.delete(id);
+  $("#titulo-sala").textContent = sala.nome;
+  $("#topico-sala").textContent = sala.topico || "";
+  $("#campo-mensagem").placeholder = `Conversar em #${sala.nome}`;
+  document.title = `#${sala.nome} · Masmorra do Mímico`;
+  renderSalas();
+  renderDigitando();
+
+  if (!estado.mensagens.has(id)) {
+    estado.mensagens.set(id, []);
+    estado.carregando.add(id);
+    enviar({ tipo: "historico", sala: id, antes: null });
+  }
+  renderMensagens("fim");
+  fecharPaineis();
+  if (focar && !ehCelular()) $("#campo-mensagem").focus();
+}
+
+const ICONE_VOZ = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4"/></svg>';
+
+function renderSalas() {
+  const caixa = $("#lista-salas");
+  const categorias = new Map();
+  for (const s of estado.salas) {
+    if (!categorias.has(s.categoria)) categorias.set(s.categoria, []);
+    categorias.get(s.categoria).push(s);
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const [categoria, salas] of categorias) {
+    const titulo = criar("div", "categoria");
+    titulo.append(criar("span", null, categoria));
+    if (estado.usuario?.admin && salas[0].tipo === "texto") {
+      const mais = criar("button", "botao-icone", "+");
+      mais.type = "button";
+      mais.title = "Criar sala de texto";
+      mais.setAttribute("aria-label", "Criar sala de texto");
+      mais.addEventListener("click", abrirDialogoSala);
+      titulo.append(mais);
+    }
+    frag.append(titulo);
+
+    for (const s of salas) {
+      const botao = criar("button", "sala");
+      botao.type = "button";
+      const naoLidas = estado.naoLidas.get(s.id) || 0;
+      if (s.id === estado.salaAtual) {
+        botao.classList.add("atual");
+        botao.setAttribute("aria-current", "page");
+      }
+      if (naoLidas) botao.classList.add("nao-lida");
+
+      const icone = criar("span", "sala-icone");
+      if (s.tipo === "voz") icone.innerHTML = ICONE_VOZ;
+      else icone.textContent = "#";
+      botao.append(icone, criar("span", "sala-nome", s.nome));
+      if (s.tipo === "voz") botao.append(criar("span", "sala-breve", "em breve"));
+      if (naoLidas) botao.append(criar("span", "sala-contador", naoLidas > 99 ? "99+" : String(naoLidas)));
+
+      botao.addEventListener("click", () => selecionarSala(s.id));
+      frag.append(botao);
+    }
+  }
+  caixa.replaceChildren(frag);
+}
+
+function abrirDialogoSala() {
+  const dialogo = $("#dialogo-sala");
+  $("#campo-sala").value = "";
+  dialogo.showModal();
+  $("#campo-sala").focus();
+}
+
+$("#dialogo-sala").addEventListener("close", () => {
+  const dialogo = $("#dialogo-sala");
+  const nome = $("#campo-sala").value.trim();
+  if (dialogo.returnValue === "criar" && nome) enviar({ tipo: "criar_sala", nome });
+});
+
+/* ---------- Mensagens ---------- */
+
+function elementoMensagem(m, agrupada, nova) {
+  const minha = m.autor === estado.usuario?.nome;
+  const el = criar("article", "msg");
+  el.dataset.id = m.id;
+  if (agrupada) el.classList.add("agrupada");
+  if (nova) el.classList.add("nova");
+  const eu = estado.usuario?.nome;
+  if (!minha && eu && m.texto.toLowerCase().includes(`@${eu.toLowerCase()}`)) el.classList.add("mencao");
+
+  const lado = criar("div", "msg-lado");
+  const corpo = criar("div", "msg-corpo");
+  if (agrupada) {
+    const hora = criar("time", null, fmtHora.format(new Date(m.criada)));
+    hora.dateTime = new Date(m.criada).toISOString();
+    lado.append(hora);
+  } else {
+    lado.append(avatar(m.autor));
+    const topo = criar("header", "msg-topo");
+    const autor = criar("span", "msg-autor", m.autor);
+    autor.style.color = corDe(m.autor);
+    topo.append(autor);
+    if (estado.membros.get(m.autor)?.admin) topo.append(criar("span", "etiqueta-admin", "Admin"));
+    const hora = criar("time", null, quando(m.criada));
+    hora.dateTime = new Date(m.criada).toISOString();
+    topo.append(hora);
+    corpo.append(topo);
+  }
+
+  const texto = criar("p", "msg-texto");
+  preencherTexto(texto, m.texto);
+  corpo.append(texto);
+  el.append(lado, corpo);
+
+  if (minha || estado.usuario?.admin) {
+    const apagar = criar("button", "msg-apagar");
+    apagar.type = "button";
+    apagar.title = "Apagar mensagem";
+    apagar.setAttribute("aria-label", "Apagar mensagem");
+    apagar.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg>';
+    apagar.addEventListener("click", () => {
+      if (confirm("Apagar esta mensagem? Não dá para desfazer.")) {
+        enviar({ tipo: "apagar", sala: m.sala, id: m.id });
+      }
+    });
+    el.append(apagar);
+  }
+  return el;
+}
+
+function inicioDaSala(sala) {
+  const el = criar("div", "inicio-sala");
+  el.append(criar("div", "inicio-icone", "#"), criar("h2", null, `Bem-vindo a #${sala.nome}`));
+  el.append(criar("p", null, `Este é o começo da sala #${sala.nome}. ${sala.topico || ""}`.trim()));
+  return el;
+}
+
+/**
+ * Desenha as mensagens da sala atual.
+ * rolagem: "fim" (vai para a última), "auto" (só desce se já estava perto do fim)
+ * ou "manter" (mantém o que está na tela, usado ao carregar mensagens antigas).
+ */
+function renderMensagens(rolagem = "auto", idNova = null) {
+  const caixa = $("#mensagens");
+  const id = estado.salaAtual;
+  const sala = estado.salas.find((s) => s.id === id);
+  if (!sala) return;
+  const lista = estado.mensagens.get(id) || [];
+  const distanciaDoFim = caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight;
+
+  const frag = document.createDocumentFragment();
+  if (estado.completas.has(id)) frag.append(inicioDaSala(sala));
+  else frag.append(criar("div", "carregando", "Carregando mensagens…"));
+
+  let anterior = null;
+  for (const m of lista) {
+    if (!anterior || !mesmoDia(anterior.criada, m.criada)) {
+      frag.append(criar("div", "separador-dia", fmtDia.format(new Date(m.criada))));
+      anterior = null;
+    }
+    const agrupada = anterior && anterior.autor === m.autor && m.criada - anterior.criada < AGRUPAR_MS;
+    frag.append(elementoMensagem(m, agrupada, m.id === idNova));
+    anterior = m;
+  }
+  caixa.replaceChildren(frag);
+
+  if (rolagem === "fim" || (rolagem === "auto" && distanciaDoFim < 150)) {
+    caixa.scrollTop = caixa.scrollHeight;
+  } else if (rolagem === "manter") {
+    caixa.scrollTop = caixa.scrollHeight - caixa.clientHeight - distanciaDoFim;
+  }
+}
+
+// Ao chegar perto do topo, pede as mensagens mais antigas.
+$("#mensagens").addEventListener("scroll", () => {
+  const id = estado.salaAtual;
+  if ($("#mensagens").scrollTop > 120 || estado.completas.has(id) || estado.carregando.has(id)) return;
+  const lista = estado.mensagens.get(id);
+  if (!lista?.length) return;
+  estado.carregando.add(id);
+  enviar({ tipo: "historico", sala: id, antes: lista[0].id });
+});
+
+/* ---------- "Fulano está digitando…" ---------- */
+
+function marcarDigitando(sala, nome) {
+  if (!estado.digitando.has(sala)) estado.digitando.set(sala, new Map());
+  const mapa = estado.digitando.get(sala);
+  clearTimeout(mapa.get(nome));
+  mapa.set(nome, setTimeout(() => pararDigitando(sala, nome), 4500));
+  if (sala === estado.salaAtual) renderDigitando();
+}
+
+function pararDigitando(sala, nome) {
+  const mapa = estado.digitando.get(sala);
+  if (!mapa?.has(nome)) return;
+  clearTimeout(mapa.get(nome));
+  mapa.delete(nome);
+  if (sala === estado.salaAtual) renderDigitando();
+}
+
+function renderDigitando() {
+  const el = $("#digitando");
+  const nomes = [...(estado.digitando.get(estado.salaAtual)?.keys() || [])];
+  el.replaceChildren();
+  if (!nomes.length) return;
+  const pontos = criar("span", "pontinhos");
+  pontos.append(criar("span"), criar("span"), criar("span"));
+  el.append(pontos);
+  if (nomes.length > 3) {
+    el.append("Várias pessoas estão digitando…");
+    return;
+  }
+  nomes.forEach((n, i) => {
+    if (i > 0) el.append(i === nomes.length - 1 ? " e " : ", ");
+    el.append(criar("b", null, n));
+  });
+  el.append(nomes.length === 1 ? " está digitando…" : " estão digitando…");
+}
+
+/* ---------- Escrever ---------- */
+
+const campo = $("#campo-mensagem");
+
+function ajustarAltura() {
+  campo.style.height = "auto";
+  campo.style.height = `${campo.scrollHeight}px`;
+}
+
+campo.addEventListener("input", () => {
+  ajustarAltura();
+  const agora = Date.now();
+  if (campo.value.trim() && agora - estado.ultimoDigitando > 3000) {
+    estado.ultimoDigitando = agora;
+    enviar({ tipo: "digitando", sala: estado.salaAtual });
+  }
+});
+
+campo.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("#compositor").requestSubmit();
+  }
+});
+
+$("#compositor").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const texto = campo.value.trim();
+  if (!texto) return;
+  if (!enviar({ tipo: "enviar", sala: estado.salaAtual, texto })) {
+    avisar("Sem conexão no momento. Sua mensagem não foi enviada.");
+    return;
+  }
+  estado.ultimoTexto = texto;
+  estado.ultimoDigitando = 0;
+  campo.value = "";
+  ajustarAltura();
+});
+
+/* ---------- Membros e painel do usuário ---------- */
+
+function renderMembros() {
+  const online = [];
+  const offline = [];
+  for (const m of estado.membros.values()) (estado.online.has(m.nome) ? online : offline).push(m);
+  const ordenar = (a, b) => (b.admin - a.admin) || a.nome.localeCompare(b.nome, "pt-BR");
+  online.sort(ordenar);
+  offline.sort(ordenar);
+
+  const frag = document.createDocumentFragment();
+  for (const [titulo, lista, ligado] of [["Online", online, true], ["Offline", offline, false]]) {
+    if (!lista.length) continue;
+    frag.append(criar("h3", null, `${titulo} — ${lista.length}`));
+    for (const m of lista) {
+      const linha = criar("div", ligado ? "membro" : "membro off");
+      const nome = criar("span", "membro-nome", m.nome);
+      nome.style.color = ligado ? corDe(m.nome) : "";
+      linha.append(avatar(m.nome, true, ligado), nome);
+      if (m.admin) linha.append(criar("span", "etiqueta-admin", "Admin"));
+      frag.append(linha);
+    }
+  }
+  $("#lista-membros").replaceChildren(frag);
+}
+
+function renderEu() {
+  const u = estado.usuario;
+  const caixa = $("#eu");
+  const info = criar("div", "eu-info");
+  info.append(criar("div", "eu-nome", u.nome), criar("div", "eu-status", u.admin ? "Admin · online" : "Online"));
+  const botao = criar("button", "botao-icone");
+  botao.type = "button";
+  botao.title = "Sair";
+  botao.setAttribute("aria-label", "Sair da conta");
+  botao.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 17v-3H3v-4h7V7l5 5zm2-14h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7v-2h7V5h-7z"/></svg>';
+  botao.addEventListener("click", sair);
+  const av = avatar(u.nome, true, true);
+  av.style.setProperty("--bolinha-fundo", "#0b0713");
+  caixa.replaceChildren(av, info, botao);
+  renderSalas();
+}
+
+/* ---------- Painéis no celular e tablet ---------- */
+
+function fecharPaineis() {
+  $("#app").classList.remove("lateral-aberta", "membros-aberto");
+  $("#veu").hidden = true;
+}
+
+$("#abrir-lateral").addEventListener("click", () => {
+  $("#app").classList.add("lateral-aberta");
+  $("#veu").hidden = false;
+});
+
+$("#abrir-membros").addEventListener("click", () => {
+  const app = $("#app");
+  if (membrosFlutuantes()) {
+    app.classList.add("membros-aberto");
+    $("#veu").hidden = false;
+  } else {
+    const oculto = app.classList.toggle("membros-oculto");
+    $("#abrir-membros").setAttribute("aria-pressed", String(!oculto));
+  }
+});
+
+$("#veu").addEventListener("click", fecharPaineis);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") fecharPaineis();
+});
+
+/* ---------- Início ---------- */
+
+if (estado.token) mostrarApp();
+else mostrarEntrada();

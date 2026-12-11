@@ -1,0 +1,20 @@
+name = "masmorra-do-mimico"
+main = "build/index.js"
+compatibility_date = "2026-11-01"
+
+# Compila o Rust para WebAssembly antes de rodar ou publicar.
+[build]
+command = "worker-build --release"
+
+# A interface (HTML, CSS, JS) é servida direto pela Cloudflare.
+# Só /api/* e /ws chegam ao Worker.
+[assets]
+directory = "./web"
+
+[durable_objects]
+bindings = [{ name = "COMUNIDADE", class_name = "Comunidade" }]
+
+# A Comunidade usa o banco SQLite embutido do Durable Object (disponível no plano grátis).
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Comunidade"]

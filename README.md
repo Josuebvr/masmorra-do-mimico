@@ -1,24 +1,89 @@
 # Masmorra do Mímico
 
-Página inicial da comunidade nerd **Masmorra do Mímico** — RPG, games e cultura pop.
+Site e comunidade da Masmorra do Mímico: RPG, games e cultura nerd.
+Tudo roda num único projeto na **Cloudflare** (plano grátis).
 
-🔮 **No ar:** https://josuebvr.github.io/masmorra-do-mimico/
+**No ar:** https://masmorra-do-mimico.josuebvrios.workers.dev
 
-## Como abrir um portal (carta)
+| Endereço        | O que é |
+|-----------------|---------|
+| `/`             | Página inicial: cartas no estilo TCG, o Mímico e as redes |
+| `/comunidade/`  | Chat da comunidade, no estilo Discord: salas, tempo real, membros online |
 
-Em `script.js`, procure a lista `PORTAIS` e troque `link: null` pelo endereço:
+## Como funciona
 
-```js
-link: "https://discord.gg/seu-convite",
+```
+navegador ──► Cloudflare
+               ├─ arquivos de web/ (site e interfaces, servidos direto)
+               └─ /api/* e /ws ──► Worker em Rust (src/lib.rs)
+                                     └─► Durable Object "Comunidade" (src/comunidade.rs)
+                                           ├─ banco SQLite (contas, sessões, salas, mensagens)
+                                           └─ conexões WebSocket de todo mundo (com hibernação)
 ```
 
-A carta perde as correntes e vira um link automaticamente. O mesmo vale para as redes sociais na lista `SINAIS`.
+## Pastas
 
-## Arquivos
+```
+web/                 tudo que o navegador baixa
+  index.html         página inicial
+  style.css
+  script.js          cartas (PORTAIS), redes (SINAIS), animações e o Mímico
+  assets/            ícones e imagens
+  comunidade/        interface do chat (index.html, estilo.css, app.js)
+src/                 servidor em Rust
+  lib.rs             entrada: repassa /api e /ws para a Comunidade
+  comunidade.rs      banco, contas, conexões e protocolo do chat
+  seguranca.rs       senhas (Argon2) e tokens de sessão (guardados como hash)
+  regras.rs          nomes, mensagens e anti-flood (5 mensagens a cada 5 s)
+wrangler.toml        configuração da Cloudflare
+```
 
-- `index.html` — estrutura da página
-- `style.css` — visual (paleta roxo/preto/ouro, cartas estilo TCG, animações)
-- `script.js` — cartas, abertura cinematográfica, brasas mágicas, baú do Mímico
-- `assets/favicon.svg` — ícone do baú
+## Adicionar uma página nova
 
-Feito em HTML, CSS e JS puros — sem build. Respeita "reduzir movimento" do sistema.
+1. Crie a pasta em `web/`, por exemplo `web/eventos/index.html`.
+2. Ela fica disponível em `/eventos/`.
+3. Para abrir a carta correspondente na página inicial, troque `link: null`
+   por `link: "/eventos/"` no `PORTAIS` em `web/script.js`.
+   Cartas com `link: null` aparecem seladas com correntes. O mesmo vale
+   para as redes sociais na lista `SINAIS`.
+
+## Rodar no computador (Windows)
+
+Pré-requisitos:
+
+- Rust (`stable-x86_64-pc-windows-gnu`) com `rustup target add wasm32-unknown-unknown`
+- WinLibs (MinGW-w64): `winget install BrechtSanders.WinLibs.POSIX.UCRT`
+- `cargo install worker-build`
+- Node.js (para o `npx wrangler`)
+
+```powershell
+npx wrangler dev
+```
+
+Abra http://127.0.0.1:8787. A primeira conta criada na comunidade vira administradora.
+
+> Se a pasta do projeto tiver um caminho muito longo, o Windows pode dar erro de
+> compilação (`dlltool`) ou de banco (`SQLITE_CANTOPEN`). Use uma pasta de caminho
+> curto, defina `$env:CARGO_TARGET_DIR = "C:\alvo-masmorra"` e rode
+> `npx wrangler dev --persist-to C:/estado-masmorra` (com barras normais).
+
+## Publicar
+
+```powershell
+npx wrangler login    # só na primeira vez
+npx wrangler deploy
+```
+
+## Protocolo do chat (`/ws`)
+
+A primeira mensagem precisa ser `{"tipo":"autenticar","token":"..."}`.
+O texto `ping` é respondido com `pong` pela própria Cloudflare, sem acordar o servidor.
+
+| Navegador → servidor | Servidor → navegador |
+|---|---|
+| `enviar {sala, texto}` | `pronto {usuario, salas, membros, online}` |
+| `historico {sala, antes}` | `mensagem {mensagem}` |
+| `digitando {sala}` | `historico {sala, antes, mensagens, fim}` |
+| `criar_sala {nome}` (admin) | `presenca {nome, online}` · `membro {membro}` |
+| `apagar {sala, id}` (autor ou admin) | `sala {sala}` · `apagada {sala, id}` · `digitando {sala, nome}` |
+| | `erro {codigo}` |

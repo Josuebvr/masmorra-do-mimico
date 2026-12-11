@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Comunidade · Masmorra do Mímico</title>
+  <meta name="description" content="Salas de conversa da comunidade Masmorra do Mímico." />
+  <meta name="theme-color" content="#07050d" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="estilo.css" />
+</head>
+<body>
+
+  <!-- Tela de entrada -->
+  <main id="tela-entrada" class="entrada" hidden>
+    <div class="entrada-cartao">
+      <img src="/assets/favicon.svg" class="entrada-logo" alt="" width="72" height="72" />
+      <h1>Masmorra do Mímico</h1>
+      <p class="entrada-sub">Entre para conversar com a comunidade.</p>
+
+      <div class="abas" role="tablist" aria-label="Escolha como entrar">
+        <button type="button" role="tab" id="aba-entrar" aria-selected="true">Entrar</button>
+        <button type="button" role="tab" id="aba-criar" aria-selected="false">Criar conta</button>
+      </div>
+
+      <form id="form-entrada" novalidate>
+        <label class="campo">
+          <span>Nome</span>
+          <input id="campo-nome" name="nome" autocomplete="username" required minlength="3" maxlength="20" spellcheck="false" />
+        </label>
+        <label class="campo">
+          <span>Senha</span>
+          <input id="campo-senha" name="senha" type="password" autocomplete="current-password" required minlength="8" maxlength="128" />
+        </label>
+        <p id="entrada-dica" class="dica" hidden>Nome com 3 a 20 caracteres (letras, números, _ ou -). Senha com pelo menos 8.</p>
+        <p id="entrada-erro" class="erro" role="alert"></p>
+        <button type="submit" class="botao-principal" id="botao-entrada">Entrar</button>
+      </form>
+
+      <a href="/" class="voltar">← Voltar para o site</a>
+    </div>
+  </main>
+
+  <!-- Aplicativo -->
+  <div id="app" class="app" hidden>
+    <nav class="trilho" aria-label="Atalhos">
+      <span class="trilho-icone ativo" title="Masmorra do Mímico">
+        <img src="/assets/favicon.svg" alt="Masmorra do Mímico" width="30" height="30" />
+      </span>
+      <span class="trilho-linha" aria-hidden="true"></span>
+      <a class="trilho-icone" href="/" title="Voltar para o site" aria-label="Voltar para o site">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 3 2 11h3v9h6v-6h2v6h6v-9h3z"/></svg>
+      </a>
+    </nav>
+
+    <aside class="lateral" id="lateral" aria-label="Salas">
+      <header class="lateral-topo"><h2>Masmorra do Mímico</h2></header>
+      <div class="lateral-salas" id="lista-salas"></div>
+      <footer class="eu" id="eu"></footer>
+    </aside>
+
+    <main class="conversa" id="conteudo">
+      <header class="conversa-topo">
+        <button type="button" class="botao-icone so-celular" id="abrir-lateral" aria-label="Abrir lista de salas">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+        </button>
+        <span class="topo-hash" aria-hidden="true">#</span>
+        <h1 id="titulo-sala"></h1>
+        <p id="topico-sala" class="topo-topico"></p>
+        <button type="button" class="botao-icone" id="abrir-membros" aria-label="Mostrar ou esconder membros" aria-pressed="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8m7 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6M9 13c-3.3 0-7 1.6-7 4v2h14v-2c0-2.4-3.7-4-7-4m7 0c-.4 0-.9 0-1.4.1 1.4.9 2.4 2.2 2.4 3.9v2h5v-2c0-2.2-3.3-4-6-4"/></svg>
+        </button>
+      </header>
+
+      <div id="aviso-conexao" class="aviso-conexao" hidden>Conexão perdida. Tentando reconectar…</div>
+
+      <div class="mensagens" id="mensagens" role="log" aria-live="polite" aria-label="Mensagens" tabindex="0"></div>
+
+      <div class="digitando" id="digitando" aria-live="polite"></div>
+
+      <form class="compositor" id="compositor">
+        <textarea id="campo-mensagem" rows="1" maxlength="2000" aria-label="Mensagem"></textarea>
+        <button type="submit" class="botao-enviar" aria-label="Enviar mensagem">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 20.5 21 12 3 3.5 3 10l12 2-12 2z"/></svg>
+        </button>
+      </form>
+    </main>
+
+    <aside class="membros" id="membros" aria-label="Membros">
+      <div id="lista-membros"></div>
+    </aside>
+
+    <div class="veu" id="veu" hidden></div>
+  </div>
+
+  <dialog id="dialogo-sala" class="dialogo">
+    <form method="dialog" id="form-sala">
+      <h2>Nova sala de texto</h2>
+      <label class="campo">
+        <span>Nome da sala</span>
+        <input id="campo-sala" maxlength="24" placeholder="ex.: fichas-de-personagem" spellcheck="false" />
+      </label>
+      <p class="dica">Letras minúsculas, números e hífens. Espaços viram hífen.</p>
+      <div class="dialogo-botoes">
+        <button value="cancelar" class="botao-secundario" formnovalidate>Cancelar</button>
+        <button value="criar" class="botao-principal">Criar sala</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="aviso" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
