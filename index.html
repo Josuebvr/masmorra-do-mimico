@@ -106,49 +106,77 @@
               <stop offset="0" stop-color="#3b2350" />
               <stop offset="1" stop-color="#1c0f2a" />
             </linearGradient>
+            <linearGradient id="madeira-tampa" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#4a2c66" />
+              <stop offset="1" stop-color="#2a1740" />
+            </linearGradient>
             <linearGradient id="ouro" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0" stop-color="#f3d58a" />
               <stop offset=".5" stop-color="#c8963e" />
               <stop offset="1" stop-color="#7a5520" />
             </linearGradient>
-            <radialGradient id="goela" cx=".5" cy=".3" r=".8">
-              <stop offset="0" stop-color="#b0306a" />
-              <stop offset="1" stop-color="#2a0718" />
+            <linearGradient id="dente" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#fbf6ea" />
+              <stop offset="1" stop-color="#d9ccb0" />
+            </linearGradient>
+            <radialGradient id="goela" cx=".5" cy=".4" r=".7">
+              <stop offset="0" stop-color="#9b2a5e" />
+              <stop offset="1" stop-color="#1e0512" />
             </radialGradient>
             <radialGradient id="aura" cx=".5" cy=".5" r=".5">
               <stop offset="0" stop-color="#8b5cf6" stop-opacity=".55" />
               <stop offset="1" stop-color="#8b5cf6" stop-opacity="0" />
             </radialGradient>
+            <clipPath id="clip-tampa"><path d="M40,100 V64 C40,38 72,26 120,26 C168,26 200,38 200,64 V100 Z" /></clipPath>
+            <clipPath id="clip-base"><path d="M40,108 H200 V180 Q200,188 192,188 H48 Q40,188 40,180 Z" /></clipPath>
+            <clipPath id="clip-olho"><ellipse cx="120" cy="58" rx="18" ry="13" /></clipPath>
           </defs>
+
           <ellipse cx="120" cy="120" rx="120" ry="95" fill="url(#aura)" class="bau-aura" />
-          <ellipse class="bau-sombra" cx="120" cy="196" rx="92" ry="9" fill="#000" opacity=".55" />
+          <ellipse class="bau-sombra" cx="120" cy="196" rx="90" ry="8" fill="#000" opacity=".55" />
+
           <g class="bau-corpo">
-          <!-- boca -->
-          <rect x="48" y="66" width="144" height="56" rx="6" fill="url(#goela)" />
-          <path class="lingua" d="M90,113 C98,90 142,90 150,113 C140,121 100,122 90,113 Z" fill="#d1457f" />
-          <!-- base -->
-          <g class="bau-base">
-            <path d="M44,112 L196,112 L196,186 Q196,192 190,192 L50,192 Q44,192 44,186 Z" fill="url(#madeira)" stroke="#120818" stroke-width="3" />
-            <path class="dentes-baixo" d="M58,112 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 Z" fill="#f2ead8" stroke="#120818" stroke-width="1" />
-            <rect x="44" y="140" width="152" height="8" fill="url(#ouro)" />
-            <rect x="56" y="112" width="10" height="80" fill="url(#ouro)" />
-            <rect x="174" y="112" width="10" height="80" fill="url(#ouro)" />
-            <rect x="106" y="132" width="28" height="32" rx="4" fill="url(#ouro)" stroke="#5a3c14" stroke-width="2" />
-            <path d="M120,141 a5,5 0 1,1 0.1,0 M117,147 L123,147 L121,157 L119,157 Z" fill="#1a0b10" />
-          </g>
-          <!-- tampa -->
-          <g class="bau-tampa">
-            <path d="M44,104 L44,74 Q44,34 120,30 Q196,34 196,74 L196,104 Z" fill="url(#madeira)" stroke="#120818" stroke-width="3" />
-            <path class="dentes-cima" d="M58,104 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 l8,12 l8,-12 Z" fill="#f2ead8" stroke="#120818" stroke-width="1" />
-            <path d="M44,80 Q120,66 196,80" fill="none" stroke="url(#ouro)" stroke-width="8" />
-            <rect x="56" y="40" width="10" height="64" fill="url(#ouro)" />
-            <rect x="174" y="40" width="10" height="64" fill="url(#ouro)" />
-            <g class="olho">
-              <ellipse cx="120" cy="54" rx="17" ry="12" fill="#f6efe0" stroke="#120818" stroke-width="2.5" />
-              <g class="mira"><ellipse class="pupila" cx="120" cy="54" rx="4" ry="10" fill="#7c3aed" /></g>
-              <rect class="palpebra" x="100" y="40" width="40" height="28" fill="#2d1a40" />
+            <!-- boca (fica atrás; aparece quando a tampa sobe) -->
+            <rect x="44" y="58" width="152" height="62" rx="8" fill="url(#goela)" />
+            <path class="lingua" d="M88,110 C96,84 144,84 152,110 C140,117 100,117 88,110 Z" fill="#d1457f" />
+
+            <!-- base -->
+            <g class="bau-base">
+              <path class="dentes-baixo" d="M56,108 L64,94 L72,108 L80,94 L88,108 L96,96 L104,108 L112,94 L120,108 L128,94 L136,108 L144,96 L152,108 L160,94 L168,108 L176,94 L184,108 Z" fill="url(#dente)" stroke="#2a1530" stroke-width="1" stroke-linejoin="round" />
+              <path d="M40,108 H200 V180 Q200,188 192,188 H48 Q40,188 40,180 Z" fill="url(#madeira)" />
+              <g clip-path="url(#clip-base)">
+                <rect x="40" y="108" width="160" height="7" fill="url(#ouro)" />
+                <rect x="40" y="181" width="160" height="7" fill="url(#ouro)" />
+                <rect x="58" y="108" width="10" height="80" fill="url(#ouro)" />
+                <rect x="172" y="108" width="10" height="80" fill="url(#ouro)" />
+              </g>
+              <path d="M40,108 H200 V180 Q200,188 192,188 H48 Q40,188 40,180 Z" fill="none" stroke="#120818" stroke-width="3" />
+              <!-- fechadura -->
+              <path d="M106,126 H134 V146 Q134,157 120,164 Q106,157 106,146 Z" fill="url(#ouro)" stroke="#5a3c14" stroke-width="2" />
+              <circle cx="120" cy="139" r="4.5" fill="#1a0b10" />
+              <path d="M117.5,141 H122.5 L121.5,152 H118.5 Z" fill="#1a0b10" />
             </g>
-          </g>
+
+            <!-- tampa -->
+            <g class="bau-tampa">
+              <path class="dentes-cima" d="M48,100 L56,114 L64,100 L72,120 L80,100 L88,114 L96,100 L104,114 L112,100 L120,114 L128,100 L136,114 L144,100 L152,114 L160,100 L168,120 L176,100 L184,114 L192,100 Z" fill="url(#dente)" stroke="#2a1530" stroke-width="1" stroke-linejoin="round" />
+              <path d="M40,100 V64 C40,38 72,26 120,26 C168,26 200,38 200,64 V100 Z" fill="url(#madeira-tampa)" />
+              <g clip-path="url(#clip-tampa)">
+                <rect x="40" y="92" width="160" height="8" fill="url(#ouro)" />
+                <rect x="58" y="20" width="10" height="80" fill="url(#ouro)" />
+                <rect x="172" y="20" width="10" height="80" fill="url(#ouro)" />
+              </g>
+              <path d="M40,100 V64 C40,38 72,26 120,26 C168,26 200,38 200,64 V100 Z" fill="none" stroke="#120818" stroke-width="3" />
+
+              <g class="olho">
+                <g clip-path="url(#clip-olho)">
+                  <ellipse cx="120" cy="58" rx="18" ry="13" fill="#f6efe0" />
+                  <g class="mira"><ellipse class="pupila" cx="120" cy="58" rx="4.5" ry="10" fill="#7c3aed" /></g>
+                  <path class="palpebra" d="M100,44 H140 V66 Q120,74 100,66 Z" fill="#4a2c66" />
+                </g>
+                <ellipse cx="120" cy="58" rx="18" ry="13" fill="none" stroke="#120818" stroke-width="2.5" />
+              </g>
+            </g>
           </g>
         </svg>
       </div>
