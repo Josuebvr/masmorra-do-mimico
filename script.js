@@ -16,7 +16,7 @@ const PORTAIS = [
     texto: "Converse com outros membros, encontre gente para jogar e participe das discussões.",
     poder: "∞/∞",
     cores: ["#5b21b6", "#2e1065", "#a78bfa"],
-    link: null,
+    link: "https://masmorra-comunidade.josuebvrios.workers.dev/",
   },
   {
     nome: "Eventos",
