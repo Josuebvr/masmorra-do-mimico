@@ -305,7 +305,8 @@ a { color: var(--lilas); }
   border-top: 1px solid var(--linha);
   background: #0d0816;
 }
-.pv-info { flex: 1; min-width: 0; line-height: 1.25; }
+.painel-voz { flex-wrap: wrap; }
+.pv-info { flex: 1 0 100%; min-width: 0; padding-left: .35rem; line-height: 1.25; }
 .pv-status { font-size: .8rem; font-weight: 700; color: var(--verde); }
 .pv-status[data-estado="conectando"] { color: var(--ouro); }
 .pv-status[data-estado="ruim"] { color: var(--perigo); }
@@ -315,6 +316,21 @@ a { color: var(--lilas); }
 .painel-voz [aria-pressed="true"] .ic-ligado { display: none; }
 .painel-voz [aria-pressed="true"] .ic-desligado { display: block; }
 .pv-sair:hover { background: #7f1d1d; color: #fff; }
+.painel-voz .botao-icone { flex: 1; height: 34px; }
+
+/* Escolha de microfone */
+.campo select {
+  width: 100%;
+  padding: .7rem .8rem;
+  border: 1px solid var(--linha);
+  border-radius: 8px;
+  background: var(--abismo);
+  color: var(--texto);
+  font: inherit;
+}
+.campo meter { width: 100%; height: 14px; }
+.campo meter::-webkit-meter-bar { border: 1px solid var(--linha); border-radius: 7px; background: var(--abismo); }
+.campo meter::-webkit-meter-optimum-value { border-radius: 7px; background: var(--verde); }
 
 /* Painel do usuário */
 .eu {

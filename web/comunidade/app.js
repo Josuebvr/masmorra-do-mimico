@@ -614,6 +614,8 @@ const SERVIDORES_ICE = [
   { urls: "stun:stun.l.google.com:19302" },
 ];
 const LIMIAR_FALA = 0.02; // volume a partir do qual consideramos que a pessoa está falando
+const SILENCIO_TOTAL = 0.00001;
+const AVISAR_SILENCIO_MS = 8000;
 const SEGURAR_FALA_MS = 350; // evita o indicador piscar entre uma palavra e outra
 
 const voz = {
@@ -623,6 +625,7 @@ const voz = {
   microfone: null, // MediaStream do microfone
   mudo: false,
   surdo: false,
+  semSom: false, // o microfone só entrega silêncio total
   pares: new Map(), // conexao -> { pc, nome, audio, pendentes }
   participantes: new Map(), // sala -> [{ conexao, nome }]
   medidores: new Map(), // conexao -> { analisador, dados, ultimaFala }
@@ -630,6 +633,59 @@ const voz = {
   contexto: null,
   laco: null,
 };
+
+/** Abre o microfone escolhido. "ideal": se ele não estiver mais ligado, usa o padrão. */
+function abrirMicrofone(id) {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (id) audio.deviceId = { ideal: id };
+  return navigator.mediaDevices.getUserMedia({ audio });
+}
+
+/** Troca de microfone sem sair da chamada. */
+async function trocarMicrofone(id) {
+  let novo;
+  try {
+    novo = await abrirMicrofone(id);
+  } catch {
+    avisar("Não consegui abrir esse microfone.");
+    return;
+  }
+  if (voz.sala == null) {
+    novo.getTracks().forEach((t) => t.stop()); // saiu da sala enquanto abria
+    return;
+  }
+  localStorage.setItem("mdm-microfone", id);
+  const antigo = voz.microfone;
+  voz.microfone = novo;
+  aplicarMudo();
+  const trilha = novo.getAudioTracks()[0];
+  for (const par of voz.pares.values()) {
+    const envio = par.pc.getSenders().find((s) => s.track?.kind === "audio");
+    envio?.replaceTrack(trilha).catch((erro) => console.warn("Não consegui trocar o microfone", erro));
+  }
+  antigo?.getTracks().forEach((t) => t.stop());
+  pararMedidor(voz.conexao);
+  medir(voz.conexao, novo);
+  renderPainelVoz();
+}
+
+async function abrirDialogoMicrofone() {
+  const lista = $("#lista-microfones");
+  const emUso = voz.microfone?.getAudioTracks()[0]?.getSettings().deviceId;
+  const aparelhos = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+  lista.replaceChildren(
+    ...aparelhos.map((d, i) => {
+      const opcao = criar("option", null, d.label || `Microfone ${i + 1}`);
+      opcao.value = d.deviceId;
+      opcao.selected = d.deviceId === emUso;
+      return opcao;
+    }),
+  );
+  if (!$("#dialogo-microfone").open) $("#dialogo-microfone").showModal();
+}
+
+$("#pv-microfone").addEventListener("click", abrirDialogoMicrofone);
+$("#lista-microfones").addEventListener("change", (e) => trocarMicrofone(e.target.value));
 
 async function entrarVoz(id) {
   if (voz.sala === id) return;
@@ -639,9 +695,7 @@ async function entrarVoz(id) {
   }
   if (!voz.microfone) {
     try {
-      voz.microfone = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      voz.microfone = await abrirMicrofone(localStorage.getItem("mdm-microfone"));
     } catch {
       avisar("Não consegui acessar seu microfone. Libere a permissão no navegador e tente de novo.");
       return;
@@ -666,6 +720,8 @@ function encerrarVoz() {
   for (const chave of [...voz.medidores.keys()]) pararMedidor(chave);
   voz.sala = null;
   voz.quererSala = null;
+  voz.semSom = false;
+  if ($("#dialogo-microfone").open) $("#dialogo-microfone").close();
   renderPainelVoz();
   renderSalas();
 }
@@ -793,8 +849,11 @@ function aplicarMudo() {
 }
 
 $("#pv-mudo").addEventListener("click", () => {
-  if (voz.surdo) voz.surdo = false; // como no Discord: ligar o microfone também liga o som
-  voz.mudo = !voz.mudo;
+  // O botão inverte o que a pessoa vê. Com o som desligado o microfone também está,
+  // então o clique religa os dois (como no Discord).
+  const estavaMudo = voz.mudo || voz.surdo;
+  voz.surdo = false;
+  voz.mudo = !estavaMudo;
   aplicarMudo();
 });
 $("#pv-surdo").addEventListener("click", () => {
@@ -817,6 +876,9 @@ function renderPainelVoz() {
   } else if (estados.some((e) => e === "new" || e === "connecting")) {
     status.textContent = "Conectando…";
     status.dataset.estado = "conectando";
+  } else if (voz.semSom) {
+    status.textContent = "Microfone sem som";
+    status.dataset.estado = "conectando";
   } else {
     status.textContent = "Voz conectada";
     status.dataset.estado = "ok";
@@ -833,7 +895,7 @@ function medir(chave, stream) {
   const analisador = voz.contexto.createAnalyser();
   analisador.fftSize = 512;
   fonte.connect(analisador);
-  voz.medidores.set(chave, { fonte, analisador, dados: new Uint8Array(analisador.fftSize), nivel: 0, ultimaFala: 0 });
+  voz.medidores.set(chave, { fonte, analisador, dados: new Float32Array(analisador.fftSize), nivel: 0, ultimaFala: 0, ultimoSom: Date.now() });
   // setInterval (e não requestAnimationFrame) para continuar medindo com a aba em segundo plano.
   voz.laco ??= setInterval(atualizarNiveis, 100);
 }
@@ -850,17 +912,34 @@ function pararMedidor(chave) {
   }
 }
 
+/** Microfone de verdade sempre capta algum ruído. Silêncio total por vários
+    segundos indica microfone errado ou desligado no próprio aparelho. */
+function conferirMicrofone(m, silenciado, agora) {
+  if (silenciado || m.nivel > SILENCIO_TOTAL) m.ultimoSom = agora;
+  const semSom = agora - m.ultimoSom > AVISAR_SILENCIO_MS;
+  if (semSom !== voz.semSom) {
+    voz.semSom = semSom;
+    renderPainelVoz();
+    if (semSom) avisar("Não chega nenhum som do seu microfone. Clique na engrenagem para escolher outro.", 6000);
+  }
+  if (!$("#dialogo-microfone").open) return;
+  $("#nivel-microfone").value = Math.min(1, m.nivel * 6);
+  $("#dica-microfone").textContent = silenciado
+    ? "Seu microfone está desligado no painel da chamada."
+    : semSom
+      ? "Nenhum som chegando. Escolha outro microfone ou veja se o seu tem um botão ou haste que desliga o som."
+      : "Fale alguma coisa: a barra precisa se mexer.";
+}
+
 function atualizarNiveis() {
   const agora = Date.now();
   for (const [chave, m] of voz.medidores) {
-    m.analisador.getByteTimeDomainData(m.dados);
+    m.analisador.getFloatTimeDomainData(m.dados);
     let soma = 0;
-    for (const v of m.dados) {
-      const x = (v - 128) / 128;
-      soma += x * x;
-    }
+    for (const x of m.dados) soma += x * x;
     m.nivel = Math.sqrt(soma / m.dados.length);
     const silenciado = chave === voz.conexao && (voz.mudo || voz.surdo);
+    if (chave === voz.conexao) conferirMicrofone(m, silenciado, agora);
     if (m.nivel > LIMIAR_FALA && !silenciado) m.ultimaFala = agora;
     const falando = agora - m.ultimaFala < SEGURAR_FALA_MS;
     if (falando !== voz.falando.has(chave)) {
