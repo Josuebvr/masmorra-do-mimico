@@ -14,6 +14,9 @@ const ERROS = {
   nome_sala_invalido: "Use de 2 a 24 letras, números ou hífens no nome da sala.",
   pedido_invalido: "Algo deu errado. Recarregue a página.",
   sala_de_texto: "Essa é uma sala de texto.",
+  conta_removida: "Sua conta foi removida por um admin.",
+  membro_inexistente: "Essa conta não existe mais.",
+  nao_remove_admin: "Contas de admin não podem ser removidas.",
   sala_cheia: "Essa sala de voz está cheia (máximo de 8 pessoas).",
 };
 const AGRUPAR_MS = 5 * 60 * 1000;
@@ -182,6 +185,7 @@ async function sair() {
   estado.token = null;
   localStorage.removeItem("mdm-token");
   encerrarVoz();
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close("cancelar"));
   estado.ws?.close();
   estado.ws = null;
   if (token) {
@@ -199,6 +203,7 @@ function conectar() {
 
   ws.addEventListener("open", () => ws.send(JSON.stringify({ tipo: "autenticar", token: estado.token })));
   ws.addEventListener("message", (e) => {
+    if (estado.ws !== ws) return; // já saiu desta conexão
     let evento;
     try { evento = JSON.parse(e.data); } catch { return; }
     tratarEvento(evento);
@@ -285,6 +290,10 @@ function tratarEvento(ev) {
       renderMembros();
       break;
 
+    case "membro_removido":
+      membroRemovido(ev);
+      break;
+
     case "sala":
       estado.salas.push(ev.sala);
       renderSalas();
@@ -307,8 +316,8 @@ function tratarEvento(ev) {
       break;
 
     case "erro":
-      if (ev.codigo === "sessao_invalida") {
-        avisar(ERROS.sessao_invalida);
+      if (ev.codigo === "sessao_invalida" || ev.codigo === "conta_removida") {
+        avisar(ERROS[ev.codigo], 6000);
         sair();
         return;
       }
@@ -970,17 +979,115 @@ function renderMembros() {
       nome.style.color = ligado ? corDe(m.nome) : "";
       linha.append(avatar(m.nome, true, ligado), nome);
       if (m.admin) linha.append(criar("span", "etiqueta-admin", "Admin"));
+      else if (estado.usuario?.admin) linha.append(botaoRemover(m.nome));
       frag.append(linha);
     }
   }
   $("#lista-membros").replaceChildren(frag);
 }
 
+/* ---------- Remover conta (só admin) ---------- */
+
+function botaoRemover(nome) {
+  const botao = criar("button", "botao-icone membro-remover");
+  botao.type = "button";
+  botao.title = `Remover ${nome}`;
+  botao.setAttribute("aria-label", botao.title);
+  botao.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg>';
+  botao.addEventListener("click", () => {
+    const dialogo = $("#dialogo-remover");
+    dialogo.dataset.nome = nome;
+    $("#remover-nome").textContent = nome;
+    $("#remover-mensagens").checked = false;
+    dialogo.showModal();
+  });
+  return botao;
+}
+
+$("#dialogo-remover form").addEventListener("submit", (e) => {
+  if (e.submitter?.value !== "remover") return;
+  const dialogo = $("#dialogo-remover");
+  const pedido = { tipo: "remover_membro", nome: dialogo.dataset.nome, apagar_mensagens: $("#remover-mensagens").checked };
+  if (!enviar(pedido)) avisar("Sem conexão no momento. A conta não foi removida.");
+});
+
+function membroRemovido(ev) {
+  estado.membros.delete(ev.nome);
+  estado.online.delete(ev.nome);
+  for (const sala of [...estado.digitando.keys()]) pararDigitando(sala, ev.nome);
+  renderMembros();
+  if (ev.apagar_mensagens) {
+    // Mensagens sumiram de várias salas: pede o histórico de novo em vez de remendar.
+    estado.mensagens.clear();
+    estado.completas.clear();
+    estado.carregando.clear();
+    selecionarSala(estado.salaAtual, { focar: false });
+  }
+  if (estado.usuario?.admin) avisar(`A conta ${ev.nome} foi removida.`);
+}
+
+/* ---------- Trocar senha ---------- */
+
+function abrirDialogoSenha() {
+  $("#form-senha").reset();
+  $("#senha-usuario").value = estado.usuario.nome;
+  $("#senha-erro").textContent = "";
+  $("#dialogo-senha").showModal();
+  $("#senha-atual").focus();
+}
+
+/** Fecha sem deixar as senhas digitadas guardadas na página. */
+function fecharDialogoSenha() {
+  $("#form-senha").reset();
+  $("#dialogo-senha").close();
+}
+
+$("#senha-cancelar").addEventListener("click", fecharDialogoSenha);
+$("#dialogo-senha").addEventListener("cancel", () => $("#form-senha").reset()); // tecla Esc
+
+$("#form-senha").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const atual = $("#senha-atual").value;
+  const nova = $("#senha-nova").value;
+  const erro = $("#senha-erro");
+  erro.textContent = "";
+  if (!atual) return void (erro.textContent = "Digite sua senha atual.");
+  if ([...nova].length < 8) return void (erro.textContent = "A senha nova precisa ter pelo menos 8 caracteres.");
+  if (nova !== $("#senha-repetida").value) return void (erro.textContent = "As senhas novas não são iguais.");
+
+  const botao = $("#senha-salvar");
+  botao.disabled = true;
+  try {
+    const r = await fetch("/api/senha", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${estado.token}` },
+      body: JSON.stringify({ atual, nova }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      erro.textContent = dados.erro || "Não foi possível trocar a senha agora. Tente de novo.";
+      return;
+    }
+    fecharDialogoSenha();
+    avisar("Senha trocada. Os outros aparelhos foram desconectados.");
+  } catch {
+    erro.textContent = "Não consegui falar com o servidor. Verifique sua internet.";
+  } finally {
+    botao.disabled = false;
+  }
+});
+
 function renderEu() {
   const u = estado.usuario;
   const caixa = $("#eu");
   const info = criar("div", "eu-info");
   info.append(criar("div", "eu-nome", u.nome), criar("div", "eu-status", u.admin ? "Admin · online" : "Online"));
+  const senha = criar("button", "botao-icone");
+  senha.type = "button";
+  senha.title = "Trocar senha";
+  senha.setAttribute("aria-label", "Trocar senha");
+  senha.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7 7a5 5 0 1 0 4.6 7H14v3h3v-3h2v3h3v-5H11.6A5 5 0 0 0 7 7m0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4"/></svg>';
+  senha.addEventListener("click", abrirDialogoSenha);
   const botao = criar("button", "botao-icone");
   botao.type = "button";
   botao.title = "Sair";
@@ -989,7 +1096,7 @@ function renderEu() {
   botao.addEventListener("click", sair);
   const av = avatar(u.nome, true, true);
   av.style.setProperty("--bolinha-fundo", "#0b0713");
-  caixa.replaceChildren(av, info, botao);
+  caixa.replaceChildren(av, info, senha, botao);
   renderSalas();
 }
 

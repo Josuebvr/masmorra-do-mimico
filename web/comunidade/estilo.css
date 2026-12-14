@@ -332,6 +332,13 @@ a { color: var(--lilas); }
 .campo meter::-webkit-meter-bar { border: 1px solid var(--linha); border-radius: 7px; background: var(--abismo); }
 .campo meter::-webkit-meter-optimum-value { border-radius: 7px; background: var(--verde); }
 
+/* Remover conta */
+.dialogo-texto { margin: 0; color: var(--texto-2); }
+.dialogo-texto b { color: var(--texto); }
+.opcao { display: flex; align-items: center; gap: .6rem; cursor: pointer; }
+.opcao input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--ametista); }
+.botao-perigo { background: #b91c1c; box-shadow: none; }
+
 /* Painel do usuário */
 .eu {
   display: flex;
@@ -602,6 +609,12 @@ a { color: var(--lilas); }
 .membro:hover { background: var(--fundo-3); --bolinha-fundo: var(--fundo-3); }
 .membro.off { opacity: .45; }
 .membro-nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+
+.membro-remover { flex: none; width: 26px; height: 26px; opacity: 0; }
+.membro:hover .membro-remover, .membro-remover:focus-visible { opacity: 1; }
+.membro-remover:hover { color: var(--perigo); }
+/* Celular e tablet não têm "passar o mouse": o botão fica sempre visível. */
+@media (hover: none) { .membro-remover { opacity: 1; } }
 
 /* ---------- Diálogo e aviso ---------- */
 

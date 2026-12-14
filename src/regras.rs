@@ -17,6 +17,12 @@ pub fn nome_valido(nome: &str) -> bool {
     (3..=20).contains(&tamanho) && nome.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
+/// Senha: 8 a 128 caracteres. O máximo evita que alguém mande um texto gigante
+/// só para ocupar o servidor calculando o hash.
+pub fn senha_valida(senha: &str) -> bool {
+    (8..=128).contains(&senha.chars().count())
+}
+
 /// Nome de sala no estilo `minha-sala`: minúsculas, números e hífens, 2 a 24 caracteres.
 /// Espaços viram hífen. Devolve `None` se não der para aproveitar o nome.
 pub fn nome_sala(nome: &str) -> Option<String> {

@@ -7,10 +7,11 @@
 //!
 //! Protocolo (JSON com o campo `tipo`):
 //! - Navegador -> servidor: `autenticar` (primeira mensagem), `enviar`, `historico`,
-//!   `digitando`, `criar_sala`, `apagar`, `entrar_voz`, `sair_voz`, `sinal`.
+//!   `digitando`, `criar_sala`, `apagar`, `remover_membro`, `entrar_voz`, `sair_voz`, `sinal`.
 //!   O texto `ping` é respondido com `pong` pela própria Cloudflare, sem acordar o objeto.
 //! - Servidor -> navegador: `pronto`, `mensagem`, `historico`, `presenca`, `membro`,
-//!   `sala`, `apagada`, `digitando`, `voz_entrou`, `voz_estado`, `sinal`, `erro`.
+//!   `membro_removido`, `sala`, `apagada`, `digitando`, `voz_entrou`, `voz_estado`,
+//!   `sinal`, `erro`.
 //!
 //! Voz: o áudio NÃO passa pelo servidor. Ele vai direto de navegador para navegador
 //! (WebRTC). O servidor só faz a "apresentação": repassa as ofertas, respostas e
@@ -54,6 +55,9 @@ struct Anexo {
     /// Identifica esta conexão (a mesma pessoa pode ter várias abas abertas).
     #[serde(default)]
     conexao: String,
+    /// Sessão (hash do token) usada para entrar. Ao trocar a senha, só ela continua valendo.
+    #[serde(default)]
+    sessao: String,
     /// Sala de voz em que esta conexão está, se estiver em alguma.
     #[serde(default)]
     voz: Option<i64>,
@@ -125,6 +129,19 @@ struct Credenciais {
 }
 
 #[derive(Deserialize)]
+struct TrocaDeSenha {
+    atual: String,
+    nova: String,
+}
+
+#[derive(Deserialize)]
+struct LinhaSessao {
+    chave: String,
+    nome: String,
+    hash: String,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "tipo", rename_all = "snake_case")]
 enum Pedido {
     Autenticar { token: String },
@@ -133,6 +150,7 @@ enum Pedido {
     Digitando { sala: i64 },
     CriarSala { nome: String },
     Apagar { sala: i64, id: i64 },
+    RemoverMembro { nome: String, apagar_mensagens: bool },
     EntrarVoz { sala: i64 },
     SairVoz,
     /// Mensagem do WebRTC (oferta, resposta ou endereço) para outra conexão da sala.
@@ -155,6 +173,12 @@ fn falha(status: u16, texto: &str) -> Result<Response> {
     resposta(status, json!({ "erro": texto }))
 }
 
+/// Hash do token enviado em `Authorization: Bearer ...`, se houver.
+fn sessao_do_pedido(req: &Request) -> Result<Option<String>> {
+    let cabecalho = req.headers().get("Authorization")?.unwrap_or_default();
+    Ok(cabecalho.strip_prefix("Bearer ").map(seguranca::hash_token))
+}
+
 fn preparar_banco(sql: &SqlStorage) -> Result<()> {
     for comando in [
         "CREATE TABLE IF NOT EXISTS usuarios (
@@ -167,6 +191,11 @@ fn preparar_banco(sql: &SqlStorage) -> Result<()> {
             hash_token TEXT PRIMARY KEY,
             chave TEXT NOT NULL,
             criada INTEGER NOT NULL)",
+        // Nomes de contas removidas. Ficam bloqueados para ninguém assumir
+        // o nome (e as mensagens antigas) de quem foi removido.
+        "CREATE TABLE IF NOT EXISTS nomes_bloqueados (
+            chave TEXT PRIMARY KEY,
+            quando INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS salas (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             nome TEXT NOT NULL,
@@ -221,6 +250,7 @@ impl DurableObject for Comunidade {
             (Method::Post, "/api/registrar") => self.registrar(req).await,
             (Method::Post, "/api/entrar") => self.entrar(req).await,
             (Method::Post, "/api/sair") => self.sair(&req),
+            (Method::Post, "/api/senha") => self.trocar_senha(req).await,
             (Method::Get, "/ws") => self.abrir_conexao(&req),
             _ => Response::error("Não encontrado", 404),
         }
@@ -274,11 +304,11 @@ impl Comunidade {
         if !regras::nome_valido(&nome) {
             return falha(400, "O nome precisa ter de 3 a 20 caracteres: letras, números, _ ou -.");
         }
-        if !(8..=128).contains(&c.senha.chars().count()) {
-            return falha(400, "A senha precisa ter pelo menos 8 caracteres.");
+        if !regras::senha_valida(&c.senha) {
+            return falha(400, "A senha precisa ter de 8 a 128 caracteres.");
         }
         let chave = nome.to_lowercase();
-        if self.usuario(&chave)?.is_some() {
+        if self.usuario(&chave)?.is_some() || self.nome_bloqueado(&chave)? {
             return falha(409, "Esse nome já está em uso.");
         }
         let Ok(hash) = seguranca::gerar_hash(&c.senha) else {
@@ -313,14 +343,60 @@ impl Comunidade {
     }
 
     fn sair(&self, req: &Request) -> Result<Response> {
-        let cabecalho = req.headers().get("Authorization")?.unwrap_or_default();
-        if let Some(token) = cabecalho.strip_prefix("Bearer ") {
-            self.sql.exec(
-                "DELETE FROM sessoes WHERE hash_token = ?",
-                vec![seguranca::hash_token(token).into()],
-            )?;
+        if let Some(sessao) = sessao_do_pedido(req)? {
+            self.sql.exec("DELETE FROM sessoes WHERE hash_token = ?", vec![sessao.into()])?;
         }
         resposta(200, json!({ "ok": true }))
+    }
+
+    /// Troca a senha e desconecta os outros aparelhos: quem tiver entrado
+    /// com a senha antiga perde o acesso na hora.
+    async fn trocar_senha(&self, mut req: Request) -> Result<Response> {
+        let sessao = sessao_do_pedido(&req)?.unwrap_or_default();
+        let Ok(pedido) = req.json::<TrocaDeSenha>().await else {
+            return falha(400, "Pedido inválido.");
+        };
+        // A sessão é conferida depois do `await`, para não usar um dado que mudou no meio.
+        let linhas: Vec<LinhaSessao> = self
+            .sql
+            .exec(
+                "SELECT u.chave AS chave, u.nome AS nome, u.hash AS hash
+                 FROM sessoes s JOIN usuarios u ON u.chave = s.chave
+                 WHERE s.hash_token = ?",
+                vec![sessao.clone().into()],
+            )?
+            .to_array()?;
+        let Some(usuario) = linhas.into_iter().next() else {
+            return falha(401, "Sua sessão expirou. Entre de novo.");
+        };
+        if !regras::senha_valida(&pedido.nova) {
+            return falha(400, "A senha nova precisa ter de 8 a 128 caracteres.");
+        }
+        if !seguranca::conferir_senha(&pedido.atual, &usuario.hash) {
+            return falha(403, "A senha atual está incorreta.");
+        }
+        if pedido.nova == pedido.atual {
+            return falha(400, "A senha nova precisa ser diferente da atual.");
+        }
+        let Ok(hash) = seguranca::gerar_hash(&pedido.nova) else {
+            return falha(500, "Erro no servidor. Tente de novo em instantes.");
+        };
+
+        self.sql.exec("UPDATE usuarios SET hash = ? WHERE chave = ?", vec![hash.into(), usuario.chave.clone().into()])?;
+        self.sql.exec(
+            "DELETE FROM sessoes WHERE chave = ? AND hash_token <> ?",
+            vec![usuario.chave.into(), sessao.clone().into()],
+        )?;
+        self.desconectar("sessao_invalida", |a| a.nome == usuario.nome && a.sessao != sessao);
+        resposta(200, json!({ "ok": true }))
+    }
+
+    fn nome_bloqueado(&self, chave: &str) -> Result<bool> {
+        let Contagem { n } = self
+            .sql
+            .exec("SELECT COUNT(*) AS n FROM nomes_bloqueados WHERE chave = ?", vec![chave.into()])?
+            .one()?;
+        Ok(n > 0)
     }
 
     fn usuario(&self, chave: &str) -> Result<Option<LinhaUsuario>> {
@@ -352,13 +428,14 @@ impl Comunidade {
     }
 
     fn autenticar(&self, ws: &WebSocket, token: &str) -> Result<()> {
+        let sessao = seguranca::hash_token(token);
         let linhas: Vec<LinhaMembro> = self
             .sql
             .exec(
                 "SELECT u.nome AS nome, u.admin AS admin
                  FROM sessoes s JOIN usuarios u ON u.chave = s.chave
                  WHERE s.hash_token = ?",
-                vec![seguranca::hash_token(token).into()],
+                vec![sessao.clone().into()],
             )?
             .to_array()?;
         let Some(membro) = linhas.into_iter().next().map(Membro::from) else {
@@ -373,6 +450,7 @@ impl Comunidade {
             nome: membro.nome.clone(),
             admin: membro.admin,
             conexao: conexao.clone(),
+            sessao,
             voz: None,
         })?;
 
@@ -404,6 +482,35 @@ impl Comunidade {
         }
         if let Some(sala) = eu.voz {
             self.anunciar_voz(sala, Some(ws));
+        }
+    }
+
+    /// Desconecta na hora as conexões escolhidas e avisa quem ficou.
+    fn desconectar(&self, codigo: &str, escolher: impl Fn(&Anexo) -> bool) {
+        let mut sairam = Vec::new();
+        for ws in self.state.get_websockets() {
+            let Ok(Some(a)) = ws.deserialize_attachment::<Anexo>() else {
+                continue;
+            };
+            if !escolher(&a) {
+                continue;
+            }
+            let _ = ws.send_with_str(erro(codigo));
+            // Sem anexo, a conexão deixa de contar como autenticada: nada mais que ela
+            // mande é aceito, mesmo que o navegador demore para fechar.
+            let _ = ws.serialize_attachment(None::<Anexo>);
+            let _ = ws.close(Some(4001), Some("sessão encerrada"));
+            sairam.push(a);
+        }
+
+        let online = self.online(None);
+        let nomes: HashSet<&String> = sairam.iter().map(|a| &a.nome).collect();
+        for nome in nomes.into_iter().filter(|n| !online.contains(*n)) {
+            self.anunciar(&json!({ "tipo": "presenca", "nome": nome, "online": false }));
+        }
+        let salas: HashSet<i64> = sairam.iter().filter_map(|a| a.voz).collect();
+        for sala in salas {
+            self.anunciar_voz(sala, None);
         }
     }
 
@@ -578,6 +685,36 @@ impl Comunidade {
                 }
                 self.sql.exec("DELETE FROM mensagens WHERE id = ?", vec![id.into()])?;
                 self.anunciar(&json!({ "tipo": "apagada", "sala": sala, "id": id }));
+            }
+
+            Pedido::RemoverMembro { nome, apagar_mensagens } => {
+                if !eu.admin {
+                    return responder("sem_permissao");
+                }
+                let chave = nome.to_lowercase();
+                let Some(alvo) = self.usuario(&chave)? else {
+                    return responder("membro_inexistente");
+                };
+                // Vale também para a própria conta: a comunidade nunca fica sem admin.
+                if alvo.admin != 0 {
+                    return responder("nao_remove_admin");
+                }
+                self.sql.exec("DELETE FROM sessoes WHERE chave = ?", vec![chave.clone().into()])?;
+                self.sql.exec("DELETE FROM usuarios WHERE chave = ?", vec![chave.clone().into()])?;
+                self.sql.exec(
+                    "INSERT OR REPLACE INTO nomes_bloqueados (chave, quando) VALUES (?, ?)",
+                    vec![chave.into(), agora().into()],
+                )?;
+                if apagar_mensagens {
+                    self.sql.exec("DELETE FROM mensagens WHERE autor = ?", vec![alvo.nome.clone().into()])?;
+                }
+                self.janelas.borrow_mut().remove(&alvo.nome);
+                self.desconectar("conta_removida", |a| a.nome == alvo.nome);
+                self.anunciar(&json!({
+                    "tipo": "membro_removido",
+                    "nome": alvo.nome,
+                    "apagar_mensagens": apagar_mensagens,
+                }));
             }
 
             Pedido::EntrarVoz { sala } => {

@@ -74,6 +74,14 @@ npx wrangler login    # só na primeira vez
 npx wrangler deploy
 ```
 
+## Contas
+
+- Cada pessoa troca a própria senha no botão de chave, ao lado do nome. Isso encerra
+  as sessões dos outros aparelhos (`POST /api/senha {atual, nova}`).
+- O admin remove contas pela lista de membros, com a opção de apagar as mensagens.
+  O nome removido fica bloqueado (tabela `nomes_bloqueados`).
+- Contas de admin não podem ser removidas. Ainda não existe recuperação de senha esquecida.
+
 ## Protocolo do chat (`/ws`)
 
 A primeira mensagem precisa ser `{"tipo":"autenticar","token":"..."}`.
@@ -84,6 +92,9 @@ O texto `ping` é respondido com `pong` pela própria Cloudflare, sem acordar o 
 | `enviar {sala, texto}` | `pronto {usuario, salas, membros, online}` |
 | `historico {sala, antes}` | `mensagem {mensagem}` |
 | `digitando {sala}` | `historico {sala, antes, mensagens, fim}` |
+| `remover_membro {nome, apagar_mensagens}` (admin) | `membro_removido {nome, apagar_mensagens}` |
+| `entrar_voz {sala}` · `sair_voz` | `voz_entrou {sala, conexao, participantes}` · `voz_estado {sala, participantes}` |
+| `sinal {para, dados}` (negociação WebRTC) | `sinal {de, nome, dados}` |
 | `criar_sala {nome}` (admin) | `presenca {nome, online}` · `membro {membro}` |
 | `apagar {sala, id}` (autor ou admin) | `sala {sala}` · `apagada {sala, id}` · `digitando {sala, nome}` |
 | | `erro {codigo}` |

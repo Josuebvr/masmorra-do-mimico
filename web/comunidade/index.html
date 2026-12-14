@@ -147,6 +147,46 @@
     </form>
   </dialog>
 
+  <dialog id="dialogo-senha" class="dialogo">
+    <form id="form-senha" novalidate>
+      <h2>Trocar senha</h2>
+      <input id="senha-usuario" autocomplete="username" hidden />
+      <label class="campo">
+        <span>Senha atual</span>
+        <input id="senha-atual" type="password" autocomplete="current-password" maxlength="128" />
+      </label>
+      <label class="campo">
+        <span>Senha nova</span>
+        <input id="senha-nova" type="password" autocomplete="new-password" maxlength="128" />
+      </label>
+      <label class="campo">
+        <span>Repita a senha nova</span>
+        <input id="senha-repetida" type="password" autocomplete="new-password" maxlength="128" />
+      </label>
+      <p class="dica">Use pelo menos 8 caracteres. Os outros aparelhos conectados na sua conta vão precisar entrar de novo.</p>
+      <p id="senha-erro" class="erro" role="alert"></p>
+      <div class="dialogo-botoes">
+        <button type="button" class="botao-secundario" id="senha-cancelar">Cancelar</button>
+        <button type="submit" class="botao-principal" id="senha-salvar">Trocar senha</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-remover" class="dialogo">
+    <form method="dialog">
+      <h2>Remover conta</h2>
+      <p class="dialogo-texto">A conta <b id="remover-nome"></b> será apagada e desconectada na hora. O nome não poderá ser usado de novo. Não dá para desfazer.</p>
+      <label class="opcao">
+        <input type="checkbox" id="remover-mensagens" />
+        <span>Apagar também todas as mensagens dessa pessoa</span>
+      </label>
+      <div class="dialogo-botoes">
+        <button value="cancelar" class="botao-secundario" autofocus>Cancelar</button>
+        <button value="remover" class="botao-principal botao-perigo">Remover conta</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="aviso" class="toast" role="status" aria-live="polite"></div>
 
   <script src="app.js"></script>
