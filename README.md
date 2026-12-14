@@ -76,8 +76,8 @@ npx wrangler deploy
 
 ## Contas
 
-- Cada pessoa troca a própria senha no botão de chave, ao lado do nome. Isso encerra
-  as sessões dos outros aparelhos (`POST /api/senha {atual, nova}`).
+- Clicar no próprio nome abre o perfil (`/comunidade/#perfil`), onde fica a troca de senha.
+  Trocar a senha encerra as sessões dos outros aparelhos (`POST /api/senha {atual, nova}`).
 - O admin remove contas pela lista de membros, com a opção de apagar as mensagens.
   O nome removido fica bloqueado (tabela `nomes_bloqueados`).
 - Contas de admin não podem ser removidas. Ainda não existe recuperação de senha esquecida.

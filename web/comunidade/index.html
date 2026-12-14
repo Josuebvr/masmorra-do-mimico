@@ -109,6 +109,49 @@
       </form>
     </main>
 
+    <main class="perfil" id="pagina-perfil" aria-labelledby="titulo-perfil" hidden>
+      <header class="conversa-topo">
+        <button type="button" class="botao-icone" id="perfil-voltar" aria-label="Voltar para a conversa" title="Voltar para a conversa">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>
+        </button>
+        <h1 id="titulo-perfil">Meu perfil</h1>
+      </header>
+
+      <div class="perfil-rolagem">
+        <div class="perfil-corpo">
+          <section class="perfil-cartao perfil-pessoa" aria-label="Sua conta">
+            <div id="perfil-avatar"></div>
+            <div>
+              <h2 id="perfil-nome"></h2>
+              <p id="perfil-papel"></p>
+            </div>
+          </section>
+
+          <section class="perfil-cartao" aria-labelledby="titulo-senha">
+            <h2 id="titulo-senha">Trocar senha</h2>
+            <form id="form-senha" novalidate>
+              <input id="senha-usuario" autocomplete="username" hidden />
+              <label class="campo">
+                <span>Senha atual</span>
+                <input id="senha-atual" type="password" autocomplete="current-password" maxlength="128" />
+              </label>
+              <label class="campo">
+                <span>Senha nova</span>
+                <input id="senha-nova" type="password" autocomplete="new-password" maxlength="128" />
+              </label>
+              <label class="campo">
+                <span>Repita a senha nova</span>
+                <input id="senha-repetida" type="password" autocomplete="new-password" maxlength="128" />
+              </label>
+              <p class="dica">Use pelo menos 8 caracteres. Os outros aparelhos conectados na sua conta vão precisar entrar de novo.</p>
+              <p id="senha-erro" class="erro" role="alert"></p>
+              <button type="submit" class="botao-principal" id="senha-salvar">Trocar senha</button>
+            </form>
+          </section>
+        </div>
+      </div>
+    </main>
+
     <aside class="membros" id="membros" aria-label="Membros">
       <div id="lista-membros"></div>
     </aside>
@@ -144,31 +187,6 @@
       </label>
       <p class="dica" id="dica-microfone">Fale alguma coisa: a barra precisa se mexer.</p>
       <div class="dialogo-botoes"><button class="botao-principal">Pronto</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="dialogo-senha" class="dialogo">
-    <form id="form-senha" novalidate>
-      <h2>Trocar senha</h2>
-      <input id="senha-usuario" autocomplete="username" hidden />
-      <label class="campo">
-        <span>Senha atual</span>
-        <input id="senha-atual" type="password" autocomplete="current-password" maxlength="128" />
-      </label>
-      <label class="campo">
-        <span>Senha nova</span>
-        <input id="senha-nova" type="password" autocomplete="new-password" maxlength="128" />
-      </label>
-      <label class="campo">
-        <span>Repita a senha nova</span>
-        <input id="senha-repetida" type="password" autocomplete="new-password" maxlength="128" />
-      </label>
-      <p class="dica">Use pelo menos 8 caracteres. Os outros aparelhos conectados na sua conta vão precisar entrar de novo.</p>
-      <p id="senha-erro" class="erro" role="alert"></p>
-      <div class="dialogo-botoes">
-        <button type="button" class="botao-secundario" id="senha-cancelar">Cancelar</button>
-        <button type="submit" class="botao-principal" id="senha-salvar">Trocar senha</button>
-      </div>
     </form>
   </dialog>
 

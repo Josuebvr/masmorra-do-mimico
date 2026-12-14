@@ -347,6 +347,20 @@ a { color: var(--lilas); }
   padding: .55rem .6rem;
   background: #0b0713;
 }
+.eu-perfil {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .3rem .4rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  --bolinha-fundo: #0b0713;
+}
+.eu-perfil:hover, .eu-perfil[aria-current] { background: var(--fundo-3); --bolinha-fundo: var(--fundo-3); }
 .eu-info { flex: 1; min-width: 0; line-height: 1.2; }
 .eu-nome { font-weight: 600; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .eu-status { font-size: .75rem; color: var(--texto-3); }
@@ -581,6 +595,37 @@ a { color: var(--lilas); }
 .botao-enviar:hover { filter: brightness(1.15); }
 .botao-enviar:active { transform: scale(.95); }
 
+/* ---------- Página de perfil ----------
+   Ocupa o lugar da conversa e da lista de membros. A lista de salas e o painel
+   da chamada continuam na tela. */
+
+.perfil {
+  grid-column: 3 / -1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--fundo-2);
+}
+.app.no-perfil .conversa, .app.no-perfil .membros { display: none; }
+.app.no-perfil .sala[aria-current]:not(:hover) { background: transparent; color: var(--texto-3); }
+.perfil-rolagem { flex: 1; overflow-y: auto; padding: 2rem 1rem; }
+.perfil-corpo { width: min(520px, 100%); margin: 0 auto; display: grid; gap: 1rem; }
+.perfil-cartao {
+  padding: 1.5rem;
+  border: 1px solid var(--linha);
+  border-radius: 14px;
+  background: var(--fundo-1);
+}
+.perfil-cartao h2 { margin: 0; font: 700 1.15rem var(--titulo); color: var(--ouro-claro); }
+.perfil-pessoa { display: flex; align-items: center; gap: 1.1rem; }
+.perfil-pessoa > div:last-child { min-width: 0; }
+.perfil-pessoa h2 { font: 700 1.35rem/1.25 var(--corpo); color: var(--texto); overflow-wrap: anywhere; }
+.perfil-pessoa p { margin: .15rem 0 0; color: var(--texto-2); }
+.perfil-pessoa .avatar { width: 72px; height: 72px; font-size: 1.8rem; }
+#form-senha { display: grid; gap: .9rem; margin-top: 1rem; }
+#form-senha .botao-principal { justify-self: start; }
+
 /* ---------- Membros ---------- */
 
 .membros {
@@ -676,6 +721,7 @@ a { color: var(--lilas); }
 @media (max-width: 760px) {
   .app, .app.membros-oculto { grid-template-columns: minmax(0, 1fr); }
   .so-celular { display: grid; }
+  .perfil { grid-column: 1 / -1; }
   .trilho, .lateral {
     position: fixed;
     top: 0;

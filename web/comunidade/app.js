@@ -188,6 +188,8 @@ async function sair() {
   document.querySelectorAll("dialog[open]").forEach((d) => d.close("cancelar"));
   estado.ws?.close();
   estado.ws = null;
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  aplicarPagina();
   if (token) {
     fetch("/api/sair", { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
@@ -245,6 +247,7 @@ function tratarEvento(ev) {
       const existe = estado.salas.some((s) => s.id === estado.salaAtual);
       const primeira = estado.salas.find((s) => s.tipo === "texto");
       selecionarSala(existe ? estado.salaAtual : primeira?.id, { focar: false });
+      aplicarPagina();
       break;
     }
 
@@ -344,7 +347,7 @@ function selecionarSala(id, { focar = true } = {}) {
   $("#titulo-sala").textContent = sala.nome;
   $("#topico-sala").textContent = sala.topico || "";
   $("#campo-mensagem").placeholder = `Conversar em #${sala.nome}`;
-  document.title = `#${sala.nome} · Masmorra do Mímico`;
+  if (!perfilAberto()) document.title = `#${sala.nome} · Masmorra do Mímico`;
   renderSalas();
   renderDigitando();
 
@@ -401,7 +404,10 @@ function renderSalas() {
       if (naoLidas) botao.append(criar("span", "sala-contador", naoLidas > 99 ? "99+" : String(naoLidas)));
       if (ehVoz) botao.title = s.id === voz.sala ? "Você está nesta sala" : "Entrar na sala de voz";
 
-      botao.addEventListener("click", () => selecionarSala(s.id));
+      botao.addEventListener("click", () => {
+        if (!ehVoz) fecharPerfil(); // entrar na voz não tira a pessoa do perfil
+        selecionarSala(s.id);
+      });
       frag.append(botao);
 
       // Quem está na sala de voz aparece logo abaixo dela, como no Discord.
@@ -1026,24 +1032,60 @@ function membroRemovido(ev) {
   if (estado.usuario?.admin) avisar(`A conta ${ev.nome} foi removida.`);
 }
 
-/* ---------- Trocar senha ---------- */
+/* ---------- Página de perfil ----------
+   Abre dentro da comunidade (/comunidade/#perfil) para não derrubar a conexão
+   nem a chamada de voz. O # no endereço faz o botão Voltar do navegador funcionar. */
 
-function abrirDialogoSenha() {
+const perfilAberto = () => $("#app").classList.contains("no-perfil");
+
+/** Mostra a conversa ou o perfil, conforme o endereço. */
+function aplicarPagina() {
+  const abrir = location.hash === "#perfil" && !!estado.token && !!estado.usuario;
+  if (abrir) renderPerfil();
+  if (abrir === perfilAberto()) return;
+  $("#app").classList.toggle("no-perfil", abrir);
+  $("#pagina-perfil").hidden = !abrir;
+  // Entrando ou saindo, não ficam senhas digitadas na página.
   $("#form-senha").reset();
-  $("#senha-usuario").value = estado.usuario.nome;
   $("#senha-erro").textContent = "";
-  $("#dialogo-senha").showModal();
-  $("#senha-atual").focus();
+  marcarPerfilAtual();
+  fecharPaineis();
+  if (abrir) {
+    document.title = "Meu perfil · Masmorra do Mímico";
+    $("#perfil-voltar").focus();
+  } else {
+    const sala = estado.salas.find((s) => s.id === estado.salaAtual);
+    if (sala) document.title = `#${sala.nome} · Masmorra do Mímico`;
+    renderMensagens("fim");
+  }
 }
 
-/** Fecha sem deixar as senhas digitadas guardadas na página. */
-function fecharDialogoSenha() {
-  $("#form-senha").reset();
-  $("#dialogo-senha").close();
+function fecharPerfil() {
+  if (location.hash !== "#perfil") return;
+  history.pushState(null, "", location.pathname);
+  aplicarPagina();
 }
 
-$("#senha-cancelar").addEventListener("click", fecharDialogoSenha);
-$("#dialogo-senha").addEventListener("cancel", () => $("#form-senha").reset()); // tecla Esc
+function marcarPerfilAtual() {
+  const botao = $(".eu-perfil");
+  if (!botao) return;
+  if (perfilAberto()) botao.setAttribute("aria-current", "page");
+  else botao.removeAttribute("aria-current");
+}
+
+function renderPerfil() {
+  const u = estado.usuario;
+  $("#perfil-avatar").replaceChildren(avatar(u.nome));
+  $("#perfil-nome").textContent = u.nome;
+  $("#perfil-papel").textContent = u.admin ? "Admin da comunidade" : "Membro da comunidade";
+  $("#senha-usuario").value = u.nome;
+}
+
+window.addEventListener("hashchange", aplicarPagina);
+window.addEventListener("popstate", aplicarPagina);
+$("#perfil-voltar").addEventListener("click", fecharPerfil);
+
+/* ---------- Trocar senha ---------- */
 
 $("#form-senha").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1068,7 +1110,8 @@ $("#form-senha").addEventListener("submit", async (e) => {
       erro.textContent = dados.erro || "Não foi possível trocar a senha agora. Tente de novo.";
       return;
     }
-    fecharDialogoSenha();
+    $("#form-senha").reset();
+    $("#senha-usuario").value = estado.usuario.nome;
     avisar("Senha trocada. Os outros aparelhos foram desconectados.");
   } catch {
     erro.textContent = "Não consegui falar com o servidor. Verifique sua internet.";
@@ -1082,21 +1125,22 @@ function renderEu() {
   const caixa = $("#eu");
   const info = criar("div", "eu-info");
   info.append(criar("div", "eu-nome", u.nome), criar("div", "eu-status", u.admin ? "Admin · online" : "Online"));
-  const senha = criar("button", "botao-icone");
-  senha.type = "button";
-  senha.title = "Trocar senha";
-  senha.setAttribute("aria-label", "Trocar senha");
-  senha.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M7 7a5 5 0 1 0 4.6 7H14v3h3v-3h2v3h3v-5H11.6A5 5 0 0 0 7 7m0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4"/></svg>';
-  senha.addEventListener("click", abrirDialogoSenha);
+  const perfil = criar("button", "eu-perfil");
+  perfil.type = "button";
+  perfil.title = "Abrir meu perfil";
+  perfil.append(avatar(u.nome, true, true), info);
+  perfil.addEventListener("click", () => {
+    location.hash = "perfil";
+    fecharPaineis();
+  });
   const botao = criar("button", "botao-icone");
   botao.type = "button";
   botao.title = "Sair";
   botao.setAttribute("aria-label", "Sair da conta");
   botao.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 17v-3H3v-4h7V7l5 5zm2-14h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7v-2h7V5h-7z"/></svg>';
   botao.addEventListener("click", sair);
-  const av = avatar(u.nome, true, true);
-  av.style.setProperty("--bolinha-fundo", "#0b0713");
-  caixa.replaceChildren(av, info, senha, botao);
+  caixa.replaceChildren(perfil, botao);
+  marcarPerfilAtual();
   renderSalas();
 }
 
