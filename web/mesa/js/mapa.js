@@ -1,0 +1,452 @@
+/* O mapa: imagem, névoa, grade, peças, áreas e as ferramentas de quem olha.
+   Posições são frações da imagem (0 a 1), iguais às do servidor. O jogador recebe a imagem
+   já coberta; aqui a névoa só é desenhada para o mestre, meio transparente. */
+
+import { soltar, url } from "./arquivos.js";
+import { corDe } from "./base.js";
+
+const CASA_M = 1.5;
+export const FERRAMENTAS = {
+  mover: "Mover", regua: "Medir", apontar: "Apontar",
+  sala: "Abrir ou fechar sala", poligono: "Desenhar sala", abrir: "Abrir a névoa", cobrir: "Cobrir de névoa",
+  area: "Área de efeito", grade: "Acertar a grade", marcador: "Marcador",
+};
+
+const lerPontos = (t = "") => t.trim().split(/\s+/).filter(Boolean).map((p) => p.split(",").map(Number));
+export const escreverPontos = (v) => v.map((p) => p.map((n) => n.toFixed(4)).join(",")).join(" ");
+const casasDa = (g) => Math.min(300, Math.max(4, g?.casas || 30));
+
+function dentro(v, [x, y]) {
+  let c = false;
+  for (let i = 0, j = v.length - 1; i < v.length; j = i++) {
+    const [a, b] = [v[i], v[j]];
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+const areaDe = (v) => Math.abs(v.reduce((s, p, i) => s + p[0] * v[(i + 1) % v.length][1] - v[(i + 1) % v.length][0] * p[1], 0) / 2);
+/** Distância entre dois pontos. Com a grade ligada conta casas, e a diagonal vale uma. */
+export function metros(a, b, grade, prop) {
+  const c = casasDa(grade), e = (p) => [p[0] * c - (grade?.x || 0), p[1] * prop * c - (grade?.y || 0)];
+  const [p, q] = [e(a), e(b)];
+  const n = grade?.ligada ? Math.max(Math.abs(Math.floor(p[0]) - Math.floor(q[0])), Math.abs(Math.floor(p[1]) - Math.floor(q[1]))) : Math.hypot(p[0] - q[0], p[1] - q[1]);
+  return n * CASA_M;
+}
+export const emMetros = (m) => `${m.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} m`;
+/** Encaixa a peça nas casas. */
+function encaixar([x, y], n, grade, prop) {
+  if (!grade?.ligada) return [x, y];
+  const c = casasDa(grade), meio = n % 2 ? 0.5 : 0;
+  const um = (v, o) => (n % 2 ? Math.floor(v - o) : Math.round(v - o)) + meio + o;
+  return [um(x * c, grade.x || 0) / c, um(y * prop * c, grade.y || 0) / c / prop];
+}
+/** Abre ou fecha uma sala: tira os gestos antigos dela e põe um novo por cima. */
+export function alternarSala(desenho, sala) {
+  const aberta = [...(desenho.passos || [])].reverse().find((p) => p.sala === sala)?.abre;
+  return { ...desenho, passos: [...(desenho.passos || []).filter((p) => p.sala !== sala), { sala, abre: !aberta }] };
+}
+
+/** Pinta a névoa em `c`: opaca em tudo, menos onde os gestos abriram. */
+function pintarNevoa(c, desenho, L, A) {
+  c.globalCompositeOperation = "source-over";
+  c.fillStyle = "#0b0714";
+  c.fillRect(0, 0, L, A);
+  const salas = new Map((desenho.salas || []).map((s) => [s.id, lerPontos(s.pontos)]));
+  c.lineCap = c.lineJoin = "round";
+  c.strokeStyle = "#0b0714";
+  for (const p of desenho.passos || []) {
+    const v = p.sala != null ? salas.get(p.sala) : lerPontos(p.pontos);
+    if (!v?.length) continue;
+    c.globalCompositeOperation = p.abre ? "destination-out" : "source-over";
+    c.beginPath();
+    v.forEach(([x, y]) => c.lineTo(x * L, y * A));
+    if (p.sala != null) { c.closePath(); c.fill(); }
+    else {
+      if (v.length === 1) c.lineTo(v[0][0] * L + 0.01, v[0][1] * A);
+      c.lineWidth = p.raio * 2 * L;
+      c.stroke();
+    }
+  }
+  c.globalCompositeOperation = "source-over";
+}
+/** A cópia que os jogadores recebem: o que está coberto não existe nela. */
+export async function comporPublica(arquivo, desenho) {
+  const img = await carregar(arquivo);
+  const e = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+  const [L, A] = [Math.round(img.naturalWidth * e), Math.round(img.naturalHeight * e)];
+  const nevoa = new OffscreenCanvas(L, A), tela = new OffscreenCanvas(L, A);
+  pintarNevoa(nevoa.getContext("2d"), desenho, L, A);
+  const c = tela.getContext("2d");
+  c.drawImage(img, 0, 0, L, A);
+  c.drawImage(nevoa, 0, 0);
+  return tela.convertToBlob({ type: "image/webp", quality: 0.84 });
+}
+
+const imagens = new Map();
+function carregar(id) {
+  if (!imagens.has(id)) {
+    const p = url(id).then(async (u) => { const i = new Image(); i.src = u; await i.decode(); return i; });
+    p.catch(() => imagens.delete(id));
+    imagens.set(id, p);
+  }
+  return imagens.get(id);
+}
+const prontas = new Map();
+function imagemPronta(id, avisar) {
+  if (id == null) return null;
+  if (!prontas.has(id)) {
+    prontas.set(id, null);
+    carregar(id).then((i) => { prontas.set(id, i); avisar(); }).catch(() => prontas.delete(id));
+  }
+  return prontas.get(id);
+}
+
+export class Mapa {
+  /** `acoes`: mover(peca,x,y), apontar(x,y), clicarPeca(peca), tocarSala(id), novaSala(pontos),
+      pincel(abre,raio,pontos), novaArea(a), medirGrade(casas,x,y), novoMarcador(x,y), clicarMarcador(i), moverArea(id,x,y) */
+  constructor(acoes, { mestre = false } = {}) {
+    Object.assign(this, { acoes, mestre, dados: null, ferramenta: "mover", raio: 0.04, forma: "esfera", tamanho: 6, vista: { x: 0.5, y: 0.5, z: 1 }, toques: new Map(), gesto: null, pings: [], animadas: new Map(), fundo: null });
+    const tela = (this.tela = document.createElement("canvas"));
+    tela.className = "mapa-tela";
+    tela.tabIndex = 0;
+    tela.setAttribute("aria-label", "Mapa. Arraste para andar, use a roda para aproximar.");
+    this.el = Object.assign(document.createElement("div"), { className: "mapa" });
+    this.el.dataset.k = "mapa";
+    this.el._fixo = true;
+    this.el.append(tela);
+    new ResizeObserver(() => this.desenhar()).observe(this.el);
+    tela.onpointerdown = (e) => this.descer(e);
+    tela.onpointermove = (e) => this.andar(e);
+    tela.onpointerup = tela.onpointercancel = (e) => this.subir(e);
+    tela.ondblclick = (e) => this.ferramenta === "mover" && this.acoes.apontar?.(...this.ponto(e));
+    tela.oncontextmenu = (e) => e.preventDefault();
+    tela.addEventListener("wheel", (e) => { e.preventDefault(); this.aproximar(Math.exp(-e.deltaY * 0.0015), this.local(e)); }, { passive: false });
+    tela.onkeydown = (e) => this.tecla(e);
+  }
+
+  /** dados: { id, arquivo, largura, altura, desenho, pecas, areas, marcadores } */
+  mostrar(dados) {
+    const mudouMapa = dados?.id !== this.dados?.id;
+    if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.fundo = null; this.selecionada = null; }
+    this.dados = dados;
+    if (dados?.arquivo != null) {
+      // A cópia nova só entra depois de baixada: a névoa abre sem piscar.
+      const pedido = (this.pedido = dados.arquivo);
+      carregar(dados.arquivo).then((i) => {
+        if (this.pedido !== pedido) return;
+        if (this.aberto != null && this.aberto !== pedido) { imagens.delete(this.aberto); soltar(this.aberto); }
+        this.aberto = pedido;
+        this.fundo = i;
+        this.desenhar();
+      }).catch(() => {});
+    }
+    this.nevoaVelha = true;
+    this.desenhar();
+  }
+  usar(f) { this.ferramenta = f; this.gesto = null; this.poligono = null; this.desenhar(); }
+  get prop() { return this.dados?.largura > 0 ? this.dados.altura / this.dados.largura : 1; }
+  get grade() { return this.dados?.desenho?.grade; }
+
+  /* ---------- posições ---------- */
+  medidas() {
+    const L = this.el.clientWidth, A = this.el.clientHeight;
+    const base = Math.min(L, A / this.prop) * 0.98 * this.vista.z;
+    return { L, A, larg: base, alt: base * this.prop, x0: L / 2 - this.vista.x * base, y0: A / 2 - this.vista.y * base * this.prop };
+  }
+  local(e) { const r = this.tela.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  ponto(e) { const m = this.medidas(), [x, y] = this.local(e); return [(x - m.x0) / m.larg, (y - m.y0) / m.alt]; }
+  naTela([x, y]) { const m = this.medidas(); return [m.x0 + x * m.larg, m.y0 + y * m.alt]; }
+  aproximar(k, [px, py]) {
+    const m = this.medidas(), z = Math.min(14, Math.max(0.6, this.vista.z * k)), real = z / this.vista.z;
+    const fx = (px - m.x0) / m.larg, fy = (py - m.y0) / m.alt;
+    this.vista = { z, x: fx - (px - m.L / 2) / (m.larg * real), y: fy - (py - m.A / 2) / (m.alt * real) };
+    this.desenhar();
+  }
+  focar(x, y, largura) {
+    const de = { ...this.vista }, inicio = performance.now();
+    const z = largura ? Math.min(14, Math.max(0.6, this.medidas().L / (largura * (this.medidas().larg / this.vista.z)))) : this.vista.z;
+    const passo = (t) => {
+      const k = Math.min(1, (t - inicio) / 450), s = k * k * (3 - 2 * k);
+      this.vista = { x: de.x + (x - de.x) * s, y: de.y + (y - de.y) * s, z: de.z + (z - de.z) * s };
+      this.desenhar();
+      if (k < 1) requestAnimationFrame(passo);
+    };
+    requestAnimationFrame(passo);
+  }
+  enquadrar() { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.desenhar(); }
+
+  /* ---------- toques ---------- */
+  pecaEm([x, y]) {
+    const c = casasDa(this.grade);
+    return [...(this.dados?.pecas || [])].reverse().find((p) => Math.hypot(p.x - x, (p.y - y) * this.prop) <= Math.max((p.casas || 1) / 2 / c, 14 / this.medidas().larg));
+  }
+  descer(e) {
+    if (!this.dados) return;
+    this.tela.setPointerCapture(e.pointerId);
+    this.toques.set(e.pointerId, this.local(e));
+    if (this.toques.size === 2) { this.gesto = { tipo: "pinca", d: this.abertura() }; return; }
+    const p = this.ponto(e), f = e.button === 0 ? this.ferramenta : "andar";
+    const g = (this.gesto = { tipo: "andar", de: p, ate: p, inicio: this.local(e), vista: { ...this.vista } });
+    if (f === "mover") {
+      const peca = this.pecaEm(p);
+      if (peca) Object.assign(g, { tipo: peca.minha || this.mestre ? "peca" : "olhar", peca, dx: peca.x - p[0], dy: peca.y - p[1], de: [peca.x, peca.y], ate: [peca.x, peca.y] });
+      else {
+        const m = (this.dados.marcadores || []).findIndex((m) => this.perto(m, p));
+        const a = this.mestre && [...(this.dados.areas || [])].reverse().find((a) => this.perto(a, p));
+        if (m >= 0) Object.assign(g, { tipo: "marcador", i: m });
+        else if (a) Object.assign(g, { tipo: "moverArea", area: a, de: [a.x, a.y], ate: [a.x, a.y] });
+      }
+    } else if (f === "abrir" || f === "cobrir") Object.assign(g, { tipo: "pincel", abre: f === "abrir", pontos: [p] });
+    else if (f === "poligono") Object.assign(g, { tipo: "laco", pontos: [p] });
+    else if (f !== "andar") g.tipo = f === "marcador" ? "marcadorNovo" : f;
+    this.desenhar();
+  }
+  perto(m, p) { return Math.hypot(m.x - p[0], (m.y - p[1]) * this.prop) * this.medidas().larg < 16; }
+  abertura() { const [a, b] = [...this.toques.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; }
+  andar(e) {
+    if (!this.toques.has(e.pointerId)) {
+      if (this.poligono) { this.cursor = this.ponto(e); this.desenhar(); }
+      else if (this.ferramenta === "abrir" || this.ferramenta === "cobrir") { this.cursor = this.ponto(e); this.desenhar(); }
+      return;
+    }
+    this.toques.set(e.pointerId, this.local(e));
+    const g = this.gesto, p = this.ponto(e);
+    if (!g) return;
+    const l = this.local(e);
+    if (g.tipo === "pinca" && this.toques.size === 2) {
+      const n = this.abertura(), m = this.medidas();
+      this.vista.x -= (n.c[0] - g.d.c[0]) / m.larg;
+      this.vista.y -= (n.c[1] - g.d.c[1]) / m.alt;
+      this.aproximar(n.d / g.d.d, n.c);
+      g.d = n;
+      return;
+    }
+    if (Math.hypot(l[0] - g.inicio[0], l[1] - g.inicio[1]) > 5) g.moveu = true;
+    if (g.tipo === "andar" || g.tipo === "sala" || g.tipo === "marcador" || g.tipo === "olhar") {
+      if (!g.moveu) return;
+      const m = this.medidas();
+      this.vista = { z: g.vista.z, x: g.vista.x - (l[0] - g.inicio[0]) / m.larg, y: g.vista.y - (l[1] - g.inicio[1]) / m.alt };
+    } else if (g.tipo === "peca") g.ate = encaixar([p[0] + g.dx, p[1] + g.dy], g.peca.casas || 1, this.grade, this.prop).map((n) => Math.min(1, Math.max(0, n)));
+    else if (g.tipo === "pincel" || g.tipo === "laco") {
+      const u = g.pontos[g.pontos.length - 1];
+      if (Math.hypot(u[0] - p[0], u[1] - p[1]) * this.medidas().larg > 5) g.pontos.push(p);
+      this.cursor = p;
+    } else g.ate = p;
+    this.desenhar();
+  }
+  subir(e) {
+    this.toques.delete(e.pointerId);
+    const g = this.gesto;
+    if (!g) return;
+    if (g.tipo === "pinca") { if (!this.toques.size) this.gesto = null; return; }
+    this.gesto = null;
+    const p = this.ponto(e), a = this.acoes;
+    if (e.type === "pointercancel") return this.desenhar();
+    switch (g.tipo) {
+      case "peca":
+        if (g.moveu) {
+          this.animadas.set(g.peca.id, { x: g.ate[0], y: g.ate[1] });
+          [g.peca.x, g.peca.y] = g.ate; // já fica no lugar enquanto o servidor confirma
+          a.mover?.(g.peca, ...g.ate);
+        } else { this.selecionada = g.peca.id; a.clicarPeca?.(g.peca); }
+        break;
+      case "olhar": if (!g.moveu) a.clicarPeca?.(g.peca); break;
+      case "marcador": if (!g.moveu) a.clicarMarcador?.(g.i); break;
+      case "moverArea": a.moverArea?.(g.area, ...(g.moveu ? g.ate : [null, null])); break;
+      case "apontar": a.apontar?.(...p); break;
+      case "sala": if (!g.moveu) {
+        const s = (this.dados.desenho?.salas || []).map((x) => ({ id: x.id, v: lerPontos(x.pontos) })).filter((x) => dentro(x.v, p)).sort((x, y) => areaDe(x.v) - areaDe(y.v))[0];
+        if (s) a.tocarSala?.(s.id);
+      } break;
+      case "pincel": a.pincel?.(g.abre, this.raio, g.pontos); break;
+      case "laco":
+        // Arrastar desenha à mão livre; cliques põem os cantos um a um.
+        if (g.moveu && g.pontos.length > 4 && !this.poligono) a.novaSala?.(g.pontos);
+        else {
+          const v = (this.poligono ??= []);
+          const fecha = v.length > 2 && Math.hypot(v[0][0] - p[0], (v[0][1] - p[1]) * this.prop) * this.medidas().larg < 14;
+          if (fecha) { this.poligono = null; a.novaSala?.(v); } else v.push(p);
+        }
+        break;
+      case "area": a.novaArea?.({ forma: this.forma, x: g.de[0], y: g.de[1], metros: this.tamanho, angulo: this.angulo(g) }); break;
+      case "grade": if (g.moveu) {
+        const n = Math.max(1, Math.round(this.casasDoGesto || 5)), larg = Math.abs(p[0] - g.de[0]) / n;
+        if (larg > 0.002) {
+          const c = 1 / larg, resto = (v) => ((v % 1) + 1) % 1;
+          a.medirGrade?.(+c.toFixed(3), +resto(Math.min(p[0], g.de[0]) * c).toFixed(3), +resto(Math.min(p[1], g.de[1]) * this.prop * c).toFixed(3));
+        }
+      } break;
+      case "marcadorNovo": a.novoMarcador?.(...p); break;
+    }
+    this.desenhar();
+  }
+  angulo(g) { return (Math.atan2((g.ate[1] - g.de[1]) * this.prop, g.ate[0] - g.de[0]) * 180) / Math.PI; }
+  tecla(e) {
+    const passos = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (e.key === "Escape") { this.poligono = null; this.gesto = null; return this.desenhar(); }
+    if (e.key === "+" || e.key === "=" || e.key === "-") return this.aproximar(e.key === "-" ? 0.8 : 1.25, [this.el.clientWidth / 2, this.el.clientHeight / 2]);
+    if (!passos || !this.dados) return;
+    e.preventDefault();
+    // Sem peça escolhida, o jogador anda com a dele.
+    const p = this.dados.pecas.find((x) => x.id === this.selecionada && (x.minha || this.mestre)) || (!this.mestre && this.dados.pecas.find((x) => x.minha));
+    if (!p) return;
+    const c = casasDa(this.grade);
+    const [x, y] = encaixar([p.x + passos[0] / c, p.y + passos[1] / c / this.prop], p.casas || 1, this.grade, this.prop);
+    [p.x, p.y] = [x, y];
+    this.acoes.mover?.(p, x, y);
+    this.desenhar();
+  }
+  ping(x, y, nome) { this.pings.push({ x, y, nome, t: performance.now() }); this.desenhar(); }
+
+  /* ---------- desenho ---------- */
+  desenhar() {
+    if (this.marcado) return;
+    this.marcado = true;
+    requestAnimationFrame((t) => { this.marcado = false; if (this.el.isConnected) this.quadro(t); });
+  }
+  quadro(t) {
+    const { L, A, larg, alt, x0, y0 } = this.medidas(), dpr = Math.min(2, devicePixelRatio || 1);
+    if (this.tela.width !== Math.round(L * dpr) || this.tela.height !== Math.round(A * dpr)) [this.tela.width, this.tela.height] = [Math.round(L * dpr), Math.round(A * dpr)];
+    const c = this.tela.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, L, A);
+    const d = this.dados;
+    if (!d) return;
+    c.fillStyle = "#0b0714";
+    c.fillRect(x0, y0, larg, alt);
+    if (this.fundo) c.drawImage(this.fundo, x0, y0, larg, alt);
+    const casa = larg / casasDa(this.grade), P = (p) => [x0 + p[0] * larg, y0 + p[1] * alt];
+    if (this.grade?.ligada) this.pintarGrade(c, x0, y0, larg, alt, casa);
+    if (this.mestre && d.desenho?.nevoa) this.pintarNevoaDoMestre(c, x0, y0, larg, alt);
+    if (this.mestre && ["sala", "poligono"].includes(this.ferramenta)) for (const s of d.desenho?.salas || []) {
+      const v = lerPontos(s.pontos).map(P);
+      this.linha(c, v, "#f3d58a", 1.5, true);
+      const cx = v.reduce((a, p) => a + p[0], 0) / v.length, cy = v.reduce((a, p) => a + p[1], 0) / v.length;
+      this.rotulo(c, s.nome || "Sala", cx, cy);
+    }
+    for (const a of d.areas || []) this.area(c, a, P, casa);
+    (d.marcadores || []).forEach((m) => this.marcador(c, m, P([m.x, m.y])));
+    let anima = false;
+    for (const p of d.pecas || []) anima = this.peca(c, p, P, casa) || anima;
+    anima = this.pintarGesto(c, P, casa, larg) || anima;
+    this.pings = this.pings.filter((p) => t - p.t < 2600);
+    for (const p of this.pings) {
+      const k = ((t - p.t) % 1300) / 1300, [x, y] = P([p.x, p.y]);
+      c.strokeStyle = corDe(p.nome); c.lineWidth = 3; c.globalAlpha = 1 - k;
+      c.beginPath(); c.arc(x, y, 8 + k * 46, 0, 7); c.stroke(); c.globalAlpha = 1;
+      this.rotulo(c, p.nome, x, y + 26);
+      anima = true;
+    }
+    if (anima) this.desenhar();
+  }
+  pintarGrade(c, x0, y0, larg, alt, casa) {
+    if (casa < 5) return;
+    const g = this.grade;
+    c.strokeStyle = "#ffffff2e"; c.lineWidth = 1; c.beginPath();
+    for (let x = ((g.x || 0) % 1) * casa; x <= larg; x += casa) { c.moveTo(x0 + x, y0); c.lineTo(x0 + x, y0 + alt); }
+    for (let y = ((g.y || 0) % 1) * casa; y <= alt; y += casa) { c.moveTo(x0, y0 + y); c.lineTo(x0 + larg, y0 + y); }
+    c.stroke();
+  }
+  pintarNevoaDoMestre(c, x0, y0, larg, alt) {
+    if (this.nevoaVelha || !this.nevoa) {
+      this.nevoa ??= document.createElement("canvas");
+      [this.nevoa.width, this.nevoa.height] = [1200, Math.max(1, Math.round(1200 * this.prop))];
+      pintarNevoa(this.nevoa.getContext("2d"), this.dados.desenho, 1200, 1200 * this.prop);
+      this.nevoaVelha = false;
+    }
+    c.globalAlpha = 0.62; c.drawImage(this.nevoa, x0, y0, larg, alt); c.globalAlpha = 1;
+  }
+  linha(c, v, cor, w = 2, fecha = false) { c.strokeStyle = cor; c.lineWidth = w; c.beginPath(); v.forEach((p) => c.lineTo(...p)); if (fecha) c.closePath(); c.stroke(); }
+  rotulo(c, texto, x, y, cor = "#ebe5f7") {
+    if (!texto) return;
+    c.font = "600 12px Inter, system-ui, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+    const l = c.measureText(texto).width + 12;
+    c.fillStyle = "#07050dd0"; c.beginPath(); c.roundRect(x - l / 2, y - 10, l, 20, 6); c.fill();
+    c.fillStyle = cor; c.fillText(texto, x, y + 0.5);
+  }
+  marcador(c, m, [x, y]) {
+    c.fillStyle = m.revelado === false ? "#74688e" : "#d4a857"; c.strokeStyle = "#07050d"; c.lineWidth = 2;
+    c.beginPath(); c.arc(x, y - 9, 7, Math.PI * 0.85, Math.PI * 0.15); c.lineTo(x, y + 4); c.closePath(); c.fill(); c.stroke();
+    this.rotulo(c, m.nome, x, y + 16);
+  }
+  area(c, a, P, casa) {
+    const [x, y] = P([a.x, a.y]), r = (a.metros / CASA_M) * casa, g = ((a.angulo || 0) * Math.PI) / 180;
+    c.save(); c.translate(x, y); c.rotate(g);
+    c.beginPath();
+    if (a.forma === "cone") { c.moveTo(0, 0); c.lineTo(r, -r / 2); c.lineTo(r, r / 2); c.closePath(); }
+    else if (a.forma === "linha") c.rect(0, -casa / 2, r, casa);
+    else if (a.forma === "cubo") c.rect(0, -r / 2, r, r);
+    else c.arc(0, 0, r, 0, 7);
+    c.fillStyle = "#f8717138"; c.strokeStyle = "#f87171"; c.lineWidth = 2;
+    if (a.revelada === false) c.setLineDash([6, 5]);
+    c.fill(); c.stroke(); c.restore();
+  }
+  peca(c, p, P, casa) {
+    const g = this.gesto?.tipo === "peca" && this.gesto.peca.id === p.id ? this.gesto : null;
+    const alvo = g ? g.ate : [p.x, p.y];
+    let a = this.animadas.get(p.id), anima = false;
+    if (!a || g) this.animadas.set(p.id, (a = { x: alvo[0], y: alvo[1] }));
+    else if (Math.hypot(a.x - alvo[0], a.y - alvo[1]) > 0.0005) { a.x += (alvo[0] - a.x) * 0.2; a.y += (alvo[1] - a.y) * 0.2; anima = true; }
+    else [a.x, a.y] = alvo;
+    const [x, y] = P([a.x, a.y]), r = Math.max(9, ((p.casas || 1) * casa) / 2 - 1);
+    const cor = p.cor || (p.lado === "Inimigo" ? "#f87171" : p.lado === "Aliado" ? "#4ade80" : p.lado === "personagem" ? corDe(p.nome) : "#a99cc4");
+    c.save();
+    if (p.caido) c.globalAlpha = 0.45;
+    else if (p.revelada === false || p.oculto) c.globalAlpha = 0.55;
+    if (p.ativo) { c.shadowColor = "#f3d58a"; c.shadowBlur = 18; }
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = "#1f1432"; c.fill(); c.shadowBlur = 0;
+    const img = imagemPronta(p.mini, () => this.desenhar());
+    c.save(); c.clip();
+    if (img) c.drawImage(img, x - r, y - r, r * 2, r * 2);
+    else { c.fillStyle = cor; c.font = `700 ${r}px Cinzel, serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText([...(p.nome || "?")][0], x, y + r * 0.06); }
+    if (p.ferido) { c.fillStyle = "#b91c1c55"; c.fillRect(x - r, y - r, r * 2, r * 2); }
+    c.restore();
+    c.lineWidth = Math.max(2, r * 0.12); c.strokeStyle = p.ativo ? "#f3d58a" : cor;
+    if (p.revelada === false || p.oculto) c.setLineDash([5, 4]);
+    c.stroke(); c.setLineDash([]);
+    if (this.selecionada === p.id) { c.lineWidth = 1.5; c.strokeStyle = "#fff"; c.beginPath(); c.arc(x, y, r + 4, 0, 7); c.stroke(); }
+    if (p.caido) { c.strokeStyle = "#f87171"; c.lineWidth = 3; c.beginPath(); c.moveTo(x - r * 0.6, y - r * 0.6); c.lineTo(x + r * 0.6, y + r * 0.6); c.moveTo(x + r * 0.6, y - r * 0.6); c.lineTo(x - r * 0.6, y + r * 0.6); c.stroke(); }
+    c.restore();
+    if (r > 13) this.rotulo(c, p.nome, x, y + r + 12, p.minha ? "#f3d58a" : undefined);
+    if (g?.moveu) {
+      const de = P(g.de);
+      c.setLineDash([6, 5]); this.linha(c, [de, [x, y]], "#f3d58a"); c.setLineDash([]);
+      this.rotulo(c, emMetros(metros(g.de, g.ate, this.grade, this.prop)), x, y - r - 14, "#f3d58a");
+    }
+    return anima;
+  }
+  pintarGesto(c, P, casa, larg) {
+    const g = this.gesto;
+    if (this.poligono?.length) {
+      const v = this.poligono.map(P);
+      this.linha(c, [...v, ...(this.cursor ? [P(this.cursor)] : [])], "#f3d58a");
+      for (const [x, y] of v) { c.fillStyle = "#f3d58a"; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
+    }
+    if (["abrir", "cobrir"].includes(this.ferramenta) && this.cursor) {
+      const [x, y] = P(this.cursor);
+      c.strokeStyle = this.ferramenta === "abrir" ? "#f3d58a" : "#c4b5fd"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, this.raio * larg, 0, 7); c.stroke();
+    }
+    if (!g) return false;
+    if (g.tipo === "laco") this.linha(c, g.pontos.map(P), "#f3d58a");
+    if (g.tipo === "pincel") {
+      c.lineCap = c.lineJoin = "round"; c.globalAlpha = 0.35;
+      this.linha(c, g.pontos.length > 1 ? g.pontos.map(P) : [P(g.pontos[0]), P(g.pontos[0]).map((n) => n + 0.1)], g.abre ? "#f3d58a" : "#0b0714", this.raio * 2 * larg);
+      c.globalAlpha = 1;
+    }
+    if (g.tipo === "regua") {
+      const [a, b] = [P(g.de), P(g.ate)];
+      this.linha(c, [a, b], "#f3d58a", 3);
+      this.rotulo(c, emMetros(metros(g.de, g.ate, this.grade, this.prop)), b[0], b[1] - 18, "#f3d58a");
+    }
+    if (g.tipo === "area") this.area(c, { forma: this.forma, x: g.de[0], y: g.de[1], metros: this.tamanho, angulo: this.angulo(g) }, P, casa);
+    if (g.tipo === "moverArea") this.area(c, { ...g.area, x: g.ate[0], y: g.ate[1] }, P, casa);
+    if (g.tipo === "grade") {
+      const [a, b] = [P(g.de), P(g.ate)], n = Math.max(1, Math.round(this.casasDoGesto || 5)), l = (b[0] - a[0]) / n;
+      c.strokeStyle = "#f3d58a"; c.lineWidth = 1.5; c.beginPath();
+      for (let i = 0; i <= n; i++) { c.moveTo(a[0] + l * i, a[1]); c.lineTo(a[0] + l * i, a[1] + Math.abs(l)); }
+      c.moveTo(a[0], a[1]); c.lineTo(b[0], a[1]); c.stroke();
+      this.rotulo(c, `${n} casas`, b[0], a[1] - 16, "#f3d58a");
+    }
+    return false;
+  }
+}

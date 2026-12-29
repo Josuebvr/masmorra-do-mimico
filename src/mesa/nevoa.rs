@@ -1,0 +1,171 @@
+//! O mapa: névoa, grade e o que cada peça revela.
+//!
+//! Posições são frações da imagem (0 a 1). `prop` é a altura dividida pela largura,
+//! para que as distâncias saiam iguais nos dois sentidos.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+pub type P = [f64; 2];
+/// Lado de uma casa, em metros.
+const CASA_M: f64 = 1.5;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Desenho {
+    pub nevoa: bool,
+    pub salas: Vec<Sala>,
+    /// Do mais antigo ao mais novo: em cada ponto vale o último.
+    pub passos: Vec<Passo>,
+    pub grade: Grade,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Sala {
+    pub id: i64,
+    pub pontos: String,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Passo {
+    pub sala: Option<i64>,
+    pub abre: bool,
+    pub raio: f64,
+    pub pontos: String,
+}
+#[derive(Deserialize)]
+#[serde(default)]
+pub struct Grade {
+    pub ligada: bool,
+    pub casas: f64,
+    pub x: f64,
+    pub y: f64,
+}
+impl Default for Grade {
+    fn default() -> Self {
+        Grade { ligada: false, casas: 30.0, x: 0.0, y: 0.0 }
+    }
+}
+
+/// "0.1,0.2 0.3,0.4"
+fn pontos(texto: &str) -> Vec<P> {
+    texto
+        .split_whitespace()
+        .filter_map(|par| {
+            let (x, y) = par.split_once(',')?;
+            Some([x.parse().ok()?, y.parse().ok()?])
+        })
+        .collect()
+}
+
+fn dentro(v: &[P], [x, y]: P) -> bool {
+    let n = v.len();
+    let cruzamentos = (0..n).filter(|i| {
+        let (a, b) = (v[*i], v[(i + 1) % n]);
+        (a[1] > y) != (b[1] > y) && a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) > x
+    });
+    cruzamentos.count() % 2 == 1
+}
+
+fn distancia(p: P, a: P, b: P, prop: f64) -> f64 {
+    let (px, py) = (p[0] - a[0], (p[1] - a[1]) * prop);
+    let (dx, dy) = (b[0] - a[0], (b[1] - a[1]) * prop);
+    let c = dx * dx + dy * dy;
+    let t = if c > 0.0 { ((px * dx + py * dy) / c).clamp(0.0, 1.0) } else { 0.0 };
+    (px - t * dx).hypot(py - t * dy)
+}
+
+impl Desenho {
+    pub fn de(valor: &Value) -> Desenho {
+        // Um desenho que não se entende vira névoa total: na dúvida, nada aparece.
+        match valor {
+            Value::Null => Desenho::default(),
+            v => serde_json::from_value(v.clone()).unwrap_or(Desenho { nevoa: true, ..Default::default() }),
+        }
+    }
+
+    /// Os jogadores enxergam este ponto?
+    pub fn aberto(&self, p: P, prop: f64) -> bool {
+        if !self.nevoa {
+            return true;
+        }
+        let atinge = |s: &Passo| match s.sala {
+            Some(id) => self.salas.iter().any(|x| x.id == id && dentro(&pontos(&x.pontos), p)),
+            None => {
+                let v = pontos(&s.pontos);
+                let fim = v.len().saturating_sub(1);
+                (0..v.len().min(fim.max(1))).any(|i| distancia(p, v[i], v[(i + 1).min(fim)], prop) <= s.raio)
+            }
+        };
+        self.passos.iter().rev().find(|s| atinge(s)).is_some_and(|s| s.abre)
+    }
+
+    /// Uma peça aparece quando pelo menos metade das casas dela está fora da névoa.
+    pub fn peca_aparece(&self, p: P, casas: u32, prop: f64) -> bool {
+        let n = casas.clamp(1, 12);
+        let casa = 1.0 / self.grade.casas();
+        let desvio = |i: u32| (f64::from(i) + 0.5 - f64::from(n) / 2.0) * casa;
+        let abertas = (0..n * n)
+            .filter(|k| self.aberto([p[0] + desvio(k % n), p[1] + desvio(k / n) / prop], prop))
+            .count() as u32;
+        abertas * 2 >= n * n
+    }
+}
+
+impl Grade {
+    fn casas(&self) -> f64 {
+        self.casas.clamp(4.0, 300.0)
+    }
+    /// Em metros. Com a grade ligada conta casas, e a diagonal vale uma (regras de 2024).
+    pub fn metros(&self, a: P, b: P, prop: f64) -> f64 {
+        let em_casas = |p: P| [p[0] * self.casas() - self.x, p[1] * prop * self.casas() - self.y];
+        let (a, b) = (em_casas(a), em_casas(b));
+        let casas = if self.ligada {
+            (a[0].floor() - b[0].floor()).abs().max((a[1].floor() - b[1].floor()).abs())
+        } else {
+            (a[0] - b[0]).hypot(a[1] - b[1])
+        };
+        casas * CASA_M
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use serde_json::json;
+
+    fn mapa() -> Desenho {
+        Desenho::de(&json!({
+            "nevoa": true,
+            "salas": [{ "id": 1, "pontos": "0,0 0.5,0 0.5,1 0,1" }, { "id": 2, "pontos": "0.5,0 1,0 1,1 0.5,1" }],
+            "passos": [{ "sala": 1, "abre": true }, { "sala": null, "abre": false, "raio": 0.05, "pontos": "0.2,0.5" }],
+            "grade": { "ligada": true, "casas": 10, "x": 0, "y": 0 }
+        }))
+    }
+
+    #[test]
+    fn vale_o_ultimo_gesto() {
+        let m = mapa();
+        assert!(m.aberto([0.1, 0.1], 1.0));
+        assert!(!m.aberto([0.2, 0.52], 1.0), "o pincel cobriu depois");
+        assert!(!m.aberto([0.8, 0.5], 1.0), "sala nunca aberta");
+    }
+
+    #[test]
+    fn desenho_ilegivel_cobre_tudo() {
+        assert!(!Desenho::de(&json!({ "salas": 5 })).aberto([0.5, 0.5], 1.0));
+        assert!(Desenho::de(&Value::Null).aberto([0.5, 0.5], 1.0));
+    }
+
+    #[test]
+    fn peca_grande_precisa_de_metade_aberta() {
+        let m = mapa();
+        assert!(m.peca_aparece([0.5, 0.1], 2, 1.0));
+        assert!(!m.peca_aparece([0.6, 0.1], 2, 1.0));
+    }
+
+    #[test]
+    fn diagonal_vale_uma_casa() {
+        assert_eq!(mapa().grade.metros([0.05, 0.05], [0.35, 0.25], 1.0), 4.5);
+    }
+}

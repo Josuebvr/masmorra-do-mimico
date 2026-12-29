@@ -1,0 +1,1228 @@
+//! O núcleo da mesa: guarda os documentos da campanha, aplica as regras e decide o que
+//! cada jogador pode ver. Não conhece rede nem banco, e por isso dá para testar no computador.
+//!
+//! Tudo o que o mestre prepara é um documento JSON com tipo e número (`personagem 12`,
+//! `imagem 106`...). O navegador do mestre recebe todos. O do jogador nunca recebe documento
+//! nenhum: recebe a **visão** dele, montada aqui campo por campo. O que não está escrito em
+//! `visao` não sai do servidor.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use super::{
+    dados::{self, Dado, Modo, Rolagem},
+    nevoa::Desenho,
+};
+
+pub type Id = i64;
+
+/// Tipos que o mestre grava livremente. O `combate` fica de fora: só muda pelas ações.
+pub const TIPOS: &[&str] = &[
+    "config", "palco", "som", "personagem", "peca", "area", "imagem", "arquivo", "texto", "clima", "ambiente", "efeito",
+    "cena", "npc", "criatura", "encontro", "acontecimento", "caminho", "laco", "relogio", "oferenda", "sessao", "nota",
+];
+
+const CONCENTRANDO: &str = "Concentrando";
+const INCONSCIENTE: &str = "Inconsciente";
+/// Quem tem uma destas não consegue se concentrar.
+const INCAPACITAM: [&str; 5] = ["Atordoado", "Incapacitado", INCONSCIENTE, "Paralisado", "Petrificado"];
+const TEXTO_DO_JOGADOR: usize = 12_000;
+
+// ---------- leitura tolerante de JSON ----------
+
+fn texto<'a>(v: &'a Value, campo: &str) -> &'a str {
+    v[campo].as_str().unwrap_or("")
+}
+fn inteiro(v: &Value, campo: &str) -> i32 {
+    v[campo].as_f64().unwrap_or(0.0) as i32
+}
+fn numero(v: &Value, campo: &str) -> f64 {
+    v[campo].as_f64().unwrap_or(0.0)
+}
+fn id_em(v: &Value, campo: &str) -> Option<Id> {
+    v[campo].as_i64()
+}
+fn ligado(v: &Value, campo: &str) -> bool {
+    v[campo].as_bool().unwrap_or(false)
+}
+fn lista<'a>(v: &'a Value, campo: &str) -> &'a [Value] {
+    v[campo].as_array().map_or(&[], Vec::as_slice)
+}
+fn textos(v: &Value, campo: &str) -> Vec<String> {
+    lista(v, campo).iter().filter_map(|x| x.as_str().map(String::from)).collect()
+}
+fn ou<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if a.trim().is_empty() { b } else { a.trim() }
+}
+
+// ---------- quem pede ----------
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Papel<'a> {
+    Mestre,
+    Jogador(&'a str),
+}
+
+/// O que uma ação causou além de mudar documentos.
+#[derive(Default, Debug)]
+pub struct Feito {
+    /// Só o mestre lê.
+    pub avisos: Vec<String>,
+    /// Rolagem para a conversa: quem rolou, o que era e o resultado.
+    pub rolagem: Option<(String, String, Rolagem)>,
+}
+type Resposta = Result<Feito, &'static str>;
+const SEM_PERMISSAO: &str = "sem_permissao";
+const INEXISTENTE: &str = "inexistente";
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "acao", rename_all = "snake_case")]
+pub enum AcaoPersonagem {
+    Dano { n: i32, #[serde(default)] critico: bool },
+    Cura { n: i32 },
+    Temporarios { n: i32 },
+    Recurso { nome: String, gasto: u32 },
+    Condicao { nome: String },
+    DadoDeVida,
+    Morte,
+    Iniciativa { #[serde(default)] modo: Modo },
+    Concentracao { #[serde(default)] modo: Modo },
+    Inventario { texto: String },
+    Anotacoes { texto: String },
+    Ficha { ficha: Value },
+    Foto { arquivo: Id },
+    DescansoCurto,
+    DescansoLongo,
+    Reviver,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "acao", rename_all = "snake_case")]
+pub enum AcaoCombate {
+    Montar { nome: String, encontro: Option<Id>, personagens: Vec<Id>, criaturas: Vec<(Id, u32)> },
+    Incluir { criatura: Id, n: u32 },
+    IncluirPersonagem { personagem: Id },
+    Iniciativa { id: Id, valor: Option<i32> },
+    RolarInimigos,
+    Comecar,
+    Proximo,
+    Vez { id: Id },
+    Ordem { id: Id, passo: i32 },
+    Dano { id: Id, n: i32, #[serde(default)] critico: bool },
+    Cura { id: Id, n: i32 },
+    Temporarios { id: Id, n: i32 },
+    Condicao { id: Id, nome: String, #[serde(default)] rodadas: u32 },
+    Concentracao { id: Id, passou: bool },
+    Oculto { id: Id },
+    Lendaria { id: Id, gastas: u32 },
+    Resistencia { id: Id, gastas: u32 },
+    Fase { id: Id },
+    Editar { id: Id, campos: Map<String, Value> },
+    Retirar { id: Id },
+    Encerrar,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct Prazo {
+    pub condicao: String,
+    pub rodadas: u32,
+}
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct Participante {
+    pub id: Id,
+    /// Vida e condições de um personagem ficam no documento dele. Sem personagem, é uma criatura.
+    pub personagem: Option<Id>,
+    /// Cópia da criatura: mudar os números aqui não altera a original.
+    pub ficha: Value,
+    pub iniciativa: Option<i32>,
+    pub ferimento: i32,
+    pub temporarios: i32,
+    pub condicoes: Vec<String>,
+    pub prazos: Vec<Prazo>,
+    /// CD dos testes de concentração ainda não resolvidos.
+    pub testes: Vec<i32>,
+    pub oculto: bool,
+    pub lendarias_gastas: u32,
+    pub resistencias_gastas: u32,
+    pub fase: usize,
+}
+impl Participante {
+    fn pv_max(&self) -> i32 {
+        inteiro(&self.ficha, "pv")
+    }
+    fn pv(&self) -> i32 {
+        (self.pv_max() - self.ferimento).max(0)
+    }
+    /// Criatura sem PV anotado nunca cai sozinha.
+    fn caiu(&self) -> bool {
+        self.pv_max() > 0 && self.pv() == 0
+    }
+    fn nome_publico(&self) -> &str {
+        ou(texto(&self.ficha, "nome_publico"), texto(&self.ficha, "nome"))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct Combate {
+    pub nome: String,
+    pub encontro: Option<Id>,
+    /// Zero: ainda na iniciativa.
+    pub rodada: u32,
+    pub vez: Id,
+    pub proximo_id: Id,
+    pub participantes: Vec<Participante>,
+    /// Metros que o personagem da vez já andou neste turno.
+    pub andou: f64,
+}
+impl Combate {
+    fn entrar(&mut self, p: Participante) {
+        self.proximo_id += 1;
+        self.participantes.push(Participante { id: self.proximo_id, ..p });
+    }
+    fn um(&mut self, id: Id) -> Result<&mut Participante, &'static str> {
+        self.participantes.iter_mut().find(|p| p.id == id).ok_or(INEXISTENTE)
+    }
+    fn do_personagem(&mut self, personagem: Id) -> Option<&mut Participante> {
+        self.participantes.iter_mut().find(|p| p.personagem == Some(personagem))
+    }
+    fn personagem_da_vez(&self) -> Option<Id> {
+        (self.rodada > 0).then(|| self.participantes.iter().find(|p| p.id == self.vez)?.personagem).flatten()
+    }
+    /// Maior iniciativa primeiro. No empate, os personagens; quem não rolou fica no fim.
+    fn ordenar(&mut self) {
+        self.participantes.sort_by_key(|p| {
+            (std::cmp::Reverse(p.iniciativa), p.personagem.is_none(), std::cmp::Reverse(inteiro(&p.ficha, "iniciativa")), p.id)
+        });
+    }
+}
+
+#[derive(Default)]
+pub struct Nucleo {
+    docs: BTreeMap<String, BTreeMap<Id, Value>>,
+    /// O que mudou desde a última gravação.
+    mudados: BTreeSet<(String, Id)>,
+}
+
+impl Nucleo {
+    // ---------- documentos ----------
+
+    /// Traz um documento do banco, sem marcar como mudado.
+    pub fn carregar(&mut self, tipo: &str, id: Id, corpo: Value) {
+        self.docs.entry(tipo.into()).or_default().insert(id, corpo);
+    }
+    pub fn doc(&self, tipo: &str, id: Id) -> Option<&Value> {
+        self.docs.get(tipo)?.get(&id)
+    }
+    fn todos(&self, tipo: &str) -> impl Iterator<Item = (Id, &Value)> {
+        self.docs.get(tipo).into_iter().flatten().map(|(id, v)| (*id, v))
+    }
+    pub fn tudo(&self) -> Vec<Value> {
+        let um = |t: &String, i: &Id, v: &Value| json!({ "tipo": t, "id": i, "corpo": v });
+        self.docs.iter().flat_map(|(t, m)| m.iter().map(move |(i, v)| um(t, i, v))).collect()
+    }
+    /// Esvazia a lista do que mudou. Corpo vazio: o documento foi removido.
+    pub fn colher(&mut self) -> Vec<(String, Id, Option<Value>)> {
+        let mudados = std::mem::take(&mut self.mudados);
+        mudados.into_iter().map(|(t, i)| { let v = self.doc(&t, i).cloned(); (t, i, v) }).collect()
+    }
+    fn por(&mut self, tipo: &str, id: Id, corpo: Value) {
+        if self.doc(tipo, id) != Some(&corpo) {
+            self.carregar(tipo, id, corpo);
+            self.mudados.insert((tipo.into(), id));
+        }
+    }
+    fn tirar(&mut self, tipo: &str, id: Id) {
+        if self.docs.get_mut(tipo).is_some_and(|m| m.remove(&id).is_some()) {
+            self.mudados.insert((tipo.into(), id));
+        }
+    }
+    fn mudar(&mut self, tipo: &str, id: Id, f: impl FnOnce(&mut Value)) {
+        if let Some(v) = self.doc(tipo, id) {
+            let mut v = v.clone();
+            f(&mut v);
+            self.por(tipo, id, v);
+        }
+    }
+
+    /// Grava só os campos enviados: o que um jogador mudou ao mesmo tempo continua lá.
+    pub fn gravar(&mut self, tipo: &str, id: Id, campos: Map<String, Value>) -> Result<(), &'static str> {
+        if !TIPOS.contains(&tipo) || id < 0 {
+            return Err("pedido_invalido");
+        }
+        let mut corpo = match self.doc(tipo, id) {
+            Some(Value::Object(m)) => m.clone(),
+            _ => Map::new(),
+        };
+        corpo.extend(campos);
+        self.por(tipo, id, Value::Object(corpo));
+        Ok(())
+    }
+
+    pub fn remover(&mut self, tipo: &str, id: Id) -> Result<(), &'static str> {
+        if !TIPOS.contains(&tipo) {
+            return Err("pedido_invalido");
+        }
+        self.tirar(tipo, id);
+        // Peças e áreas não sobrevivem ao mapa nem ao personagem delas.
+        let presas: Vec<(&str, Id)> = ["peca", "area"]
+            .into_iter()
+            .flat_map(|t| self.todos(t).map(move |(i, v)| (t, i, v)))
+            .filter(|(_, _, v)| match tipo {
+                "imagem" => id_em(v, "mapa") == Some(id),
+                "personagem" => id_em(v, "personagem") == Some(id),
+                _ => false,
+            })
+            .map(|(t, i, _)| (t, i))
+            .collect();
+        presas.into_iter().for_each(|(t, i)| self.tirar(t, i));
+        if tipo == "personagem"
+            && let Some(mut k) = self.combate()
+        {
+            let da_vez = k.personagem_da_vez() == Some(id);
+            if da_vez {
+                self.passar(&mut k);
+            }
+            k.participantes.retain(|p| p.personagem != Some(id));
+            self.guardar_combate(Some(k));
+        }
+        Ok(())
+    }
+
+    /// Números de todos os arquivos que algum documento ainda usa.
+    pub fn arquivos_em_uso(&self) -> HashSet<Id> {
+        fn catar(v: &Value, achados: &mut HashSet<Id>) {
+            match v {
+                Value::Object(m) => {
+                    for (k, x) in m {
+                        match (k.as_str(), x.as_i64()) {
+                            ("arquivo" | "mini" | "publica" | "foto", Some(n)) => drop(achados.insert(n)),
+                            ("arquivos", _) => achados.extend(x.as_array().into_iter().flatten().filter_map(Value::as_i64)),
+                            _ => catar(x, achados),
+                        }
+                    }
+                }
+                Value::Array(l) => l.iter().for_each(|x| catar(x, achados)),
+                _ => {}
+            }
+        }
+        let mut achados = HashSet::new();
+        self.docs.values().flat_map(BTreeMap::values).for_each(|v| catar(v, &mut achados));
+        achados
+    }
+
+    fn config(&self, campo: &str) -> &Value {
+        self.doc("config", 0).map_or(&Value::Null, |c| &c[campo])
+    }
+
+    // ---------- personagens ----------
+
+    /// O jogador só mexe no que é dele.
+    fn conferir_dono(&self, quem: Papel, personagem: Id) -> Result<&Value, &'static str> {
+        let p = self.doc("personagem", personagem).ok_or(INEXISTENTE)?;
+        match quem {
+            Papel::Jogador(nome) if texto(p, "dono") != nome => Err(SEM_PERMISSAO),
+            _ => Ok(p),
+        }
+    }
+    fn modificador(p: &Value, atributo: &str) -> i32 {
+        (p["ficha"]["atributos"][atributo].as_f64().unwrap_or(10.0) as i32 - 10).div_euclid(2)
+    }
+    fn salvaguarda(p: &Value, atributo: &str) -> i32 {
+        let treinado = textos(&p["ficha"], "salvaguardas").iter().any(|s| s == atributo);
+        Self::modificador(p, atributo) + if treinado { inteiro(&p["ficha"], "prof") } else { 0 }
+    }
+    fn pv_max(p: &Value) -> i32 {
+        inteiro(&p["ficha"], "pv").max(1)
+    }
+    fn pv(p: &Value) -> i32 {
+        (Self::pv_max(p) - inteiro(p, "ferimento")).max(0)
+    }
+    fn morto(p: &Value) -> bool {
+        inteiro(p, "falhas") >= 3
+    }
+
+    pub fn agir(&mut self, quem: Papel, id: Id, acao: AcaoPersonagem, dado: Dado) -> Resposta {
+        let p = self.conferir_dono(quem, id)?.clone();
+        let nome = texto(&p, "nome").to_string();
+        let mestre = quem == Papel::Mestre;
+        let mut feito = Feito::default();
+        let bonus = |n: i32| format!("d20{n:+}");
+        match acao {
+            AcaoPersonagem::Dano { n, critico } => feito.avisos = self.ferir(id, n.min(9999), critico),
+            AcaoPersonagem::Cura { n } => self.curar(id, n.min(9999)),
+            AcaoPersonagem::Temporarios { n } => {
+                // Pontos temporários não somam: vale o maior. Zero limpa.
+                let t = if n <= 0 { 0 } else { inteiro(&p, "temporarios").max(n.min(9999)) };
+                self.mudar("personagem", id, |p| p["temporarios"] = t.into());
+            }
+            AcaoPersonagem::Recurso { nome, gasto } => self.mudar("personagem", id, |p| {
+                if !p["gastos"].is_object() {
+                    p["gastos"] = json!({});
+                }
+                if nome.len() <= 200 && (p["gastos"].get(&nome).is_some() || p["gastos"].as_object().unwrap().len() < 60) {
+                    p["gastos"][nome] = gasto.min(999).into();
+                }
+            }),
+            AcaoPersonagem::Condicao { nome } => {
+                let nome: String = nome.trim().chars().take(40).collect();
+                if nome.is_empty() {
+                    return Err("pedido_invalido");
+                }
+                self.condicao_do_personagem(id, &nome);
+            }
+            AcaoPersonagem::DadoDeVida => {
+                let (qtd, lados) = texto(&p["ficha"], "dv").split_once('d').and_then(|(q, l)| Some((q.trim().parse().ok()?, l.trim().parse().ok()?))).unwrap_or((1, 8));
+                if inteiro(&p, "dados_gastos") >= qtd || Self::morto(&p) {
+                    return Err("sem_recurso");
+                }
+                let lados: u32 = u32::clamp(lados, 2, 100);
+                let r = dados::rolar(&format!("1d{lados}{:+}", Self::modificador(&p, "CON")), Modo::Normal, false, dado).ok_or("dados_invalidos")?;
+                self.curar(id, r.total.max(1));
+                self.mudar("personagem", id, |p| p["dados_gastos"] = (inteiro(p, "dados_gastos") + 1).into());
+                feito.rolagem = Some((nome, "Dado de vida".into(), r));
+            }
+            AcaoPersonagem::Morte => {
+                if Self::pv(&p) > 0 || Self::morto(&p) || inteiro(&p, "sucessos") >= 3 {
+                    return Err("sem_recurso");
+                }
+                let r = dados::rolar("d20", Modo::Normal, false, dado).ok_or("dados_invalidos")?;
+                let marcar = |campo: &'static str, n: i32| move |p: &mut Value| p[campo] = (inteiro(p, campo) + n).min(3).into();
+                match r.natural.unwrap_or(0) {
+                    20 => self.curar(id, 1),
+                    10.. => self.mudar("personagem", id, marcar("sucessos", 1)),
+                    1 => self.mudar("personagem", id, marcar("falhas", 2)),
+                    _ => self.mudar("personagem", id, marcar("falhas", 1)),
+                }
+                feito.rolagem = Some((nome, "Teste contra a morte".into(), r));
+            }
+            AcaoPersonagem::Iniciativa { modo } => {
+                let r = dados::rolar(&bonus(Self::modificador(&p, "DES")), modo, false, dado).ok_or("dados_invalidos")?;
+                // Depois que a luta começa, só o mestre mexe na ordem.
+                if let Some(mut k) = self.combate().filter(|k| k.rodada == 0) {
+                    if let Some(x) = k.do_personagem(id) {
+                        x.iniciativa = Some(r.total);
+                    }
+                    self.guardar_combate(Some(k));
+                }
+                feito.rolagem = Some((nome, "Iniciativa".into(), r));
+            }
+            AcaoPersonagem::Concentracao { modo } => {
+                let mut k = self.combate().ok_or("sem_recurso")?;
+                let cd = k.do_personagem(id).filter(|x| !x.testes.is_empty()).map(|x| x.testes.remove(0)).ok_or("sem_recurso")?;
+                let r = dados::rolar(&bonus(Self::salvaguarda(&p, "CON")), modo, false, dado).ok_or("dados_invalidos")?;
+                self.guardar_combate(Some(k));
+                if r.total < cd {
+                    self.tirar_condicao(id, CONCENTRANDO);
+                    feito.avisos.push(format!("{nome} perdeu a concentração"));
+                }
+                feito.rolagem = Some((nome, format!("Concentração, CD {cd}"), r));
+            }
+            AcaoPersonagem::Inventario { texto } | AcaoPersonagem::Anotacoes { texto } if texto.chars().count() > TEXTO_DO_JOGADOR => {
+                return Err("mensagem_invalida");
+            }
+            AcaoPersonagem::Inventario { texto } => self.mudar("personagem", id, |p| p["inventario"] = texto.into()),
+            AcaoPersonagem::Anotacoes { texto } => self.mudar("personagem", id, |p| p["anotacoes"] = texto.into()),
+            AcaoPersonagem::Ficha { ficha } => {
+                if !mestre && !ligado(&p, "ficha_aberta") {
+                    return Err(SEM_PERMISSAO);
+                }
+                if !ficha.is_object() || ficha.to_string().len() > 60_000 {
+                    return Err("pedido_invalido");
+                }
+                self.mudar("personagem", id, |p| p["ficha"] = ficha);
+            }
+            AcaoPersonagem::Foto { arquivo } => self.mudar("personagem", id, |p| p["foto"] = arquivo.into()),
+            AcaoPersonagem::DescansoCurto | AcaoPersonagem::DescansoLongo | AcaoPersonagem::Reviver if !mestre => return Err(SEM_PERMISSAO),
+            AcaoPersonagem::DescansoCurto => self.mudar("personagem", id, |p| {
+                let recursos = lista(&p["ficha"], "recursos").to_vec();
+                for r in recursos {
+                    let (nome, volta) = (r[0].as_str().unwrap_or(""), r[2].as_str().unwrap_or(""));
+                    let gasto = p["gastos"][nome].as_i64().unwrap_or(0);
+                    if gasto > 0 && volta.contains("curto") {
+                        p["gastos"][nome] = if volta.starts_with("1 no curto") { gasto - 1 } else { 0 }.into();
+                    }
+                }
+            }),
+            AcaoPersonagem::DescansoLongo if Self::morto(&p) => {}
+            AcaoPersonagem::DescansoLongo => {
+                self.mudar("personagem", id, |p| {
+                    p["gastos"] = json!({});
+                    for campo in ["ferimento", "temporarios", "dados_gastos"] {
+                        p[campo] = 0.into();
+                    }
+                });
+                self.acordar(id);
+            }
+            AcaoPersonagem::Reviver => {
+                self.mudar("personagem", id, |p| p["ferimento"] = (Self::pv_max(p) - 1).into());
+                self.acordar(id);
+            }
+        }
+        Ok(feito)
+    }
+
+    fn acordar(&mut self, id: Id) {
+        self.mudar("personagem", id, |p| (p["sucessos"], p["falhas"]) = (0.into(), 0.into()));
+        self.tirar_condicao(id, INCONSCIENTE);
+    }
+    fn curar(&mut self, id: Id, n: i32) {
+        let Some(p) = self.doc("personagem", id) else { return };
+        if n <= 0 || Self::morto(p) {
+            return;
+        }
+        let caido = Self::pv(p) == 0;
+        self.mudar("personagem", id, |p| p["ferimento"] = (inteiro(p, "ferimento").min(Self::pv_max(p)) - n).max(0).into());
+        if caido {
+            self.acordar(id);
+        }
+    }
+    /// Temporários absorvem primeiro. A 0 PV, cada golpe é uma falha contra a morte (duas no crítico);
+    /// se o que passa de zero alcança o máximo de PV, a morte é imediata.
+    fn ferir(&mut self, id: Id, n: i32, critico: bool) -> Vec<String> {
+        let Some(p) = self.doc("personagem", id).cloned() else { return vec![] };
+        if n <= 0 || Self::morto(&p) {
+            return vec![];
+        }
+        let nome = texto(&p, "nome").to_string();
+        let (max, antes) = (Self::pv_max(&p), Self::pv(&p));
+        let absorvido = n.min(inteiro(&p, "temporarios").max(0));
+        let passou = n - absorvido;
+        let concentrava = textos(&p, "condicoes").iter().any(|c| c == CONCENTRANDO);
+        self.mudar("personagem", id, |p| {
+            p["temporarios"] = (inteiro(p, "temporarios").max(0) - absorvido).into();
+            if passou == 0 {
+                return;
+            }
+            p["ferimento"] = (max - antes + passou).min(max).into();
+            if passou - antes >= max {
+                p["falhas"] = 3.into();
+            } else if antes == 0 {
+                if inteiro(p, "sucessos") >= 3 {
+                    p["sucessos"] = 0.into(); // quem estava estável volta a correr perigo
+                }
+                p["falhas"] = (inteiro(p, "falhas") + if critico { 2 } else { 1 }).min(3).into();
+            }
+        });
+        let depois = self.doc("personagem", id).unwrap();
+        let (agora, morreu) = (Self::pv(depois), Self::morto(depois));
+        let mut avisos = vec![];
+        if agora == 0 {
+            if !textos(depois, "condicoes").iter().any(|c| c == INCONSCIENTE) {
+                self.condicao_do_personagem(id, INCONSCIENTE);
+            }
+            if morreu {
+                avisos.push(format!("{nome} morreu"));
+            } else if antes > 0 {
+                avisos.push(format!("{nome} caiu a 0 PV"));
+            }
+        } else if concentrava && let Some(mut k) = self.combate() {
+            let cd = cd_de_concentracao(n);
+            if let Some(x) = k.do_personagem(id) {
+                x.testes.push(cd);
+                avisos.push(format!("{nome} precisa testar a concentração, CD {cd}"));
+            }
+            self.guardar_combate(Some(k));
+        }
+        avisos
+    }
+    /// Liga ou desliga. Uma condição que incapacita leva a concentração junto.
+    fn condicao_do_personagem(&mut self, id: Id, condicao: &str) {
+        let Some(p) = self.doc("personagem", id) else { return };
+        let mut v = textos(p, "condicoes");
+        if v.iter().any(|c| c == condicao) {
+            return self.tirar_condicao(id, condicao);
+        }
+        if v.len() >= 30 {
+            return;
+        }
+        v.push(condicao.into());
+        self.mudar("personagem", id, |p| p["condicoes"] = json!(v));
+        if INCAPACITAM.contains(&condicao) {
+            self.tirar_condicao(id, CONCENTRANDO);
+        }
+    }
+    fn tirar_condicao(&mut self, id: Id, condicao: &str) {
+        self.mudar("personagem", id, |p| {
+            p["condicoes"] = json!(textos(p, "condicoes").into_iter().filter(|c| c != condicao).collect::<Vec<_>>());
+        });
+        if let Some(mut k) = self.combate() {
+            if let Some(x) = k.do_personagem(id) {
+                esquecer(x, condicao);
+            }
+            self.guardar_combate(Some(k));
+        }
+    }
+
+    // ---------- combate ----------
+
+    pub fn combate(&self) -> Option<Combate> {
+        serde_json::from_value(self.doc("combate", 0)?.clone()).ok()
+    }
+    fn guardar_combate(&mut self, k: Option<Combate>) {
+        match k {
+            Some(k) => self.por("combate", 0, json!(k)),
+            None => self.tirar("combate", 0),
+        }
+    }
+    /// Fora da ordem: morto, derrotado ou grupo sem ninguém de pé.
+    fn fora(&self, p: &Participante) -> bool {
+        match p.personagem {
+            Some(id) => self.doc("personagem", id).is_none_or(Self::morto),
+            None => {
+                let membros = lista(&p.ficha, "membros");
+                p.caiu() || (!membros.is_empty() && membros.iter().all(|m| ligado(m, "fora")))
+            }
+        }
+    }
+    /// Falso se ninguém mais pode agir.
+    fn passar(&self, k: &mut Combate) -> bool {
+        let n = k.participantes.len();
+        // Antes da primeira vez, "quem agiu" é o último: passar cai no primeiro e abre a rodada 1.
+        let i = k.participantes.iter().position(|p| p.id == k.vez).unwrap_or(n.saturating_sub(1));
+        for passo in 1..=n {
+            let j = (i + passo) % n;
+            if !self.fora(&k.participantes[j]) {
+                k.rodada += u32::from(i + passo >= n);
+                k.vez = k.participantes[j].id;
+                k.andou = 0.0;
+                k.participantes[j].lendarias_gastas = 0;
+                return true;
+            }
+        }
+        false
+    }
+    fn nome_de(&self, p: &Participante) -> String {
+        match p.personagem {
+            Some(id) => self.doc("personagem", id).map_or(String::new(), |x| texto(x, "nome").into()),
+            None => texto(&p.ficha, "nome").into(),
+        }
+    }
+    /// Várias iguais recebem número: Guarda 1, Guarda 2. Reforços continuam a contagem.
+    fn incluir(&self, k: &mut Combate, criatura: Id, n: u32) {
+        let Some(c) = self.doc("criatura", criatura) else { return };
+        let antes = k.participantes.iter().filter(|p| id_em(&p.ficha, "criatura") == Some(criatura)).count() as u32;
+        let n = n.min(40);
+        for i in antes + 1..=antes + n {
+            let mut ficha = c.clone();
+            ficha["criatura"] = criatura.into();
+            if let Some(fases) = ficha["fases"].as_array_mut() {
+                fases.sort_by_key(|f| std::cmp::Reverse(inteiro(f, "pv")));
+            }
+            if antes + n > 1 {
+                for campo in ["nome", "nome_publico"] {
+                    if !texto(c, campo).trim().is_empty() {
+                        ficha[campo] = format!("{} {i}", texto(c, campo).trim()).into();
+                    }
+                }
+            }
+            k.entrar(Participante { ficha, ..Default::default() });
+        }
+    }
+
+    pub fn proximo_turno(&mut self, quem: Papel) -> Resposta {
+        let mut k = self.combate().filter(|k| k.rodada > 0).ok_or("sem_combate")?;
+        if let Papel::Jogador(_) = quem {
+            self.conferir_dono(quem, k.personagem_da_vez().ok_or(SEM_PERMISSAO)?)?;
+        }
+        let mut avisos = vec![];
+        let atual = k.vez;
+        let mut acabaram = vec![];
+        if let Ok(p) = k.um(atual) {
+            p.prazos.iter_mut().for_each(|x| x.rodadas = x.rodadas.saturating_sub(1));
+            let nome = self.nome_de(p);
+            for x in p.prazos.iter().filter(|x| x.rodadas == 0) {
+                avisos.push(format!("{nome}: acabou “{}”", x.condicao));
+                acabaram.push(x.condicao.clone());
+            }
+            p.prazos.retain(|x| x.rodadas > 0);
+            if p.personagem.is_none() {
+                p.condicoes.retain(|c| !acabaram.contains(c));
+            }
+        }
+        let personagem = k.personagem_da_vez();
+        if !self.passar(&mut k) {
+            avisos.push("Ninguém mais pode agir. Encerre o combate.".into());
+        }
+        let proximo = k.personagem_da_vez();
+        self.guardar_combate(Some(k));
+        if let Some(id) = personagem {
+            acabaram.iter().for_each(|c| self.tirar_condicao(id, c));
+        }
+        if let Some(p) = proximo.and_then(|id| self.doc("personagem", id))
+            && Self::pv(p) == 0
+            && inteiro(p, "sucessos") < 3
+        {
+            avisos.push(format!("{} está a 0 PV: teste contra a morte", texto(p, "nome")));
+        }
+        Ok(Feito { avisos, rolagem: None })
+    }
+
+    /// Ações do mestre no combate. `agora` entra no diário quando a luta acaba.
+    pub fn lutar(&mut self, acao: AcaoCombate, dado: Dado, agora: i64) -> Resposta {
+        let mut feito = Feito::default();
+        if let AcaoCombate::Montar { nome, encontro, personagens, criaturas } = acao {
+            self.soltar_pecas();
+            let mut k = Combate { nome, encontro, ..Default::default() };
+            for id in personagens.into_iter().filter(|id| self.doc("personagem", *id).is_some()) {
+                k.entrar(Participante { personagem: Some(id), ..Default::default() });
+            }
+            criaturas.into_iter().for_each(|(id, n)| self.incluir(&mut k, id, n));
+            self.guardar_combate(Some(k));
+            return Ok(feito);
+        }
+        if let AcaoCombate::Proximo = acao {
+            return self.proximo_turno(Papel::Mestre);
+        }
+        let mut k = self.combate().ok_or("sem_combate")?;
+        // Vida e condição de um personagem moram no documento dele, e não na luta.
+        let personagem = match &acao {
+            AcaoCombate::Dano { id, .. } | AcaoCombate::Cura { id, .. } | AcaoCombate::Temporarios { id, .. } | AcaoCombate::Condicao { id, .. } => k.um(*id)?.personagem,
+            _ => None,
+        };
+        if let Some(p) = personagem {
+            let acao = match acao {
+                AcaoCombate::Dano { n, critico, .. } => AcaoPersonagem::Dano { n, critico },
+                AcaoCombate::Cura { n, .. } => AcaoPersonagem::Cura { n },
+                AcaoCombate::Temporarios { n, .. } => AcaoPersonagem::Temporarios { n },
+                AcaoCombate::Condicao { id, nome, rodadas } => {
+                    let tinha = self.doc("personagem", p).is_some_and(|x| textos(x, "condicoes").contains(&nome));
+                    if rodadas > 0 && !tinha {
+                        k.um(id)?.prazos.push(Prazo { condicao: nome.clone(), rodadas });
+                        self.guardar_combate(Some(k));
+                    }
+                    AcaoPersonagem::Condicao { nome }
+                }
+                _ => unreachable!(),
+            };
+            return self.agir(Papel::Mestre, p, acao, dado);
+        }
+        match acao {
+            AcaoCombate::Montar { .. } | AcaoCombate::Proximo => unreachable!(),
+            AcaoCombate::Incluir { criatura, n } => self.incluir(&mut k, criatura, n),
+            AcaoCombate::IncluirPersonagem { personagem } => {
+                if k.do_personagem(personagem).is_none() && self.doc("personagem", personagem).is_some() {
+                    k.entrar(Participante { personagem: Some(personagem), ..Default::default() });
+                }
+            }
+            AcaoCombate::Iniciativa { id, valor } => {
+                k.um(id)?.iniciativa = valor;
+                if k.rodada > 0 {
+                    k.ordenar();
+                }
+            }
+            AcaoCombate::RolarInimigos => {
+                for p in k.participantes.iter_mut().filter(|p| p.personagem.is_none() && p.iniciativa.is_none()) {
+                    p.iniciativa = Some(dado(20) as i32 + inteiro(&p.ficha, "iniciativa"));
+                }
+            }
+            AcaoCombate::Comecar => {
+                if k.participantes.is_empty() {
+                    return Err("sem_combate");
+                }
+                k.ordenar();
+                (k.rodada, k.vez) = (0, 0);
+                if !self.passar(&mut k) {
+                    k.rodada = 1;
+                }
+            }
+            AcaoCombate::Vez { id } => {
+                k.um(id)?;
+                (k.vez, k.andou) = (id, 0.0);
+            }
+            AcaoCombate::Ordem { id, passo } => {
+                if let Some(i) = k.participantes.iter().position(|p| p.id == id)
+                    && let Some(j) = i.checked_add_signed(passo.signum() as isize).filter(|j| *j < k.participantes.len())
+                {
+                    k.participantes.swap(i, j);
+                }
+            }
+            AcaoCombate::Dano { id, n, .. } => {
+                let p = k.um(id)?;
+                if n > 0 && !p.caiu() {
+                    let n = n.min(99_999);
+                    let absorvido = n.min(p.temporarios);
+                    p.temporarios -= absorvido;
+                    p.ferimento += n - absorvido;
+                    if p.pv_max() > 0 {
+                        p.ferimento = p.ferimento.min(p.pv_max());
+                    }
+                    let nome = texto(&p.ficha, "nome").to_string();
+                    if p.caiu() {
+                        feito.avisos.push(format!("{nome} caiu"));
+                        p.condicoes.retain(|c| c != CONCENTRANDO);
+                        esquecer(p, CONCENTRANDO);
+                    } else if p.condicoes.iter().any(|c| c == CONCENTRANDO) {
+                        let cd = cd_de_concentracao(n);
+                        p.testes.push(cd);
+                        feito.avisos.push(format!("{nome}: teste de Constituição, CD {cd}, para manter a concentração"));
+                    }
+                    let (pv, max, fase) = (p.pv(), p.pv_max(), p.fase);
+                    if let Some(f) = lista(&p.ficha, "fases").get(fase).filter(|f| max > 0 && pv * 100 <= max * inteiro(f, "pv")) {
+                        feito.avisos.push(format!("{nome} chegou à fase “{}”", texto(f, "titulo")));
+                    }
+                }
+            }
+            AcaoCombate::Cura { id, n } => {
+                let p = k.um(id)?;
+                p.ferimento = (p.ferimento - n.max(0)).max(0);
+            }
+            AcaoCombate::Temporarios { id, n } => {
+                let p = k.um(id)?;
+                p.temporarios = if n <= 0 { 0 } else { p.temporarios.max(n) };
+            }
+            AcaoCombate::Condicao { id, nome, rodadas } => {
+                let p = k.um(id)?;
+                if p.condicoes.contains(&nome) {
+                    p.condicoes.retain(|c| *c != nome);
+                    esquecer(p, &nome);
+                } else {
+                    if rodadas > 0 {
+                        p.prazos.push(Prazo { condicao: nome.clone(), rodadas });
+                    }
+                    if INCAPACITAM.contains(&nome.as_str()) {
+                        p.condicoes.retain(|c| c != CONCENTRANDO);
+                        esquecer(p, CONCENTRANDO);
+                    }
+                    p.condicoes.push(nome);
+                }
+            }
+            AcaoCombate::Concentracao { id, passou } => {
+                let p = k.um(id)?;
+                if !p.testes.is_empty() {
+                    p.testes.remove(0);
+                }
+                if !passou {
+                    p.condicoes.retain(|c| c != CONCENTRANDO);
+                    esquecer(p, CONCENTRANDO);
+                    if let Some(x) = p.personagem {
+                        self.guardar_combate(Some(k));
+                        self.tirar_condicao(x, CONCENTRANDO);
+                        return Ok(feito);
+                    }
+                }
+            }
+            AcaoCombate::Oculto { id } => {
+                let p = k.um(id)?;
+                p.oculto = !p.oculto;
+            }
+            AcaoCombate::Lendaria { id, gastas } => k.um(id)?.lendarias_gastas = gastas,
+            AcaoCombate::Resistencia { id, gastas } => k.um(id)?.resistencias_gastas = gastas,
+            AcaoCombate::Fase { id } => k.um(id)?.fase += 1,
+            AcaoCombate::Editar { id, campos } => {
+                if let Value::Object(f) = &mut k.um(id)?.ficha {
+                    f.extend(campos);
+                }
+            }
+            AcaoCombate::Retirar { id } => {
+                if k.rodada > 0 && k.vez == id {
+                    self.passar(&mut k);
+                }
+                k.participantes.retain(|p| p.id != id);
+                let pecas: Vec<Id> = self.todos("peca").filter(|(_, p)| id_em(p, "participante") == Some(id)).map(|x| x.0).collect();
+                pecas.into_iter().for_each(|i| self.tirar("peca", i));
+            }
+            AcaoCombate::Encerrar => {
+                self.soltar_pecas();
+                if k.rodada > 0 {
+                    self.anotar(&self.resumo(&k), agora);
+                }
+                self.guardar_combate(None);
+                return Ok(feito);
+            }
+        }
+        self.guardar_combate(Some(k));
+        Ok(feito)
+    }
+
+    fn resumo(&self, k: &Combate) -> String {
+        let nomes = |f: &dyn Fn(&Participante) -> bool| k.participantes.iter().filter(|p| f(p)).map(|p| self.nome_de(p)).collect::<Vec<_>>().join(", ");
+        let derrotados = nomes(&|p| p.personagem.is_none() && p.caiu());
+        let mortos = nomes(&|p| p.personagem.is_some_and(|id| self.doc("personagem", id).is_some_and(Self::morto)));
+        let mut t = format!("Combate “{}”: {} {}.", k.nome, k.rodada, if k.rodada == 1 { "rodada" } else { "rodadas" });
+        for (rotulo, quem) in [("Derrotados", derrotados), ("Mortos do grupo", mortos)] {
+            if !quem.is_empty() {
+                t += &format!(" {rotulo}: {quem}.");
+            }
+        }
+        t
+    }
+    fn anotar(&mut self, texto_da_nota: &str, agora: i64) {
+        let sessao = self.todos("sessao").max_by_key(|(_, s)| inteiro(s, "numero")).map(|x| x.0);
+        let mut id = agora;
+        while self.doc("nota", id).is_some() {
+            id += 1;
+        }
+        self.por("nota", id, json!({ "sessao": sessao, "quando": agora, "marca": "Nota", "texto": texto_da_nota }));
+    }
+    /// No fim da luta as peças ficam no mapa, com o nome que os jogadores já viam.
+    fn soltar_pecas(&mut self) {
+        let Some(k) = self.combate() else { return };
+        let presas: Vec<(Id, Id)> = self.todos("peca").filter_map(|(i, p)| Some((i, id_em(p, "participante")?))).collect();
+        for (peca, participante) in presas {
+            let Some(p) = k.participantes.iter().find(|p| p.id == participante) else { continue };
+            let (nome, oculto) = (p.nome_publico().to_string(), p.oculto);
+            self.mudar("peca", peca, |v| {
+                v["participante"] = Value::Null;
+                v["nome"] = nome.into();
+                if oculto {
+                    v["revelada"] = false.into();
+                }
+            });
+        }
+    }
+
+    // ---------- mapa ----------
+
+    fn prop(imagem: &Value) -> f64 {
+        let (l, a) = (numero(imagem, "largura"), numero(imagem, "altura"));
+        if l > 0.0 && a > 0.0 { a / l } else { 1.0 }
+    }
+    fn mapa_ativo(&self) -> Option<(Id, &Value)> {
+        let id = id_em(self.doc("palco", 0)?, "mapa")?;
+        Some((id, self.doc("imagem", id)?))
+    }
+
+    pub fn mover(&mut self, quem: Papel, peca: Id, x: f64, y: f64) -> Resposta {
+        if !x.is_finite() || !y.is_finite() {
+            return Err("pedido_invalido");
+        }
+        let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+        let p = self.doc("peca", peca).ok_or(INEXISTENTE)?;
+        let personagem = id_em(p, "personagem");
+        let de = [numero(p, "x"), numero(p, "y")];
+        let mapa = id_em(p, "mapa").and_then(|m| self.doc("imagem", m)).ok_or(INEXISTENTE)?;
+        let (desenho, prop) = (Desenho::de(&mapa["desenho"]), Self::prop(mapa));
+        let mut k = self.combate().filter(|k| k.rodada > 0);
+        let na_vez = personagem.is_some() && k.as_ref().and_then(Combate::personagem_da_vez) == personagem;
+        if let Papel::Jogador(_) = quem {
+            self.conferir_dono(quem, personagem.ok_or(SEM_PERMISSAO)?)?;
+            if self.mapa_ativo().map(|m| m.0) != id_em(p, "mapa") {
+                return Err(SEM_PERMISSAO);
+            }
+            match self.config("movimento").as_str().unwrap_or("vez") {
+                "travado" => return Err("movimento_travado"),
+                "vez" if k.is_some() && !na_vez => return Err("fora_da_vez"),
+                _ => {}
+            }
+            // Ninguém entra na névoa para descobrir o que há nela: quem abre é o mestre.
+            if !desenho.aberto([x, y], prop) {
+                return Err("na_nevoa");
+            }
+        }
+        if na_vez && let Some(k) = &mut k {
+            k.andou += desenho.grade.metros(de, [x, y], prop);
+            self.guardar_combate(Some(k.clone()));
+        }
+        self.mudar("peca", peca, |p| (p["x"], p["y"]) = (x.into(), y.into()));
+        Ok(Feito::default())
+    }
+
+    // ---------- o que cada jogador vê ----------
+
+    fn mini(&self, imagem: Option<Id>) -> Value {
+        imagem.and_then(|i| self.doc("imagem", i)).map_or(Value::Null, |i| i["mini"].clone())
+    }
+    fn rosto(&self, p: &Value) -> Value {
+        if p["foto"].is_i64() { p["foto"].clone() } else { self.mini(id_em(p, "retrato")) }
+    }
+    /// Arte inteira. Mapa nunca serve de imagem: sairia sem a névoa.
+    fn arte(&self, imagem: Option<Id>) -> Value {
+        imagem.and_then(|i| self.doc("imagem", i)).filter(|i| texto(i, "tipo") != "Mapa").map_or(Value::Null, |i| i["arquivo"].clone())
+    }
+    fn liberado(doc: &Value, nome: &str) -> bool {
+        match &doc["para"] {
+            Value::String(t) => t == "todos",
+            Value::Array(l) => l.iter().any(|x| x == nome),
+            _ => false,
+        }
+    }
+    /// Passos de 5%: a barra dos companheiros mostra o estado, e não o número.
+    fn vida(p: &Value) -> i32 {
+        let (pv, max) = (Self::pv(p), Self::pv_max(p));
+        if pv == 0 { 0 } else { ((pv * 20 + max / 2) / max * 5).clamp(5, 100) }
+    }
+    fn morte(p: &Value) -> Value {
+        if Self::pv(p) > 0 { Value::Null } else { json!([inteiro(p, "sucessos"), inteiro(p, "falhas")]) }
+    }
+
+    /// Tudo o que o jogador recebe, em partes: a rede só leva as que mudaram.
+    pub fn visao(&self, nome: &str) -> BTreeMap<&'static str, Value> {
+        let combate = self.combate();
+        BTreeMap::from([
+            ("config", self.visao_config()),
+            ("palco", self.visao_palco()),
+            ("mapa", self.visao_mapa(nome, combate.as_ref())),
+            ("combate", combate.as_ref().map_or(Value::Null, |k| self.visao_combate(k, nome))),
+            ("grupo", self.todos("personagem").filter(|(_, p)| !texto(p, "dono").is_empty()).map(|(id, p)| self.visao_companheiro(id, p)).collect()),
+            ("meus", self.todos("personagem").filter(|(_, p)| texto(p, "dono") == nome).map(|(id, p)| self.visao_ficha(id, p, combate.as_ref())).collect()),
+            ("biblioteca", self.visao_biblioteca(nome)),
+            ("historia", self.visao_historia()),
+            ("som", self.visao_som()),
+        ])
+    }
+    fn visao_config(&self) -> Value {
+        json!({
+            "nivel": self.config("nivel"),
+            "movimento": self.config("movimento").as_str().unwrap_or("vez"),
+        })
+    }
+    fn visao_palco(&self) -> Value {
+        let Some(p) = self.doc("palco", 0).filter(|p| !ligado(p, "escondido")) else {
+            return json!({ "modo": "nada" });
+        };
+        let mut v = json!({ "modo": texto(p, "modo"), "titulo": p["titulo"], "particulas": p["particulas"], "vez": p["vez"] });
+        match texto(p, "modo") {
+            "imagem" => v["arquivo"] = self.arte(id_em(p, "imagem")),
+            "texto" => v["texto"] = p["texto"].clone(),
+            _ => {}
+        }
+        v
+    }
+    /// Só o que é preciso para tocar: o nome de uma música pode entregar a cena.
+    fn visao_som(&self) -> Value {
+        let Some(s) = self.doc("som", 0) else { return Value::Null };
+        let faixa = |f: &Value| json!({ "arquivo": f["arquivo"], "volume": f["volume"], "inicio": f["inicio"] });
+        let musica = if s["musica"].is_object() { faixa(&s["musica"]) } else { Value::Null };
+        json!({ "musica": musica, "ambientes": lista(s, "ambientes").iter().map(faixa).collect::<Vec<_>>() })
+    }
+    fn visao_companheiro(&self, id: Id, p: &Value) -> Value {
+        json!({
+            "id": id, "nome": p["nome"], "epiteto": p["epiteto"], "dono": p["dono"], "cor": p["cor"],
+            "mini": self.rosto(p), "vida": Self::vida(p), "condicoes": p["condicoes"], "morte": Self::morte(p),
+        })
+    }
+    fn visao_ficha(&self, id: Id, p: &Value, k: Option<&Combate>) -> Value {
+        let mut v = json!({ "id": id, "mini": self.rosto(p), "arte": self.arte(id_em(p, "retrato")) });
+        for campo in [
+            "nome", "epiteto", "nivel", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
+            "inventario", "anotacoes", "sucessos", "falhas", "ficha_aberta",
+        ] {
+            v[campo] = p[campo].clone();
+        }
+        // O item especial só existe para o jogador depois que o mestre entrega a carta.
+        let entregue = ligado(&p["carta"], "entregue");
+        if entregue {
+            let lado = |c: &str| self.arte(id_em(&p["carta"], c));
+            v["carta"] = json!({ "frente": lado("frente"), "verso": lado("verso") });
+        } else if let Some(f) = v["ficha"].as_object_mut() {
+            f.remove("artefato");
+        }
+        let testes = k.and_then(|k| k.participantes.iter().find(|x| x.personagem == Some(id))).map(|x| x.testes.clone());
+        v["testes"] = json!(testes.unwrap_or_default());
+        v
+    }
+    fn visao_mapa(&self, nome: &str, k: Option<&Combate>) -> Value {
+        let Some((id, m)) = self.mapa_ativo().filter(|_| !self.doc("palco", 0).is_some_and(|p| ligado(p, "escondido"))) else {
+            return Value::Null;
+        };
+        let (desenho, prop) = (Desenho::de(&m["desenho"]), Self::prop(m));
+        // Com névoa, só a cópia já coberta sai daqui. Sem ela ainda pronta, o jogador espera.
+        let arquivo = if desenho.nevoa { &m["publica"] } else { &m["arquivo"] };
+        let aberto = |v: &Value| desenho.aberto([numero(v, "x"), numero(v, "y")], prop);
+        let pecas: Vec<Value> = self
+            .todos("peca")
+            .filter(|(_, p)| id_em(p, "mapa") == Some(id))
+            .filter_map(|(i, p)| {
+                let casas = inteiro(p, "casas").max(1) as u32;
+                let mut v = json!({ "id": i, "x": p["x"], "y": p["y"], "casas": casas, "nome": p["nome"], "lado": p["lado"], "mini": self.mini(id_em(p, "retrato")) });
+                let dono = id_em(p, "personagem").and_then(|x| Some((x, self.doc("personagem", x)?)));
+                let minha = dono.is_some_and(|(_, x)| texto(x, "dono") == nome);
+                let visivel = desenho.peca_aparece([numero(p, "x"), numero(p, "y")], casas, prop) && ligado(p, "revelada");
+                if !minha && !visivel {
+                    return None;
+                }
+                if let Some((x, personagem)) = dono {
+                    v["personagem"] = x.into();
+                    v["minha"] = minha.into();
+                    v["lado"] = "personagem".into();
+                    v["caido"] = (Self::pv(personagem) == 0).into();
+                    for (campo, valor) in [("nome", personagem["nome"].clone()), ("cor", personagem["cor"].clone()), ("mini", self.rosto(personagem))] {
+                        v[campo] = valor;
+                    }
+                    v["ativo"] = (k.and_then(Combate::personagem_da_vez) == Some(x)).into();
+                } else if let Some(x) = id_em(p, "participante").and_then(|x| k?.participantes.iter().find(|y| y.id == x)) {
+                    if x.oculto {
+                        return None;
+                    }
+                    v["nome"] = x.nome_publico().into();
+                    v["lado"] = x.ficha["lado"].clone();
+                    v["caido"] = x.caiu().into();
+                    v["ferido"] = ferido(x).into();
+                    v["ativo"] = k.is_some_and(|k| k.rodada > 0 && k.vez == x.id).into();
+                    if v["mini"].is_null() {
+                        v["mini"] = self.mini(id_em(&x.ficha, "retrato"));
+                    }
+                }
+                Some(v)
+            })
+            .collect();
+        let areas: Vec<Value> = self
+            .todos("area")
+            .filter(|(_, a)| id_em(a, "mapa") == Some(id) && ligado(a, "revelada"))
+            .map(|(i, a)| json!({ "id": i, "forma": a["forma"], "x": a["x"], "y": a["y"], "angulo": a["angulo"], "metros": a["metros"] }))
+            .collect();
+        let marcadores: Vec<Value> = lista(m, "marcadores")
+            .iter()
+            .filter(|x| ligado(x, "revelado") && aberto(x))
+            .map(|x| json!({ "x": x["x"], "y": x["y"], "nome": x["nome"] }))
+            .collect();
+        json!({
+            "id": id, "nome": m["nome"], "arquivo": arquivo, "largura": m["largura"], "altura": m["altura"],
+            "grade": m["desenho"]["grade"], "pecas": pecas, "areas": areas, "marcadores": marcadores,
+        })
+    }
+    /// Ocultos não entram nem deixam rastro: na vez de um deles, a marca continua em quem agiu antes.
+    /// PV, CA e números de iniciativa das criaturas nunca saem daqui.
+    fn visao_combate(&self, k: &Combate, nome: &str) -> Value {
+        let meu = |p: &Participante| p.personagem.and_then(|id| self.doc("personagem", id)).is_some_and(|x| texto(x, "dono") == nome);
+        if k.rodada == 0 {
+            let falta: Vec<Id> = k.participantes.iter().filter(|p| meu(p) && p.iniciativa.is_none()).filter_map(|p| p.personagem).collect();
+            return json!({ "rodada": 0, "falta_iniciativa": falta, "lista": [] });
+        }
+        let vez = k.participantes.iter().position(|p| p.id == k.vez);
+        let visivel = |i: &usize| !k.participantes[*i].oculto;
+        let agiu = |i: &usize| visivel(i) && !self.fora(&k.participantes[*i]);
+        let marcado = vez.and_then(|v| (0..=v).rev().find(agiu));
+        let (marcado, rodada) = match (marcado, vez) {
+            // Só ocultos agiram nesta rodada: para os jogadores, a anterior ainda não acabou.
+            (None, Some(v)) if k.rodada > 1 => ((v..k.participantes.len()).rev().find(agiu), k.rodada - 1),
+            (m, _) => (m, k.rodada),
+        };
+        let ordem: Vec<Value> = k
+            .participantes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| visivel(i))
+            .map(|(i, p)| {
+                let ativo = marcado == Some(i);
+                if let Some((id, x)) = p.personagem.and_then(|id| Some((id, self.doc("personagem", id)?))) {
+                    let mut v = self.visao_companheiro(id, x);
+                    v["personagem"] = id.into();
+                    v["meu"] = meu(p).into();
+                    v["ativo"] = ativo.into();
+                    v["caido"] = Self::morto(x).into();
+                    return v;
+                }
+                json!({
+                    "id": format!("c{}", p.id), "nome": p.nome_publico(), "lado": p.ficha["lado"], "ativo": ativo, "ferido": ferido(p),
+                    "caido": p.caiu(), "mini": self.mini(id_em(&p.ficha, "retrato")),
+                })
+            })
+            .collect();
+        let minha_vez = k.participantes.iter().any(|p| p.id == k.vez && meu(p));
+        json!({ "rodada": rodada, "lista": ordem, "minha_vez": minha_vez, "andou": if minha_vez { json!(k.andou) } else { Value::Null } })
+    }
+    fn visao_biblioteca(&self, nome: &str) -> Value {
+        let mut v = vec![];
+        for (id, a) in self.todos("arquivo").filter(|(_, a)| Self::liberado(a, nome)) {
+            v.push(json!({ "tipo": "arquivo", "id": id, "nome": a["nome"], "arquivo": a["arquivo"], "mime": a["mime"] }));
+        }
+        for (id, i) in self.todos("imagem").filter(|(_, i)| Self::liberado(i, nome) && texto(i, "tipo") != "Mapa") {
+            v.push(json!({ "tipo": "imagem", "id": id, "nome": ou(texto(i, "nome_publico"), texto(i, "nome")), "arquivo": i["arquivo"] }));
+        }
+        for (id, t) in self.todos("texto").filter(|(_, t)| Self::liberado(t, nome)) {
+            v.push(json!({ "tipo": "texto", "id": id, "nome": t["titulo"], "corpo": t["corpo"] }));
+        }
+        v.into()
+    }
+
+    /// Fatias cheias: as marcadas à mão mais as das consequências em curso.
+    fn cheias(&self, id: Id, r: &Value) -> i32 {
+        let vividos = self.todos("acontecimento").filter(|(_, a)| !a["sessao"].is_null()).flat_map(|(_, a)| lista(a, "consequencias"));
+        let tomadas = self.todos("caminho").flat_map(|(_, c)| {
+            let escolhas: Vec<&Value> = c["escolhas"].as_object().into_iter().flat_map(Map::values).collect();
+            lista(c, "opcoes").iter().filter(move |o| escolhas.contains(&&o["id"])).flat_map(|o| lista(o, "consequencias"))
+        });
+        let soma: i32 = vividos.chain(tomadas).filter(|c| id_em(c, "relogio") == Some(id)).map(|c| inteiro(c, "fatias")).sum();
+        (inteiro(r, "marcas") + soma).clamp(0, inteiro(r, "fatias").max(1))
+    }
+    fn pessoa_publica(&self, chave: &str) -> Option<Value> {
+        let (tipo, id) = chave.split_once(':')?;
+        let v = self.doc(tipo, id.parse().ok()?)?;
+        match tipo {
+            "personagem" => Some(json!({ "chave": chave, "nome": v["nome"], "mini": self.rosto(v), "vivo": !Self::morto(v), "cor": v["cor"] })),
+            "npc" if ligado(v, "conhecido") => Some(json!({
+                "chave": chave, "nome": ou(texto(v, "nome_publico"), texto(v, "nome")), "mini": self.mini(id_em(v, "retrato")),
+                "vivo": v["vivo"].as_bool().unwrap_or(true),
+            })),
+            _ => None,
+        }
+    }
+    fn visao_historia(&self) -> Value {
+        let mut vividos: Vec<&Value> = self.todos("acontecimento").map(|x| x.1).filter(|a| !a["sessao"].is_null()).collect();
+        vividos.sort_by_key(|a| (inteiro(a, "ato"), inteiro(a, "ordem")));
+        let acontecimentos: Vec<Value> = vividos
+            .iter()
+            .map(|a| json!({ "ato": a["ato"], "titulo": a["titulo"], "texto": a["publico"], "sessao": a["sessao"], "arquivo": self.arte(id_em(a, "imagem")) }))
+            .collect();
+        let lacos: Vec<Value> = self
+            .todos("laco")
+            .filter(|(_, l)| ligado(l, "revelado") && !texto(l, "texto").trim().is_empty())
+            .filter(|(_, l)| ["de", "para"].iter().all(|p| self.pessoa_publica(texto(l, p)).is_some()))
+            .map(|(_, l)| json!({ "de": l["de"], "para": l["para"], "texto": l["texto"] }))
+            .collect();
+        let chaves = self.todos("personagem").map(|(i, _)| format!("personagem:{i}")).chain(self.todos("npc").map(|(i, _)| format!("npc:{i}")));
+        let pessoas: Vec<Value> = chaves.filter_map(|c| self.pessoa_publica(&c)).collect();
+        let relogios: Vec<Value> = self
+            .todos("relogio")
+            .filter(|(_, r)| ligado(r, "mostrar") && !texto(r, "publico").trim().is_empty())
+            .map(|(i, r)| json!({ "nome": r["publico"], "fatias": r["fatias"], "cheias": self.cheias(i, r) }))
+            .collect();
+        json!({ "acontecimentos": acontecimentos, "pessoas": pessoas, "lacos": lacos, "relogios": relogios })
+    }
+
+    /// Os arquivos que este jogador pode baixar: exatamente os que aparecem na visão dele.
+    pub fn arquivos_visiveis(&self, nome: &str) -> HashSet<Id> {
+        fn catar(v: &Value, achados: &mut HashSet<Id>) {
+            match v {
+                Value::Object(m) => {
+                    for (k, x) in m {
+                        match x.as_i64() {
+                            Some(n) if ["arquivo", "mini", "arte", "frente", "verso"].contains(&k.as_str()) => drop(achados.insert(n)),
+                            _ => catar(x, achados),
+                        }
+                    }
+                }
+                Value::Array(l) => l.iter().for_each(|x| catar(x, achados)),
+                _ => {}
+            }
+        }
+        let mut achados = HashSet::new();
+        for (parte, mut v) in self.visao(nome) {
+            // A ficha é escrita pelo jogador: nada dentro dela pode dar acesso a um arquivo.
+            if parte == "meus" {
+                v.as_array_mut().into_iter().flatten().for_each(|p| p["ficha"] = Value::Null);
+            }
+            catar(&v, &mut achados);
+        }
+        // Efeitos sonoros tocam por evento, e não pela visão.
+        let efeitos = self.todos("efeito").flat_map(|(_, e)| lista(e, "arquivos").iter().filter_map(Value::as_i64));
+        achados.extend(efeitos);
+        achados
+    }
+}
+
+/// Os jogadores veem “Ferido” quando a vida cai à metade.
+fn ferido(p: &Participante) -> bool {
+    p.ficha["mostrar_ferido"].as_bool().unwrap_or(true) && p.pv_max() > 0 && p.pv() > 0 && p.pv() * 2 <= p.pv_max()
+}
+/// Metade do dano, no mínimo 10 e no máximo 30.
+fn cd_de_concentracao(dano: i32) -> i32 {
+    (dano / 2).clamp(10, 30)
+}
+/// O que vai embora junto com a condição.
+fn esquecer(p: &mut Participante, condicao: &str) {
+    p.prazos.retain(|x| x.condicao != condicao);
+    if condicao == CONCENTRANDO {
+        p.testes.clear();
+    }
+}
+
+#[cfg(test)]
+#[path = "testes.rs"]
+mod testes;

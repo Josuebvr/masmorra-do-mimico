@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use worker::*;
 
-use crate::{regras, seguranca};
+use crate::{interno::sessao_do_pedido, mesas, regras, seguranca};
 
 const MENSAGENS_POR_PAGINA: i64 = 50;
 /// Maior inteiro que o JavaScript representa sem perder precisão.
@@ -157,7 +157,7 @@ enum Pedido {
     Sinal { para: String, dados: Value },
 }
 
-fn agora() -> i64 {
+pub fn agora() -> i64 {
     Date::now().as_millis() as i64
 }
 
@@ -165,18 +165,12 @@ fn erro(codigo: &str) -> String {
     json!({ "tipo": "erro", "codigo": codigo }).to_string()
 }
 
-fn resposta(status: u16, corpo: Value) -> Result<Response> {
+pub fn resposta(status: u16, corpo: Value) -> Result<Response> {
     Ok(Response::from_json(&corpo)?.with_status(status))
 }
 
-fn falha(status: u16, texto: &str) -> Result<Response> {
+pub fn falha(status: u16, texto: &str) -> Result<Response> {
     resposta(status, json!({ "erro": texto }))
-}
-
-/// Hash do token enviado em `Authorization: Bearer ...`, se houver.
-fn sessao_do_pedido(req: &Request) -> Result<Option<String>> {
-    let cabecalho = req.headers().get("Authorization")?.unwrap_or_default();
-    Ok(cabecalho.strip_prefix("Bearer ").map(seguranca::hash_token))
 }
 
 fn preparar_banco(sql: &SqlStorage) -> Result<()> {
@@ -212,6 +206,7 @@ fn preparar_banco(sql: &SqlStorage) -> Result<()> {
     ] {
         sql.exec(comando, None)?;
     }
+    mesas::preparar(sql)?;
 
     let Contagem { n } = sql.exec("SELECT COUNT(*) AS n FROM salas", None)?.one()?;
     if n == 0 {
@@ -228,21 +223,22 @@ fn preparar_banco(sql: &SqlStorage) -> Result<()> {
 #[durable_object]
 pub struct Comunidade {
     state: State,
-    sql: SqlStorage,
+    pub(crate) env: Env,
+    pub(crate) sql: SqlStorage,
     /// Anti-flood: nome -> horários das últimas mensagens. Fica só na memória:
     /// se o objeto hibernar, zera, o que só acontece quando ninguém está falando.
     janelas: RefCell<HashMap<String, VecDeque<u64>>>,
 }
 
 impl DurableObject for Comunidade {
-    fn new(state: State, _env: Env) -> Self {
+    fn new(state: State, env: Env) -> Self {
         let sql = state.storage().sql();
         preparar_banco(&sql).expect("não consegui preparar o banco");
         // "ping" -> "pong" respondido pela Cloudflare sem acordar o objeto.
         if let Ok(par) = WebSocketRequestResponsePair::new("ping", "pong") {
             state.set_websocket_auto_response(&par);
         }
-        Comunidade { state, sql, janelas: RefCell::new(HashMap::new()) }
+        Comunidade { state, env, sql, janelas: RefCell::new(HashMap::new()) }
     }
 
     async fn fetch(&self, req: Request) -> Result<Response> {
@@ -252,6 +248,8 @@ impl DurableObject for Comunidade {
             (Method::Post, "/api/sair") => self.sair(&req),
             (Method::Post, "/api/senha") => self.trocar_senha(req).await,
             (Method::Get, "/ws") => self.abrir_conexao(&req),
+            (_, c) if c == "/api/mesas" || c.starts_with("/api/mesas/") => self.tratar_mesas(req).await,
+            (Method::Post, c) if c.starts_with("/interno/") => self.tratar_interno(req).await,
             _ => Response::error("Não encontrado", 404),
         }
     }
@@ -277,7 +275,7 @@ impl DurableObject for Comunidade {
                 Ok(())
             }
             (Some(_), Pedido::Autenticar { .. }) => Ok(()),
-            (Some(eu), pedido) => self.tratar(&ws, &eu, pedido),
+            (Some(eu), pedido) => self.tratar(&ws, &eu, pedido).await,
         }
     }
 
@@ -385,9 +383,10 @@ impl Comunidade {
         self.sql.exec("UPDATE usuarios SET hash = ? WHERE chave = ?", vec![hash.into(), usuario.chave.clone().into()])?;
         self.sql.exec(
             "DELETE FROM sessoes WHERE chave = ? AND hash_token <> ?",
-            vec![usuario.chave.into(), sessao.clone().into()],
+            vec![usuario.chave.clone().into(), sessao.clone().into()],
         )?;
         self.desconectar("sessao_invalida", |a| a.nome == usuario.nome && a.sessao != sessao);
+        self.desligar_das_mesas(&usuario.chave, &usuario.nome, Some(&sessao)).await?;
         resposta(200, json!({ "ok": true }))
     }
 
@@ -599,7 +598,7 @@ impl Comunidade {
 
     // ---------- pedidos de quem já entrou ----------
 
-    fn tratar(&self, ws: &WebSocket, eu: &Anexo, pedido: Pedido) -> Result<()> {
+    async fn tratar(&self, ws: &WebSocket, eu: &Anexo, pedido: Pedido) -> Result<()> {
         let responder = |codigo: &str| {
             let _ = ws.send_with_str(erro(codigo));
             Ok(())
@@ -701,6 +700,9 @@ impl Comunidade {
                 }
                 self.sql.exec("DELETE FROM sessoes WHERE chave = ?", vec![chave.clone().into()])?;
                 self.sql.exec("DELETE FROM usuarios WHERE chave = ?", vec![chave.clone().into()])?;
+                // Sem a sessão, ninguém novo entra; as conexões abertas nas mesas também caem.
+                self.desligar_das_mesas(&chave, &alvo.nome, None).await?;
+                self.sql.exec("DELETE FROM mesa_jogadores WHERE chave = ?", vec![chave.clone().into()])?;
                 self.sql.exec(
                     "INSERT OR REPLACE INTO nomes_bloqueados (chave, quando) VALUES (?, ?)",
                     vec![chave.into(), agora().into()],

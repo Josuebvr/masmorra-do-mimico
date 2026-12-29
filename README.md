@@ -9,6 +9,7 @@ Tudo roda num único projeto na **Cloudflare** (plano grátis).
 |-----------------|---------|
 | `/`             | Página inicial: cartas no estilo TCG, o Mímico e as redes |
 | `/comunidade/`  | Chat da comunidade, no estilo Discord: salas, tempo real, membros online |
+| `/mesa/`        | Mesas de RPG online: tela do mestre e tela do jogador, com mapa, turnos, fichas, sons, voz e conversa |
 
 ## Como funciona
 
@@ -16,9 +17,11 @@ Tudo roda num único projeto na **Cloudflare** (plano grátis).
 navegador ──► Cloudflare
                ├─ arquivos de web/ (site e interfaces, servidos direto)
                └─ /api/* e /ws ──► Worker em Rust (src/lib.rs)
-                                     └─► Durable Object "Comunidade" (src/comunidade.rs)
-                                           ├─ banco SQLite (contas, sessões, salas, mensagens)
-                                           └─ conexões WebSocket de todo mundo (com hibernação)
+                                     ├─► Durable Object "Comunidade" (src/comunidade.rs)
+                                     │     ├─ banco SQLite (contas, sessões, salas, mensagens, lista de mesas)
+                                     │     └─ conexões WebSocket de todo mundo (com hibernação)
+                                     └─► um Durable Object "Mesa" por mesa (src/mesa/)
+                                           └─ banco SQLite próprio (campanha, conversa, imagens, PDFs e sons)
 ```
 
 ## Pastas
@@ -28,11 +31,18 @@ web/                 tudo que o navegador baixa
   index.html         página inicial
   style.css
   script.js          cartas (PORTAIS), redes (SINAIS), animações e o Mímico
-  assets/            ícones e imagens
+  assets/            ícones, imagens e base.css (estilo comum da comunidade e das mesas)
   comunidade/        interface do chat (index.html, estilo.css, app.js)
+  mesa/              mesas de RPG (index.html, estilo.css, js/ e o pdf.js em vendor/)
 src/                 servidor em Rust
   lib.rs             entrada: repassa /api e /ws para a Comunidade
   comunidade.rs      banco, contas, conexões e protocolo do chat
+  mesas.rs           criar mesa, convites, quem é mestre e quem joga
+  interno.rs         conversa entre a Comunidade e as Mesas (nunca exposta para fora)
+  mesa/mod.rs        conexões, arquivos e protocolo de uma mesa
+  mesa/nucleo.rs     regras: fichas, combate, movimento e o que cada jogador pode ver
+  mesa/nevoa.rs      névoa e grade do mapa
+  mesa/dados.rs      rolagem de dados (feita no servidor)
   seguranca.rs       senhas (Argon2) e tokens de sessão (guardados como hash)
   regras.rs          nomes, mensagens e anti-flood (5 mensagens a cada 5 s)
 wrangler.toml        configuração da Cloudflare
@@ -81,6 +91,20 @@ npx wrangler deploy
 - O admin remove contas pela lista de membros, com a opção de apagar as mensagens.
   O nome removido fica bloqueado (tabela `nomes_bloqueados`).
 - Contas de admin não podem ser removidas. Ainda não existe recuperação de senha esquecida.
+
+## Mesas de RPG (`/mesa/`)
+
+- Quem cria a mesa é o mestre. Os jogadores entram pelo link de convite (aba Ajustes), com a conta da comunidade.
+- **O que é segredo fica no servidor.** O mestre recebe a campanha inteira; cada jogador recebe só a visão dele,
+  montada em `Nucleo::visao` (`src/mesa/nucleo.rs`). Campo novo só chega ao jogador se for posto ali.
+  O mapa com névoa que o jogador baixa já vem pintado: o original nunca é enviado.
+- **A campanha não entra neste repositório.** Tudo em `web/` é público. O mestre traz o conteúdo pela aba
+  Ajustes, "Trazer da Mesa do Mestre", escolhendo a pasta do aplicativo. É uma via só: nada volta para lá.
+- Limites (`src/mesas.rs` e `src/mesa/mod.rs`): 2 mesas e 100 MB por pessoa; 20 mesas e 1500 MB para o admin;
+  12 jogadores por mesa; 40 MB por arquivo.
+- A voz vai direto de um navegador para o outro (WebRTC, até 8 pessoas). Sem servidor TURN, algumas redes
+  de empresa ou de celular podem não conectar.
+- Testes das regras: `cargo test --lib`.
 
 ## Protocolo do chat (`/ws`)
 

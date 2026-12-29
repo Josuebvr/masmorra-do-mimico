@@ -1,0 +1,113 @@
+/* A conversa da mesa: falas, cochichos e rolagens, tudo numa linha do tempo só. */
+
+import { enviar, mesa, ouvir, todos } from "./conexao.js";
+import { $, botaoIcone, confirmar, corDe, escolha, h, hora, markdown, pintar, vazio } from "./base.js";
+import { painelVoz } from "./voz.js";
+
+let para = "", como = "", modo = "normal", pedindo = false, ultimoAviso = 0, ultimoTexto = "";
+const digitando = new Map();
+export const naoLidas = { n: 0 };
+
+/** Rola dados na mesa. O servidor sorteia, para que ninguém precise confiar em ninguém. */
+export const rolar = (rotulo, texto, extra = {}) => enviar({ tipo: "rolar", rotulo, texto: String(texto), ...extra });
+
+/** O mestre passa a falar com o nome de alguém. */
+let pedirEncarnar = () => {};
+export const encarnar = (nome) => pedirEncarnar(nome);
+const outros = () => [...new Set([mesa.dono, ...mesa.jogadores])].filter((n) => n && n !== mesa.eu);
+function vozes() {
+  if (!mesa.mestre) return (mesa.visao.meus || []).map((p) => p.nome);
+  return [...todos("npc").filter((n) => n.vivo !== false).map((n) => n.nome_publico || n.nome), ...todos("personagem").filter((p) => !p.dono).map((p) => p.nome)];
+}
+
+function mensagem(m, anterior) {
+  const d = m.dados ? JSON.parse(m.dados) : null;
+  const minha = m.autor === mesa.eu, nome = m.como || m.autor;
+  const segue = anterior && anterior.especie === "fala" && m.especie === "fala" && anterior.autor === m.autor && anterior.como === m.como && anterior.para === m.para && m.criada - anterior.criada < 240000;
+  const privado = m.para && (m.especie === "rolagem" && m.para === m.autor ? "só você vê" : minha ? `só para ${m.para}` : m.especie === "rolagem" ? "rolagem secreta" : "só para você");
+  return h("article", { chave: "m" + m.id, classe: ["msg", m.especie, segue && "segue", m.para && "privada", m.como && "encarnada"].filter(Boolean).join(" ") },
+    !segue && h("header", null,
+      h("b", { estilo: { color: corDe(nome) } }, nome),
+      m.como && h("small", null, m.autor),
+      privado && h("small", { classe: "privado" }, privado),
+      h("time", null, hora(m.criada))),
+    d ? h("div", { classe: "rolagem-corpo" + (d.natural === 20 ? " critico" : d.natural === 1 ? " falha" : "") },
+        h("span", { classe: "rolagem-total" }, d.total),
+        h("span", { classe: "rolagem-info" }, h("b", null, m.texto || "Rolagem"), h("small", null, d.detalhe)))
+      : h("div", { classe: "msg-texto" }, markdown(m.texto)),
+    mesa.mestre && botaoIcone("lixo", "Apagar mensagem", async () => {
+      if (await confirmar("Apagar mensagem", "Ela some para todos e não dá para desfazer.", "Apagar")) enviar({ tipo: "apagar_mensagem", id: m.id });
+    }, { classe: "msg-apagar" }));
+}
+
+/** Monta a coluna. Fica pronta uma vez só; depois cada parte se atualiza. */
+export function montarConversa(caixa) {
+  const lista = h("div", { classe: "msgs", role: "log", "aria-live": "polite", tabindex: 0, "aria-label": "Conversa" });
+  const vozes_ = h("div"), aviso = h("div", { classe: "digitando", "aria-live": "polite" }), quem = h("div", { classe: "compor-quem" });
+  const texto = h("textarea", { rows: 1, maxlength: 2000, placeholder: "Fale com a mesa, ou /2d6+3", "aria-label": "Mensagem" });
+  const compor = h("form", { classe: "compor" }, texto, h("button", { classe: "botao-icone enviar", "aria-label": "Enviar", title: "Enviar" }, "➤"));
+  const dados = h("div", { classe: "dados" });
+  caixa.replaceChildren(vozes_, lista, aviso, ...(mesa.ver ? [] : [dados, quem, compor]));
+
+  const pintarLista = (fundo) => {
+    const falta = lista.scrollHeight - lista.scrollTop - lista.clientHeight, alto = lista.scrollHeight;
+    pintar(lista, !mesa.mensagens.length && vazio("Ninguém falou ainda. As rolagens de dados também aparecem aqui."), mesa.mensagens.map((m, i) => mensagem(m, mesa.mensagens[i - 1])));
+    if (fundo || falta < 120) lista.scrollTop = lista.scrollHeight;
+    else if (pedindo) lista.scrollTop += lista.scrollHeight - alto;
+  };
+  const pintarQuem = () => {
+    if (para && !outros().includes(para)) para = "";
+    const v = vozes();
+    if (como && !v.includes(como)) como = "";
+    pintar(quem,
+      escolha(para, [["", "Para todos"], ...outros().map((n) => [n, `Só para ${n}${n === mesa.dono ? " (mestre)" : ""}`])], (x) => { para = x; pintarQuem(); }, { "aria-label": "Para quem", classe: para ? "ligado" : "" }),
+      v.length > 0 && escolha(como, [["", mesa.mestre ? "Como mestre" : "Como jogador"], ...v.map((n) => [n, `Como ${n}`])], (x) => { como = x; pintarQuem(); }, { "aria-label": "Falar como", classe: como ? "ligado" : "" }));
+  };
+  const pintarDados = () => pintar(dados,
+    [4, 6, 8, 10, 12, 20, 100].map((n) => h("button", { type: "button", title: `Rolar 1d${n}`, onclick: () => { rolar(`d${n}`, `1d${n}`, { modo: n === 20 ? modo : "normal", secreta: !!dados.dataset.secreta }); modo = "normal"; pintarDados(); } }, `d${n}`)),
+    escolha(modo, [["normal", "Normal"], ["vantagem", "Vantagem"], ["desvantagem", "Desvant."]], (x) => (modo = x), { "aria-label": "Modo do d20" }),
+    h("button", { type: "button", "aria-pressed": String(!!dados.dataset.secreta), title: mesa.mestre ? "Só você vê o resultado" : "Só você e o mestre veem o resultado", onclick: () => { dados.dataset.secreta ? delete dados.dataset.secreta : (dados.dataset.secreta = "1"); pintarDados(); } }, "Secreta"));
+  const altura = () => { texto.style.height = "auto"; texto.style.height = Math.min(160, texto.scrollHeight + 2) + "px"; };
+
+  texto.oninput = () => {
+    altura();
+    if (texto.value.trim() && !para && !texto.value.startsWith("/") && Date.now() - ultimoAviso > 3000) { ultimoAviso = Date.now(); enviar({ tipo: "digitando" }); }
+  };
+  texto.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); compor.requestSubmit(); } };
+  compor.onsubmit = (e) => {
+    e.preventDefault();
+    const t = texto.value.trim();
+    if (!t) return;
+    const r = t.match(/^\/(?:r(?:olar)?\s+)?(\S*\d*d\d.*)$/i);
+    const foi = r ? rolar(r[1].slice(0, 100), r[1], { modo, secreta: !!dados.dataset.secreta }) : enviar({ tipo: "conversar", texto: t, para: para || null, como: como || null });
+    if (!foi) return;
+    [ultimoTexto, ultimoAviso, texto.value] = [t, 0, ""];
+    altura();
+  };
+  lista.onscroll = () => {
+    if (lista.scrollTop > 100 || pedindo || mesa.fim || !mesa.mensagens.length) return;
+    pedindo = true;
+    enviar({ tipo: "historico", antes: mesa.mensagens[0].id });
+  };
+  const pintarDigitando = () => (aviso.textContent = digitando.size ? `${[...digitando.keys()].join(", ")} ${digitando.size > 1 ? "estão" : "está"} digitando…` : "");
+  const parar = (nome) => { clearTimeout(digitando.get(nome)); digitando.delete(nome); pintarDigitando(); };
+
+  const fins = [
+    ouvir("mensagem", (m) => {
+      parar(m.autor);
+      if (!caixa.offsetParent && m.autor !== mesa.eu) { naoLidas.n++; caixa.dispatchEvent(new CustomEvent("naolida", { bubbles: true })); }
+      pintarLista(m.autor === mesa.eu);
+    }),
+    ouvir("historico", () => { pintarLista(); pedindo = false; }),
+    ouvir("digitando", (e) => { clearTimeout(digitando.get(e.nome)); digitando.set(e.nome, setTimeout(parar, 4500, e.nome)); pintarDigitando(); }),
+    ouvir("voz_estado", () => pintar(vozes_, painelVoz())),
+    ouvir("presenca", pintarQuem),
+    ouvir("docs", (t) => (t.has("npc") || t.has("personagem")) && pintarQuem()),
+    ouvir("visao", (t) => t.has("meus") && pintarQuem()),
+  ];
+  pedirEncarnar = (nome) => { como = nome; pintarQuem(); texto.focus(); };
+  pintar(vozes_, painelVoz());
+  pintarQuem(); pintarDados(); pintarLista(true);
+  requestAnimationFrame(() => (lista.scrollTop = lista.scrollHeight));
+  return () => fins.forEach((f) => f());
+}

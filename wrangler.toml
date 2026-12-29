@@ -12,9 +12,17 @@ command = "worker-build --release"
 directory = "./web"
 
 [durable_objects]
-bindings = [{ name = "COMUNIDADE", class_name = "Comunidade" }]
+bindings = [
+  { name = "COMUNIDADE", class_name = "Comunidade" },
+  # Uma por campanha de RPG.
+  { name = "MESA", class_name = "Mesa" },
+]
 
 # A Comunidade usa o banco SQLite embutido do Durable Object (disponível no plano grátis).
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Comunidade"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Mesa"]
