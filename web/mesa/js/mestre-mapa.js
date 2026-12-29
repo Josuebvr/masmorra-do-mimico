@@ -1,14 +1,16 @@
-/* A aba do mapa: peças, névoa, salas, medidas e áreas. */
+/* A aba do mapa: a luta de um lado, e as peças, a névoa, as salas e as medidas. */
 
-import { doc, enviar, gravar, gravarVarios, ouvir, remover, todos } from "./conexao.js";
-import { $, avisar, botao, botaoIcone, campo, chave, confirmar, dialogo, escolha, h, novoId, perguntar, vazio } from "./base.js";
+import { doc, enviar, gravar, ouvir, remover, todos } from "./conexao.js";
+import { avisar, botao, botaoIcone, campo, chave, confirmar, dialogo, escolha, h, icone, novoId, perguntar, vazio } from "./base.js";
 import { escolherArquivos, rosto, subirImagem } from "./arquivos.js";
 import { Mapa, alternarSala, escreverPontos } from "./mapa.js";
 import { mostrarMapa, palco, pecasDoMapa, porPecas, rostoDe, trazerTodos } from "./palco.js";
 import { editarDoc, formulario } from "./form.js";
-import { deslocamentoDaVez } from "./mestre-combate.js";
+import { deslocamentoDaVez, painelLuta, participanteDaPeca, quemEstaNaVez, vidaDoParticipante } from "./mestre-combate.js";
+import { atacarAlvo, naLutaPorId } from "./alvo.js";
 
-let atual = null, repintar = () => {};
+let atual = null, painel = "luta", todasFerramentas = false, repintar = () => {};
+export const verPainel = (p) => { painel = p; };
 export const verMapa = (id) => { atual = id; };
 const desenhoDe = (id) => ({ nevoa: false, salas: [], passos: [], ...doc("imagem", id)?.desenho, grade: { ligada: false, casas: 30, x: 0, y: 0, ...doc("imagem", id)?.desenho?.grade } });
 const mudar = (campos) => gravar("imagem", atual, { desenho: { ...desenhoDe(atual), ...campos } });
@@ -37,7 +39,27 @@ ouvir("apontar", (e) => e.mapa === atual && mapa.ping(e.x, e.y, e.nome));
 ouvir("peca_volta", () => mapa.dados && mostrarDados());
 
 function usar(f) { mapa.usar(f); repintar(); }
-const mapas = () => todos("imagem").filter((i) => i.tipo === "Mapa");
+export const mapas = () => todos("imagem").filter((i) => i.tipo === "Mapa");
+
+/* ---------- Onde a luta acontece ---------- */
+
+/** O mapa da cena do encontro; sem ele, o que os jogadores estão vendo, ou o aberto aqui. */
+export function mapaDaLuta(encontro) {
+  const serve = (id) => id != null && doc("imagem", id)?.tipo === "Mapa", p = palco();
+  return [doc("cena", doc("encontro", encontro)?.cena)?.imagem, p.modo === "mapa" ? p.mapa : null, atual].find(serve) ?? null;
+}
+/** Os inimigos nascem a umas seis casas do grupo, para o lado onde há mais mapa. */
+export function arenaEm(id) {
+  atual = id;
+  const i = doc("imagem", id), prop = i.largura ? i.altura / i.largura : 1, casas = desenhoDe(id).grade.casas;
+  const nossas = todos("peca").filter((p) => p.mapa === id && p.personagem != null), media = (c) => nossas.reduce((s, p) => s + p[c], 0) / nossas.length;
+  const grupo = nossas.length ? [media("x"), media("y")] : entrada();
+  let [dx, dy] = [0.5 - grupo[0], (0.5 - grupo[1]) * prop];
+  const n = Math.hypot(dx, dy);
+  [dx, dy] = n * casas < 2 ? [1, 0] : [dx / n, dy / n];
+  const dentro = (v) => Math.min(0.95, Math.max(0.05, v));
+  return { mapa: id, grupo, inimigos: [dentro(grupo[0] + (dx * 6) / casas), dentro(grupo[1] + (dy * 6) / casas / prop)] };
+}
 
 async function editarMarcador(i, m) {
   const v = await formulario(i == null ? "Novo marcador" : "Marcador", [
@@ -51,9 +73,18 @@ async function editarMarcador(i, m) {
   gravar("imagem", atual, { marcadores: lista });
 }
 
+/** Na luta, tocar em alguém é atacar com quem está na vez, ou mudar a vida dele. */
 function menuDaPeca(p) {
   const d = doc("peca", p.id);
   if (!d) return;
+  const x = participanteDaPeca(d), vez = x && quemEstaNaVez(), alvo = x && naLutaPorId(x.id);
+  if (!vez || !alvo) return opcoesDaPeca(p, d);
+  const outro = vez.id !== x.id;
+  atacarAlvo({ ...alvo, nome: p.nome || alvo.nome, lado: alvo.lado === naLutaPorId(vez.id)?.lado ? "Aliado" : "Inimigo" }, outro ? [vez] : [], {
+    resto: (fechar) => h("section", { classe: "secoes resto" }, h("h3", null, "Vida"), vidaDoParticipante(x), botao("Opções da peça", () => { fechar(); opcoesDaPeca(p, d); }, { classe: "pequeno" })),
+  });
+}
+function opcoesDaPeca(p, d) {
   dialogo(p.nome || "Peça", (fechar) => {
     const fazer = (campos) => () => { gravar("peca", p.id, campos); fechar(); };
     const solta = d.personagem == null && d.participante == null;
@@ -66,15 +97,20 @@ function menuDaPeca(p) {
   });
 }
 
-async function novoMapa() {
+export async function novoMapa() {
   const [f] = await escolherArquivos("image/*");
   if (!f) return;
+  const nevoa = await dialogo("Como os jogadores veem este mapa?", (fechar) => h("div", { classe: "escolhas" },
+    h("button", { type: "button", onclick: () => fechar("nao") }, h("b", null, "Inteiro"), h("small", null, "Todos veem o mapa todo desde o começo.")),
+    h("button", { type: "button", onclick: () => fechar("sim") }, h("b", null, "Coberto de névoa"), h("small", null, "Nada aparece. Você abre as partes conforme o grupo anda."))));
+  if (!nevoa) return;
   try {
     avisar("Enviando o mapa…", 2000);
     const id = novoId();
-    gravar("imagem", id, { nome: f.name.replace(/\.\w+$/, ""), tipo: "Mapa", ...(await subirImagem(f)), desenho: { nevoa: true, salas: [], passos: [], grade: { ligada: true, casas: 30, x: 0, y: 0 } } });
+    gravar("imagem", id, { nome: f.name.replace(/\.\w+$/, ""), tipo: "Mapa", ...(await subirImagem(f)), desenho: { nevoa: nevoa === "sim", salas: [], passos: [], grade: { ligada: true, casas: 30, x: 0, y: 0 } } });
     atual = id;
     repintar();
+    return id;
   } catch (e) { avisar(e.message); }
 }
 function pecaSolta() {
@@ -92,7 +128,7 @@ const entrada = () => {
   const v = sala.pontos.split(" ").map((p) => p.split(",").map(Number));
   return [0, 1].map((i) => (Math.min(...v.map((p) => p[i])) + Math.max(...v.map((p) => p[i]))) / 2);
 };
-const centro = () => [Math.min(0.95, Math.max(0.05, mapa.vista.x)), Math.min(0.95, Math.max(0.05, mapa.vista.y))];
+const centro = () => mapa.dados?.id !== atual ? [0.5, 0.5] : [Math.min(0.95, Math.max(0.05, mapa.vista.x)), Math.min(0.95, Math.max(0.05, mapa.vista.y))];
 
 function mostrarDados() {
   const i = doc("imagem", atual), d = deslocamentoDaVez();
@@ -103,17 +139,21 @@ function mostrarDados() {
 export function abaMapa(refazer) {
   repintar = refazer;
   const lista = mapas(), noAr = palco().modo === "mapa" ? palco().mapa : null;
-  if (!lista.some((m) => m.id === atual)) atual = noAr ?? lista[0]?.id ?? null;
-  if (atual == null) return vazio("Nenhum mapa ainda. Envie a imagem de um mapa; ele nasce coberto de névoa e você abre as salas durante o jogo.", botao("Enviar mapa", novoMapa, { classe: "principal" }));
-  const i = doc("imagem", atual), d = desenhoDe(atual), k = doc("combate", 0), f = mapa.ferramenta;
+  if (!lista.some((m) => m.id === atual)) atual = lista.some((m) => m.id === noAr) ? noAr : lista[0]?.id ?? null;
+  const lado = h("aside", { classe: "mapa-lado", chave: "lado" },
+    atual != null && h("div", { classe: "segmentos", role: "group", "aria-label": "Painel" }, [["luta", "Luta"], ["mapa", "Peças e névoa"]].map(([k, t]) => h("button", { type: "button", "aria-pressed": String(painel === k), onclick: () => { painel = k; refazer(); } }, t))),
+    h("div", { classe: "secoes", chave: "painel-" + (atual == null ? "luta" : painel) }, painel === "mapa" && atual != null ? painelMapa() : painelLuta(refazer)));
+  if (atual == null) return h("div", { classe: "aba-mapa", chave: "aba-mapa" }, h("div", { classe: "mapa-corpo" }, vazio("Envie a imagem de um mapa para mover as peças nele. Sem mapa a luta também funciona.", botao("Enviar mapa", novoMapa, { classe: "principal" })), lado));
+  const d = desenhoDe(atual), f = mapa.ferramenta;
   mostrarDados();
-  const bt = (id, ic, t) => botaoIcone(ic, t, () => usar(f === id ? "mover" : id), { "aria-pressed": String(f === id) });
+  const bt = ([id, ic, nome, t]) => h("button", { type: "button", chave: "f" + id, title: t, "aria-pressed": String(f === id), onclick: () => usar(f === id ? "mover" : id) }, icone(ic), h("span", null, nome));
+  const extras = [["cobrir", "semOlho", "Cobrir", "Cobrir de névoa com o pincel"], ["poligono", "poligono", "Nova sala", "Desenhar uma sala"], ["area", "chama", "Área", "Área de efeito"], ["marcador", "marca", "Marcador", "Pôr um marcador"], ["grade", "grade", "Grade", "Acertar a grade pelo desenho do mapa"]];
+  const abertas = todasFerramentas || extras.some(([id]) => id === f);
   const dicas = {
-    sala: d.salas.length ? "Clique numa sala para abrir ou cobrir." : "Este mapa não tem salas. Desenhe uma com a ferramenta ao lado.", poligono: "Clique nos cantos e feche no primeiro, ou arraste à mão livre.",
+    sala: d.salas.length ? "Clique numa sala para abrir ou cobrir." : "Este mapa não tem salas. Desenhe uma em Mais, Nova sala.", poligono: "Clique nos cantos e feche no primeiro, ou arraste à mão livre.",
     abrir: "Pinte por onde o grupo passou.", cobrir: "Pinte o que deve voltar a ficar coberto.", regua: "Arraste para medir.", apontar: "Clique: todos veem o ponto piscar.",
     marcador: "Clique onde fica o marcador.", area: "Clique na origem e arraste na direção.",
   };
-  const grupo = todos("personagem").map((p) => ({ personagem: p.id })), inimigos = (k?.participantes || []).filter((p) => p.personagem == null).map((p) => ({ participante: p.id, casas: p.ficha.casas || 1 }));
   return h("div", { classe: "aba-mapa", chave: "aba-mapa" },
     h("header", { classe: "mapa-topo" },
       escolha(atual, lista.map((m) => [m.id, m.nome + (m.id === noAr ? " (na tela)" : "")]), (x) => { atual = +x; refazer(); }, { "aria-label": "Mapa" }),
@@ -123,26 +163,35 @@ export function abaMapa(refazer) {
       botaoIcone("engrenagem", "Nome e notas do mapa", () => editarDoc("imagem", atual, "Mapa", [["nome", "Nome", "texto", { largo: true }], ["ato", "Ato", "numero"], ["notas", "Notas, só para você", "area"]]))),
     h("div", { classe: "mapa-corpo" },
       h("div", { classe: "mapa-area", chave: "area" }, mapa.el,
-        h("div", { classe: "ferramentas" }, bt("mover", "mover", "Mover peças"), bt("sala", "sala", "Abrir ou cobrir uma sala"), bt("abrir", "pincel", "Abrir a névoa com o pincel"), bt("cobrir", "semOlho", "Cobrir com o pincel"), bt("poligono", "poligono", "Desenhar uma sala"),
-          bt("regua", "regua", "Medir distância"), bt("area", "chama", "Área de efeito"), bt("marcador", "marca", "Pôr um marcador"), bt("apontar", "alvo", "Apontar para todos"), bt("grade", "grade", "Acertar a grade pelo desenho do mapa"), botaoIcone("todos", "Ver o mapa inteiro", () => mapa.enquadrar())),
+        h("div", { classe: "ferramentas" }, [["mover", "mover", "Mover", "Mover peças"], d.salas.length > 0 && ["sala", "sala", "Salas", "Abrir ou cobrir uma sala"], d.nevoa && ["abrir", "pincel", "Abrir", "Abrir a névoa com o pincel"], ["regua", "regua", "Medir", "Medir distância"], ["apontar", "alvo", "Apontar", "Apontar para todos"], ...(abertas ? extras : [])].filter(Boolean).map(bt),
+          h("button", { type: "button", chave: "inteiro", title: "Ver o mapa inteiro", onclick: () => mapa.enquadrar() }, icone("todos"), h("span", null, "Inteiro")),
+          h("button", { type: "button", chave: "mais", "aria-expanded": String(abertas), onclick: () => { todasFerramentas = !abertas; if (abertas) usar("mover"); else refazer(); } }, icone(abertas ? "fechar" : "mais"), h("span", null, abertas ? "Menos" : "Mais"))),
         (dicas[f] || ["abrir", "cobrir", "area", "grade"].includes(f)) && h("div", { classe: "opcoes-ferramenta" }, dicas[f],
           (f === "abrir" || f === "cobrir") && h("label", null, " Tamanho ", h("input", { type: "range", min: 0.01, max: 0.15, step: 0.005, valor: mapa.raio, oninput: (e) => { mapa.raio = +e.target.value; mapa.desenhar(); } })),
           f === "area" && [escolha(mapa.forma, [["esfera", "Esfera"], ["cone", "Cone"], ["linha", "Linha"], ["cubo", "Cubo"]], (x) => (mapa.forma = x)), h("input", { type: "number", min: 1.5, step: 1.5, valor: mapa.tamanho, "aria-label": "Metros", onchange: (e) => (mapa.tamanho = +e.target.value || 6) }), " m"],
           f === "grade" && ["Arraste por cima de ", h("input", { type: "number", min: 1, max: 50, valor: mapa.casasDoGesto || 5, "aria-label": "Casas", onchange: (e) => (mapa.casasDoGesto = +e.target.value || 5) }), " casas do desenho, de canto a canto."])),
-      h("aside", { classe: "mapa-lado" },
-        h("h3", null, "Peças"),
-        h("div", { classe: "pilha" }, grupo.length > 0 && botao("Pôr o grupo", () => porPecas(atual, grupo, entrada())), inimigos.length > 0 && botao("Pôr os inimigos do combate", () => porPecas(atual, inimigos, centro())), botao("Pôr outra peça", pecaSolta)),
-        h("ul", { classe: "simples" }, pecasDoMapa(atual).map((p) => h("li", { chave: "p" + p.id }, h("button", { type: "button", classe: "linha-peca" + (p.revelada === false || p.oculto ? " oculta" : ""), onclick: () => mapa.focar(p.x, p.y), ondblclick: () => menuDaPeca(p) }, rosto(p.mini, p.nome, p.cor), p.nome)))),
-        h("h3", null, "Névoa"),
-        chave("Cobrir este mapa de névoa", d.nevoa, (v) => mudar({ nevoa: v })),
-        h("ul", { classe: "simples" }, d.salas.map((s) => {
-          const aberta = [...d.passos].reverse().find((p) => p.sala === s.id)?.abre;
-          return h("li", { classe: "linha-sala", chave: "s" + s.id }, h("button", { type: "button", "aria-pressed": String(!!aberta), title: aberta ? "Cobrir" : "Abrir", onclick: () => gravar("imagem", atual, { desenho: alternarSala({ ...d, nevoa: true }, s.id) }) }, h("span", { classe: "luz" + (aberta ? " acesa" : "") }), s.nome),
-            botaoIcone("lixo", "Apagar sala", async () => { if (await confirmar("Apagar sala", `O contorno de “${s.nome}” some do mapa.`, "Apagar")) mudar({ salas: d.salas.filter((x) => x.id !== s.id), passos: d.passos.filter((x) => x.sala !== s.id) }); }));
-        })),
-        d.passos.length > 0 && h("div", { classe: "pilha" }, botao("Desfazer último gesto", () => mudar({ passos: d.passos.slice(0, -1) })), botao("Cobrir tudo de novo", async () => { if (await confirmar("Cobrir tudo", "Todas as salas e pinceladas voltam para a névoa.", "Cobrir")) mudar({ nevoa: true, passos: [] }); })),
-        h("h3", null, "Grade"),
-        chave("Mostrar a grade", d.grade.ligada, (v) => mudar({ grade: { ...d.grade, ligada: v } })),
-        campo("Casas na largura", h("input", { type: "number", min: 4, max: 300, step: "any", valor: d.grade.casas, onchange: (e) => mudar({ grade: { ...d.grade, casas: Math.min(300, Math.max(4, +e.target.value || 30)) } }) })),
-        i.notas && [h("h3", null, "Notas"), h("p", { classe: "notas" }, i.notas)])));
+      lado));
+}
+function painelMapa() {
+  const i = doc("imagem", atual), d = desenhoDe(atual), k = doc("combate", 0);
+  const grupo = todos("personagem").map((p) => ({ personagem: p.id })), inimigos = (k?.participantes || []).filter((p) => p.personagem == null).map((p) => ({ participante: p.id, casas: p.ficha.casas || 1 }));
+  return [
+    h("h3", null, "Peças"),
+    h("div", { classe: "pilha" }, grupo.length > 0 && botao("Pôr o grupo", () => porPecas(atual, grupo, entrada())), inimigos.length > 0 && botao("Pôr os inimigos da luta", () => porPecas(atual, inimigos, centro())), botao("Pôr outra peça", pecaSolta)),
+    h("ul", { classe: "simples" }, pecasDoMapa(atual).map((p) => h("li", { chave: "p" + p.id, classe: "linha-sala" }, h("button", { type: "button", title: "Ir até a peça", classe: p.revelada === false || p.oculto ? "oculta" : "", onclick: () => mapa.focar(p.x, p.y) }, rosto(p.mini, p.nome, p.cor), p.nome),
+      p.personagem == null && p.participante == null && botaoIcone(p.revelada === false ? "semOlho" : "olho", p.revelada === false ? "Escondida. Revelar aos jogadores" : "Os jogadores veem. Esconder", () => gravar("peca", p.id, { revelada: p.revelada === false })),
+      botaoIcone("engrenagem", `Opções de ${p.nome || "peça"}`, () => opcoesDaPeca(p, doc("peca", p.id)))))),
+    h("h3", null, "Névoa"),
+    chave("Cobrir este mapa de névoa", d.nevoa, (v) => mudar({ nevoa: v })),
+    h("ul", { classe: "simples" }, d.salas.map((s) => {
+      const aberta = [...d.passos].reverse().find((p) => p.sala === s.id)?.abre;
+      return h("li", { classe: "linha-sala", chave: "s" + s.id }, h("button", { type: "button", "aria-pressed": String(!!aberta), title: aberta ? "Cobrir" : "Abrir", onclick: () => gravar("imagem", atual, { desenho: alternarSala({ ...d, nevoa: true }, s.id) }) }, h("span", { classe: "luz" + (aberta ? " acesa" : "") }), s.nome),
+        botaoIcone("lixo", "Apagar sala", async () => { if (await confirmar("Apagar sala", `O contorno de “${s.nome}” some do mapa.`, "Apagar")) mudar({ salas: d.salas.filter((x) => x.id !== s.id), passos: d.passos.filter((x) => x.sala !== s.id) }); }));
+    })),
+    d.passos.length > 0 && h("div", { classe: "pilha" }, botao("Desfazer último gesto", () => mudar({ passos: d.passos.slice(0, -1) })), botao("Cobrir tudo de novo", async () => { if (await confirmar("Cobrir tudo", "Todas as salas e pinceladas voltam para a névoa.", "Cobrir")) mudar({ nevoa: true, passos: [] }); })),
+    h("h3", null, "Grade"),
+    chave("Mostrar a grade", d.grade.ligada, (v) => mudar({ grade: { ...d.grade, ligada: v } })),
+    campo("Casas na largura", h("input", { type: "number", min: 4, max: 300, step: "any", valor: d.grade.casas, onchange: (e) => mudar({ grade: { ...d.grade, casas: Math.min(300, Math.max(4, +e.target.value || 30)) } }) })),
+    i.notas && [h("h3", null, "Notas"), h("p", { classe: "notas" }, i.notas)],
+  ];
 }

@@ -47,7 +47,7 @@ export function abaDiario() {
     sessoes.map((s) => h("details", { chave: "s" + s.id, open: s === sessoes[0], classe: "caixa" }, h("summary", null, `Sessão ${s.numero}`, s.titulo && `: ${s.titulo}`, h("small", null, " " + (s.data || ""))),
       campo("Título", h("input", { valor: s.titulo || "", onchange: (e) => gravar("sessao", s.id, { titulo: e.target.value }) })), campo("Resumo", h("textarea", { rows: 4, valor: s.resumo || "", onchange: (e) => gravar("sessao", s.id, { resumo: e.target.value }) })),
       h("ul", { classe: "notas-sessao" }, notasDe(s.id).map((x) => h("li", { chave: "n" + x.id, classe: x.resolvida ? "resolvida" : "" }, h("time", null, hora(x.quando)), x.marca !== "Nota" && h("small", { classe: "selo" }, x.marca), h("span", { classe: "cresce" }, x.texto), botaoIcone("engrenagem", "Editar nota", () => editarNota(x.id))))))),
-    !sessoes.length && vazio("A primeira nota abre a sessão 1. O fim de cada combate também é anotado aqui."),
+    !sessoes.length && vazio("A primeira nota abre a sessão 1. O fim de cada luta também é anotado aqui."),
   ];
 }
 

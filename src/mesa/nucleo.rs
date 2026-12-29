@@ -19,6 +19,9 @@ use super::{
 #[path = "ataque.rs"]
 mod ataque;
 pub use ataque::Ataque;
+#[path = "arena.rs"]
+mod arena;
+pub use arena::{Arena, NovoPersonagem};
 #[path = "progresso.rs"]
 mod progresso;
 pub use progresso::{AcaoXp, Premio};
@@ -112,11 +115,26 @@ pub enum AcaoPersonagem {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "acao", rename_all = "snake_case")]
 pub enum AcaoCombate {
-    Montar { nome: String, encontro: Option<Id>, personagens: Vec<Id>, criaturas: Vec<(Id, u32)> },
+    Montar {
+        nome: String,
+        encontro: Option<Id>,
+        personagens: Vec<Id>,
+        criaturas: Vec<(Id, u32)>,
+        /// Começa sozinho: rola por quem não tem jogador e abre a rodada 1 quando não falta ninguém.
+        #[serde(default)]
+        sozinho: bool,
+        /// Onde pôr as peças de quem ainda não está no mapa.
+        #[serde(default)]
+        arena: Option<Arena>,
+        /// A música da luta. No fim, volta a que estava tocando antes.
+        #[serde(default)]
+        clima: Option<Id>,
+    },
     Incluir { criatura: Id, n: u32 },
     IncluirPersonagem { personagem: Id },
     Iniciativa { id: Id, valor: Option<i32> },
-    RolarInimigos,
+    /// Rola por quem não tem jogador. Com `todos`, também por quem demorou a rolar.
+    RolarInimigos { #[serde(default)] todos: bool },
     Comecar,
     Proximo,
     Vez { id: Id },
@@ -134,7 +152,13 @@ pub enum AcaoCombate {
     Retirar { id: Id },
     /// Neste turno, quem está na vez anda quanto o mestre quiser.
     SemLimite { ligado: bool },
-    Encerrar { #[serde(default)] xp: Option<Premio> },
+    Encerrar {
+        #[serde(default)]
+        xp: Option<Premio>,
+        /// Tira do mapa as peças dos derrotados.
+        #[serde(default)]
+        limpar: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -198,6 +222,11 @@ pub struct Combate {
     /// Quantas vezes correu neste turno: cada uma soma o deslocamento de novo.
     pub corridas: u32,
     pub sem_limite: bool,
+    /// Abre a rodada 1 assim que todos tiverem iniciativa.
+    pub sozinho: bool,
+    pub arena: Option<Arena>,
+    pub clima: Option<Id>,
+    pub musica_antes: Value,
 }
 impl Combate {
     fn entrar(&mut self, p: Participante) {
@@ -430,6 +459,7 @@ impl Nucleo {
                     if let Some(x) = k.do_personagem(id) {
                         x.iniciativa = Some(r.total);
                     }
+                    self.abrir_se_todos_rolaram(&mut k);
                     self.guardar_combate(Some(k));
                 }
                 feito.rolagem = Some((nome, "Iniciativa".into(), r));
@@ -688,13 +718,19 @@ impl Nucleo {
     /// Ações do mestre no combate. `agora` entra no diário quando a luta acaba.
     pub fn lutar(&mut self, acao: AcaoCombate, dado: Dado, agora: i64) -> Resposta {
         let mut feito = Feito::default();
-        if let AcaoCombate::Montar { nome, encontro, personagens, criaturas } = acao {
-            self.soltar_pecas();
-            let mut k = Combate { nome, encontro, ..Default::default() };
+        if let AcaoCombate::Montar { nome, encontro, personagens, criaturas, sozinho, arena, clima } = acao {
+            self.soltar_pecas(false);
+            let musica_antes = self.doc("som", 0).map_or(Value::Null, |s| s["musica"].clone());
+            let mut k = Combate { nome, encontro, sozinho, arena, clima, musica_antes, ..Default::default() };
             for id in personagens.into_iter().filter(|id| self.doc("personagem", *id).is_some()) {
                 k.entrar(Participante { personagem: Some(id), ..Default::default() });
             }
             criaturas.into_iter().for_each(|(id, n)| self.incluir(&mut k, id, n));
+            self.por_no_mapa(&k);
+            if sozinho {
+                self.rolar_iniciativas(&mut k, false, dado);
+                self.abrir_se_todos_rolaram(&mut k);
+            }
             self.guardar_combate(Some(k));
             return Ok(feito);
         }
@@ -726,32 +762,35 @@ impl Nucleo {
         }
         match acao {
             AcaoCombate::Montar { .. } | AcaoCombate::Proximo => unreachable!(),
-            AcaoCombate::Incluir { criatura, n } => self.incluir(&mut k, criatura, n),
+            AcaoCombate::Incluir { criatura, n } => {
+                self.incluir(&mut k, criatura, n);
+                self.por_no_mapa(&k);
+                self.entrar_na_ordem(&mut k, dado);
+            }
             AcaoCombate::IncluirPersonagem { personagem } => {
                 if k.do_personagem(personagem).is_none() && self.doc("personagem", personagem).is_some() {
                     k.entrar(Participante { personagem: Some(personagem), ..Default::default() });
+                    self.por_no_mapa(&k);
+                    self.entrar_na_ordem(&mut k, dado);
                 }
             }
             AcaoCombate::Iniciativa { id, valor } => {
                 k.um(id)?.iniciativa = valor;
                 if k.rodada > 0 {
                     k.ordenar();
+                } else {
+                    self.abrir_se_todos_rolaram(&mut k);
                 }
             }
-            AcaoCombate::RolarInimigos => {
-                for p in k.participantes.iter_mut().filter(|p| p.personagem.is_none() && p.iniciativa.is_none()) {
-                    p.iniciativa = Some(dado(20) as i32 + inteiro(&p.ficha, "iniciativa"));
-                }
+            AcaoCombate::RolarInimigos { todos } => {
+                self.rolar_iniciativas(&mut k, todos, dado);
+                self.abrir_se_todos_rolaram(&mut k);
             }
             AcaoCombate::Comecar => {
                 if k.participantes.is_empty() {
                     return Err("sem_combate");
                 }
-                k.ordenar();
-                (k.rodada, k.vez) = (0, 0);
-                if !self.passar(&mut k) {
-                    k.rodada = 1;
-                }
+                self.abrir_luta(&mut k);
             }
             AcaoCombate::Vez { id } => {
                 k.um(id)?;
@@ -857,7 +896,7 @@ impl Nucleo {
                 pecas.into_iter().for_each(|i| self.tirar("peca", i));
             }
             AcaoCombate::SemLimite { ligado } => k.sem_limite = ligado,
-            AcaoCombate::Encerrar { xp } => {
+            AcaoCombate::Encerrar { xp, limpar } => {
                 let mut resumo = self.resumo(&k);
                 if let Some(premio) = xp.filter(|x| !x.partes.is_empty()) {
                     let nome = |id: &Id| self.doc("personagem", *id).map_or("", |p| texto(p, "nome")).to_string();
@@ -865,7 +904,8 @@ impl Nucleo {
                     resumo += &format!(" XP: {}.", quem.join(", "));
                     feito = self.premiar(premio, agora)?;
                 }
-                self.soltar_pecas();
+                self.soltar_pecas(limpar);
+                self.voltar_musica(&k, agora);
                 if k.rodada > 0 {
                     self.anotar(&resumo, agora);
                 }
@@ -898,15 +938,26 @@ impl Nucleo {
         self.por("nota", id, json!({ "sessao": sessao, "quando": agora, "marca": "Nota", "texto": texto_da_nota }));
     }
     /// No fim da luta as peças ficam no mapa, com o nome que os jogadores já viam.
-    fn soltar_pecas(&mut self) {
+    /// Com `limpar`, as dos inimigos derrotados saem.
+    fn soltar_pecas(&mut self, limpar: bool) {
         let Some(k) = self.combate() else { return };
         let presas: Vec<(Id, Id)> = self.todos("peca").filter_map(|(i, p)| Some((i, id_em(p, "participante")?))).collect();
         for (peca, participante) in presas {
             let Some(p) = k.participantes.iter().find(|p| p.id == participante) else { continue };
-            let (nome, oculto) = (p.nome_publico().to_string(), p.oculto);
+            if limpar && self.fora(p) {
+                self.tirar("peca", peca);
+                continue;
+            }
+            let (nome, oculto, retrato, lado) = (p.nome_publico().to_string(), p.oculto, p.ficha["retrato"].clone(), p.ficha["lado"].clone());
+            let criatura = p.ficha["criatura"].clone();
             self.mudar("peca", peca, |v| {
                 v["participante"] = Value::Null;
                 v["nome"] = nome.into();
+                v["lado"] = lado;
+                v["criatura"] = criatura;
+                if v["retrato"].is_null() {
+                    v["retrato"] = retrato;
+                }
                 if oculto {
                     v["revelada"] = false.into();
                 }
@@ -1019,7 +1070,7 @@ impl Nucleo {
     pub fn visao(&self, nome: &str) -> BTreeMap<&'static str, Value> {
         let combate = self.combate();
         BTreeMap::from([
-            ("config", self.visao_config()),
+            ("config", self.visao_config(nome)),
             ("palco", self.visao_palco()),
             ("mapa", self.visao_mapa(nome, combate.as_ref())),
             ("combate", combate.as_ref().map_or(Value::Null, |k| self.visao_combate(k, nome))),
@@ -1030,10 +1081,11 @@ impl Nucleo {
             ("som", self.visao_som()),
         ])
     }
-    fn visao_config(&self) -> Value {
+    fn visao_config(&self, nome: &str) -> Value {
         json!({
             "nivel": self.config("nivel"),
             "movimento": self.config("movimento").as_str().unwrap_or("vez"),
+            "criar_personagem": self.pode_criar_personagem(nome),
             "subir_sozinho": self.config("subir_sozinho").as_bool().unwrap_or(true),
         })
     }
@@ -1107,6 +1159,8 @@ impl Nucleo {
                     v["minha"] = minha.into();
                     v["lado"] = "personagem".into();
                     v["caido"] = (Self::pv(personagem) == 0).into();
+                    let alvo = k.and_then(|k| k.participantes.iter().find(|y| y.personagem == Some(x) && !y.oculto));
+                    v["alvo"] = alvo.map(|y| y.id).into();
                     for (campo, valor) in [("nome", personagem["nome"].clone()), ("cor", personagem["cor"].clone()), ("mini", self.rosto(personagem))] {
                         v[campo] = valor;
                     }
@@ -1115,6 +1169,7 @@ impl Nucleo {
                     if x.oculto {
                         return None;
                     }
+                    v["alvo"] = x.id.into();
                     v["nome"] = x.nome_publico().into();
                     v["lado"] = x.ficha["lado"].clone();
                     v["caido"] = x.caiu().into();
@@ -1280,7 +1335,6 @@ impl Nucleo {
 fn ferido(p: &Participante) -> bool {
     p.ficha["mostrar_ferido"].as_bool().unwrap_or(true) && p.pv_max() > 0 && p.pv() > 0 && p.pv() * 2 <= p.pv_max()
 }
-/// Metade do dano, no mínimo 10 e no máximo 30.
 /// `9 m`, `10,5 m, voo 18 m` ou `30 pés`: vale o primeiro número. Sem nada escrito, 9 m.
 fn metros_da_ficha(v: &Value) -> f64 {
     if let Some(n) = v.as_f64() {
@@ -1293,6 +1347,7 @@ fn metros_da_ficha(v: &Value) -> f64 {
     numero.trim_end_matches('.').parse::<f64>().map_or(9.0, |n| if em_pes { n * 0.3 } else { n })
 }
 
+/// Metade do dano, no mínimo 10 e no máximo 30.
 fn cd_de_concentracao(dano: i32) -> i32 {
     (dano / 2).clamp(10, 30)
 }

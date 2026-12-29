@@ -1,10 +1,10 @@
 /* A conversa da mesa: falas, cochichos e rolagens, tudo numa linha do tempo só. */
 
 import { emitir, enviar, mesa, ouvir, todos } from "./conexao.js";
-import { $, avisar, botaoIcone, confirmar, corDe, escolha, h, hora, markdown, pintar, vazio } from "./base.js";
+import { avisar, botaoIcone, campo, chave, confirmar, corDe, escolha, h, hora, icone, markdown, pintar, vazio } from "./base.js";
 import { painelVoz } from "./voz.js";
 
-let para = "", como = "", modo = "normal", pedindo = false, ultimoAviso = 0, ultimoTexto = "";
+let para = "", como = "", modo = "normal", secreta = false, aberto = false, pedindo = false, ultimoAviso = 0, ultimoTexto = "";
 const digitando = new Map();
 export const naoLidas = { n: 0 };
 
@@ -47,11 +47,11 @@ function mensagem(m, anterior) {
 /** Monta a coluna. Fica pronta uma vez só; depois cada parte se atualiza. */
 export function montarConversa(caixa) {
   const lista = h("div", { classe: "msgs", role: "log", "aria-live": "polite", tabindex: 0, "aria-label": "Conversa" });
-  const vozes_ = h("div"), aviso = h("div", { classe: "digitando", "aria-live": "polite" }), quem = h("div", { classe: "compor-quem" });
-  const texto = h("textarea", { rows: 1, maxlength: 2000, placeholder: "Fale com a mesa, ou /2d6+3", "aria-label": "Mensagem" });
-  const compor = h("form", { classe: "compor" }, texto, h("button", { classe: "botao-icone enviar", "aria-label": "Enviar", title: "Enviar" }, "➤"));
-  const dados = h("div", { classe: "dados" });
-  caixa.replaceChildren(vozes_, lista, aviso, ...(mesa.ver ? [] : [dados, quem, compor]));
+  const vozes_ = h("div"), aviso = h("div", { classe: "digitando", "aria-live": "polite" }), quem = h("div", { classe: "compor-quem" }), painel = h("div", { classe: "dados-caixa" });
+  const texto = h("textarea", { rows: 1, maxlength: 2000, placeholder: "Fale com a mesa", "aria-label": "Mensagem" });
+  const abrir = h("button", { type: "button", classe: "botao-icone abrir-dados", "aria-expanded": "false", "aria-label": "Dados e opções", title: "Dados e opções", onclick: () => { aberto = !aberto; pintarOpcoes(); } }, icone("dado"));
+  const compor = h("form", { classe: "compor" }, abrir, texto, h("button", { classe: "botao-icone enviar", "aria-label": "Enviar", title: "Enviar" }, "➤"));
+  caixa.replaceChildren(vozes_, lista, aviso, ...(mesa.ver ? [] : [painel, quem, compor]));
 
   const pintarLista = (fundo) => {
     const falta = lista.scrollHeight - lista.scrollTop - lista.clientHeight, alto = lista.scrollHeight;
@@ -59,18 +59,26 @@ export function montarConversa(caixa) {
     if (fundo || falta < 120) lista.scrollTop = lista.scrollHeight;
     else if (pedindo) lista.scrollTop += lista.scrollHeight - alto;
   };
+  /** O que está diferente do normal fica escrito em cima do campo, com um × para voltar. */
   const pintarQuem = () => {
     if (para && !outros().includes(para)) para = "";
-    const v = vozes();
-    if (como && !v.includes(como)) como = "";
-    pintar(quem,
-      escolha(para, [["", "Para todos"], ...outros().map((n) => [n, `Só para ${n}${n === mesa.dono ? " (mestre)" : ""}`])], (x) => { para = x; pintarQuem(); }, { "aria-label": "Para quem", classe: para ? "ligado" : "" }),
-      v.length > 0 && escolha(como, [["", mesa.mestre ? "Como mestre" : "Como jogador"], ...v.map((n) => [n, `Como ${n}`])], (x) => { como = x; pintarQuem(); }, { "aria-label": "Falar como", classe: como ? "ligado" : "" }));
+    if (como && !vozes().includes(como)) como = "";
+    const etiqueta = (t, tirar) => h("button", { type: "button", classe: "etiqueta", title: "Voltar ao normal", onclick: () => { tirar(); pintarOpcoes(); } }, t, " ×");
+    pintar(quem, para && etiqueta(`Só para ${para}`, () => { para = ""; }), como && etiqueta(`Como ${como}`, () => { como = ""; }), modo !== "normal" && etiqueta(modo === "vantagem" ? "Com vantagem" : "Com desvantagem", () => { modo = "normal"; }), secreta && etiqueta("Rolagem secreta", () => { secreta = false; }));
   };
-  const pintarDados = () => pintar(dados,
-    [4, 6, 8, 10, 12, 20, 100].map((n) => h("button", { type: "button", title: `Rolar 1d${n}`, onclick: () => { rolar(`d${n}`, `1d${n}`, { modo: n === 20 ? modo : "normal", secreta: !!dados.dataset.secreta }); modo = "normal"; pintarDados(); } }, `d${n}`)),
-    escolha(modo, [["normal", "Normal"], ["vantagem", "Vantagem"], ["desvantagem", "Desvant."]], (x) => (modo = x), { "aria-label": "Modo do d20" }),
-    h("button", { type: "button", "aria-pressed": String(!!dados.dataset.secreta), title: mesa.mestre ? "Só você vê o resultado" : "Só você e o mestre veem o resultado", onclick: () => { dados.dataset.secreta ? delete dados.dataset.secreta : (dados.dataset.secreta = "1"); pintarDados(); } }, "Secreta"));
+  const pintarOpcoes = () => {
+    abrir.setAttribute("aria-expanded", String(aberto));
+    const v = vozes();
+    pintar(painel, aberto && h("div", { classe: "dados-painel" },
+      h("div", { classe: "dados" }, [20, 4, 6, 8, 10, 12, 100].map((n) => h("button", { type: "button", title: `Rolar 1d${n}`, onclick: () => { rolar(`d${n}`, `1d${n}`, { modo: n === 20 ? modo : "normal", secreta }); modo = "normal"; pintarOpcoes(); } }, `d${n}`))),
+      h("div", { classe: "segmentos", role: "group", "aria-label": "Próximo d20" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) => h("button", { type: "button", "aria-pressed": String(modo === m), onclick: () => { modo = m; pintarOpcoes(); } }, t))),
+      chave(mesa.mestre ? "Rolagem secreta, só você vê" : "Rolagem secreta, só você e o mestre veem", secreta, (x) => { secreta = x; pintarOpcoes(); }),
+      h("div", { classe: "linha" },
+        campo("Falar com", escolha(para, [["", "Todos"], ...outros().map((n) => [n, `Só ${n}${n === mesa.dono ? " (mestre)" : ""}`])], (x) => { para = x; pintarOpcoes(); })),
+        v.length > 0 && campo("Falar como", escolha(como, [["", mesa.mestre ? "Mestre" : "Jogador"], ...v], (x) => { como = x; pintarOpcoes(); }))),
+      h("p", { classe: "dica" }, "Vários dados: escreva /2d6+3 na conversa.")));
+    pintarQuem();
+  };
   const altura = () => { texto.style.height = "auto"; texto.style.height = Math.min(160, texto.scrollHeight + 2) + "px"; };
 
   texto.oninput = () => {
@@ -83,8 +91,9 @@ export function montarConversa(caixa) {
     const t = texto.value.trim();
     if (!t) return;
     const r = t.match(/^\/(?:r(?:olar)?\s+)?(\S*\d*d\d.*)$/i);
-    const foi = r ? rolar(r[1].slice(0, 100), r[1], { modo, secreta: !!dados.dataset.secreta }) : enviar({ tipo: "conversar", texto: t, para: para || null, como: como || null });
+    const foi = r ? rolar(r[1].slice(0, 100), r[1], { modo, secreta }) : enviar({ tipo: "conversar", texto: t, para: para || null, como: como || null });
     if (!foi) return;
+    if (r && modo !== "normal") { modo = "normal"; pintarOpcoes(); }
     [ultimoTexto, ultimoAviso, texto.value] = [t, 0, ""];
     altura();
   };
@@ -105,13 +114,13 @@ export function montarConversa(caixa) {
     ouvir("historico", () => { pintarLista(); pedindo = false; }),
     ouvir("digitando", (e) => { clearTimeout(digitando.get(e.nome)); digitando.set(e.nome, setTimeout(parar, 4500, e.nome)); pintarDigitando(); }),
     ouvir("voz_estado", () => pintar(vozes_, painelVoz())),
-    ouvir("presenca", pintarQuem),
-    ouvir("docs", (t) => (t.has("npc") || t.has("personagem")) && pintarQuem()),
-    ouvir("visao", (t) => t.has("meus") && pintarQuem()),
+    ouvir("presenca", pintarOpcoes),
+    ouvir("docs", (t) => (t.has("npc") || t.has("personagem")) && pintarOpcoes()),
+    ouvir("visao", (t) => t.has("meus") && pintarOpcoes()),
   ];
-  pedirEncarnar = (nome) => { como = nome; pintarQuem(); texto.focus(); };
+  pedirEncarnar = (nome) => { como = nome; pintarOpcoes(); texto.focus(); };
   pintar(vozes_, painelVoz());
-  pintarQuem(); pintarDados(); pintarLista(true);
+  pintarOpcoes(); pintarLista(true);
   requestAnimationFrame(() => (lista.scrollTop = lista.scrollHeight));
   return () => fins.forEach((f) => f());
 }

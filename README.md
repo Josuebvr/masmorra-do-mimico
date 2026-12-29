@@ -30,10 +30,10 @@ navegador ──► Cloudflare
 web/                 tudo que o navegador baixa
   index.html         página inicial
   style.css
-  script.js          cartas (PORTAIS), redes (SINAIS), animações e o Mímico
-  assets/            ícones, imagens e base.css (estilo comum da comunidade e das mesas)
+  script.js          cartas (PORTAIS), redes (SINAIS) e animações
+  assets/            ícones, base.css (estilo comum da comunidade e das mesas) e o Mímico (mimico.js e mimico.css)
   comunidade/        interface do chat (index.html, estilo.css, app.js)
-  mesa/              mesas de RPG (index.html, estilo.css, js/ e o pdf.js em vendor/)
+  mesa/              mesas de RPG (index.html, estilo.css, js/, a aventura de exemplo em exemplo/ e o pdf.js em vendor/)
 src/                 servidor em Rust
   lib.rs             entrada: repassa /api e /ws para a Comunidade
   comunidade.rs      banco, contas, conexões e protocolo do chat
@@ -44,6 +44,7 @@ src/                 servidor em Rust
   mesa/progresso.rs  XP e níveis pelas regras de 2024
   mesa/ataque.rs     ataque com alvo: rola, compara com a CA e tira a vida
   mesa/nevoa.rs      névoa e grade do mapa
+  mesa/arena.rs      começar a luta em um clique: peças no mapa, iniciativa e música
   mesa/dados.rs      rolagem de dados (feita no servidor)
   recuperacao.rs     e-mail da conta e senha esquecida
   correio.rs         envio de e-mail (Brevo)
@@ -136,10 +137,16 @@ por minuto e seis por dia para cada endereço.
 - **A campanha não entra neste repositório.** Tudo em `web/` é público. O mestre traz o conteúdo pela aba
   Ajustes, "Trazer da Mesa do Mestre", escolhendo a pasta do aplicativo. É uma via só: nada volta para lá.
 - XP e nível seguem as regras de 2024: o XP das criaturas vencidas é dividido igual entre quem participou. O mestre dá
-  XP pela aba Nível, pela estrela no alto da tela ou pela estrela numa mensagem do jogador, e tudo pode ser desfeito.
+  XP em Gente, Nível e XP, pela estrela no alto da tela ou pela estrela numa mensagem do jogador, e tudo pode ser desfeito.
   "Quem derruba ganha em dobro" é uma opção da mesa e vem desligada.
-- Em combate, clicar num ataque ou magia abre a escolha do alvo e o servidor já tira a vida. No turno, cada um anda até
-  o deslocamento da ficha (sem nada escrito, 9 m). O mestre pode soltar o limite na aba Combate.
+- A mesa nova mostra os primeiros passos e pode carregar uma aventura de exemplo (`web/mesa/exemplo/`), que sai inteira por Ajustes.
+- Jogador sem personagem cria o próprio em quatro passos (`js/criar.js`). O mestre pode desligar isso em Ajustes.
+- "Começar a luta" põe as peças no mapa, rola pelos inimigos e pelos personagens sem jogador e troca a música.
+  A luta fica ao lado do mapa. No fim, a música volta e os derrotados saem do mapa.
+- As criaturas prontas (`js/prontos.js`) e as classes, espécies e antecedentes (`js/classes.js`) vêm do System Reference
+  Document 5.2.1, da Wizards of the Coast LLC, licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode).
+- Em combate, tocar num inimigo no mapa, ou em "Atacar" numa arma, escolhe o golpe e o alvo, e o servidor já tira a vida. No turno, cada um anda até
+  o deslocamento da ficha (sem nada escrito, 9 m). O mestre pode soltar o limite no painel da luta.
 - Limites (`src/mesas.rs` e `src/mesa/mod.rs`): 2 mesas e 100 MB por pessoa; 20 mesas e 1500 MB para o admin;
   12 jogadores por mesa; 40 MB por arquivo.
 - A voz vai direto de um navegador para o outro (WebRTC, até 8 pessoas). Sem servidor TURN, algumas redes

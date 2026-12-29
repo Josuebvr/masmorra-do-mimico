@@ -6,7 +6,9 @@ import { escolherArquivos, imagem, subir, subirImagem } from "./arquivos.js";
 import { abrirPdf } from "./pdf.js";
 import { mostrarImagem, mostrarPagina, mostrarTexto } from "./palco.js";
 import { editarDoc } from "./form.js";
+import { abaSons } from "./mestre-som.js";
 
+export const verParte = (p) => { parte = p; };
 let parte = "textos", lendo = null, busca = "";
 
 function entregar(tipo, d) {
@@ -54,6 +56,6 @@ function imagens() {
     !lista.length && vazio("Envie cenários, retratos e documentos para mostrar durante o jogo.")];
 }
 export function abaLivros(refazer) {
-  return [h("nav", { classe: "subabas", role: "tablist" }, [["textos", "Textos"], ["documentos", "PDFs"], ["imagens", "Imagens"]].map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(parte === k), onclick: () => { parte = k; refazer(); } }, t))),
-    h("div", { chave: "b" + parte, classe: "secoes" }, { textos, documentos, imagens }[parte](refazer))];
+  return [h("nav", { classe: "subabas", role: "tablist" }, [["textos", "Textos"], ["documentos", "PDFs"], ["imagens", "Imagens"], ["sons", "Sons"]].map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(parte === k), onclick: () => { parte = k; refazer(); } }, t))),
+    h("div", { chave: "b" + parte, classe: "secoes" }, { textos, documentos, imagens, sons: abaSons }[parte](refazer))];
 }

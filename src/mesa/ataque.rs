@@ -41,8 +41,42 @@ fn rolar_efeito(texto: &str, critico: bool, dado: Dado) -> Option<dados::Rolagem
     })
 }
 
+fn nome_do_golpe(nome: &str) -> String {
+    nome.chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
 impl Nucleo {
+    /// Sem alvo, dentro ou fora da luta: rola o ataque e o dano de uma vez. O 20 já dobra os dados.
+    fn golpe_solto(&self, quem: Papel, ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
+        let mut golpe = Golpe::default();
+        match (ataque.personagem, ataque.participante) {
+            (Some(id), _) => golpe.como = texto(self.conferir_dono(quem, id)?, "nome").into(),
+            (None, Some(id)) if quem == Papel::Mestre => {
+                let mut k = self.combate().ok_or("sem_combate")?;
+                let p = k.um(id)?;
+                (golpe.como, golpe.secreto) = (p.nome_publico().to_string(), p.oculto);
+            }
+            _ => return Err(SEM_PERMISSAO),
+        }
+        let nome = nome_do_golpe(&ataque.nome);
+        let mut critico = ataque.critico;
+        if let Some(bonus) = ataque.bonus {
+            let r = dados::rolar(&format!("1d20{:+}", bonus.clamp(-99, 99)), ataque.modo, false, dado).ok_or("dados_invalidos")?;
+            critico = r.natural == Some(20);
+            let como_foi = if critico { ": crítico!" } else { "" };
+            golpe.rolagens.push((format!("{nome}{como_foi}"), r));
+        }
+        let efeito = if ataque.cura { "cura" } else { "dano" };
+        if let Some(r) = rolar_efeito(&ataque.efeito, critico, dado) {
+            golpe.rolagens.push((format!("{nome}: {efeito}"), r));
+        }
+        if golpe.rolagens.is_empty() { Err("dados_invalidos") } else { Ok(golpe) }
+    }
+
     pub fn atacar(&mut self, quem: Papel, ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
+        if ataque.alvos.is_empty() {
+            return self.golpe_solto(quem, ataque, dado);
+        }
         let k = self.combate().filter(|k| k.rodada > 0).ok_or("sem_combate")?;
         let publico = |p: &Participante| if p.personagem.is_some() { self.nome_de(p) } else { p.nome_publico().to_string() };
         let mut golpe = Golpe::default();
@@ -63,10 +97,10 @@ impl Nucleo {
                 alvos.push((*id, if [0.5, 2.0].contains(parte) { *parte } else { 1.0 }, publico(p), ca.as_f64().unwrap_or(0.0) as i32));
             }
         }
-        if alvos.is_empty() || alvos.len() > ALVOS_DE_UMA_VEZ {
+        if alvos.len() > ALVOS_DE_UMA_VEZ {
             return Err("pedido_invalido");
         }
-        let nome: String = ataque.nome.chars().filter(|c| !c.is_control()).take(80).collect();
+        let nome = nome_do_golpe(&ataque.nome);
         let quanto = if ataque.cura { "PV recuperados por" } else { "de dano em" };
         let quantia = |r: &dados::Rolagem, parte: f64| (f64::from(r.total.clamp(0, 9_999)) * parte) as i32;
         let mut resumo = vec![];

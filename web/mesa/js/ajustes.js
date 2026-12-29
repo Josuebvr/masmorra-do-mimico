@@ -1,12 +1,25 @@
 /* Ajustes da mesa: convite, regras, jogadores, importação e cópia de segurança. */
 
 import { api, doc, enviar, gravar, gravarVarios, mesa } from "./conexao.js";
-import { avisar, botao, campo, confirmar, corDe, dialogo, escolha, h } from "./base.js";
+import { avisar, botao, campo, chave, confirmar, corDe, dialogo, escolha, h } from "./base.js";
 import { baixar } from "./mestre-diario.js";
 import { importar } from "./importar.js";
 import { escolherArquivos } from "./arquivos.js";
+import { carregarExemplo, temExemplo, tirarExemplo } from "./exemplo.js";
+import { CREDITO } from "./prontos.js";
 
 let convite = null;
+async function codigoDoConvite() {
+  if (convite?.mesa !== mesa.id || !convite.codigo) convite = { mesa: mesa.id, codigo: (await api("GET", "/api/mesas")).mesas.find((m) => m.id === mesa.id)?.convite };
+  return convite.codigo;
+}
+/** O convite, de qualquer aba. */
+export async function convidar() {
+  let codigo;
+  try { codigo = await codigoDoConvite(); } catch (e) { return avisar(e.message); }
+  dialogo("Convidar jogadores", () => [h("p", { classe: "dica" }, "Mande este link. Quem abrir entra com a conta da comunidade, ou cria uma na hora."), h("code", { classe: "convite" }, linkDoConvite(codigo)),
+    h("div", { classe: "dialogo-botoes" }, botao("Copiar link", () => copiar(linkDoConvite(codigo)), { classe: "principal" }))]);
+}
 export const linkDoConvite = (c) => `${location.origin}/mesa/?convite=${c}`;
 export async function copiar(texto) {
   try { await navigator.clipboard.writeText(texto); avisar("Link copiado. Mande para os jogadores."); }
@@ -16,7 +29,7 @@ export async function copiar(texto) {
 export function abaAjustes(refazer) {
   if (convite?.mesa !== mesa.id) {
     convite = { mesa: mesa.id };
-    api("GET", "/api/mesas").then((r) => { convite.codigo = r.mesas.find((m) => m.id === mesa.id)?.convite; refazer(); }).catch(() => {});
+    codigoDoConvite().then(refazer).catch(() => {});
   }
   const cfg = doc("config", 0) || {}, e = mesa.espaco, usado = e ? e.usado / 1048576 : 0;
   return h("div", { classe: "duas" },
@@ -31,8 +44,11 @@ export function abaAjustes(refazer) {
         botao("Ver a tela", () => open(`/mesa/?ver=${encodeURIComponent(n)}#${mesa.id}`, "_blank"), { classe: "pequeno" }), botao("Tirar da mesa", async () => { if (await confirmar("Tirar da mesa", `${n} perde o acesso agora. A ficha continua com você.`, "Tirar")) enviar({ tipo: "expulsar", nome: n }); }, { classe: "pequeno perigo" })))) : h("p", { classe: "dica" }, "Ninguém entrou ainda.")),
       h("div", { classe: "caixa" }, h("h2", null, "Regras da mesa"),
         campo("Movimento dos jogadores", escolha(cfg.movimento || "vez", [["vez", "Livre fora de combate; em combate, na própria vez e até o deslocamento"], ["livre", "Sempre livre, sem limite"], ["travado", "Só o mestre move as peças"]], (v) => gravar("config", 0, { movimento: v }))),
-        h("p", { classe: "dica" }, "Em combate, cada um anda no turno o deslocamento da ficha. Correr soma o deslocamento de novo. As regras de XP ficam na aba Nível."))),
+        h("p", { classe: "dica" }, "Em combate, cada um anda no turno o deslocamento da ficha. Correr soma o deslocamento de novo. As regras de XP ficam em Gente, Nível e XP."),
+        chave("Jogador sem personagem pode criar o próprio", cfg.criar_personagem !== false, (v) => gravar("config", 0, { criar_personagem: v })))),
     h("section", { classe: "secoes" },
+      h("div", { classe: "caixa" }, h("h2", null, "Aventura de exemplo"), h("p", { classe: "dica" }, "Uma vila, uma torre alagada, três personagens, inimigos, mapas e sons, para ver tudo funcionando."),
+        h("div", { classe: "linha" }, temExemplo() ? botao("Tirar o exemplo da mesa", tirarExemplo) : botao("Carregar o exemplo", carregarExemplo), cfg.guia_fechado && botao("Mostrar os primeiros passos", () => { gravar("config", 0, { guia_fechado: false }); avisar("Os primeiros passos estão em Cenas."); }))),
       h("div", { classe: "caixa" }, h("h2", null, "Trazer da Mesa do Mestre"), h("p", null, "Escolha a pasta do seu aplicativo. Cenas, mapas com névoa, fichas, NPCs, história e sons vêm para cá."), h("p", { classe: "dica" }, "É uma via só: o que mudar aqui não volta para o aplicativo."), botao("Escolher a pasta", importar, { classe: "principal" })),
       h("div", { classe: "caixa" }, h("h2", null, "Cópia de segurança"), h("p", { classe: "dica" }, "Guarda textos, fichas, mapas desenhados e história. Imagens, PDFs e sons não entram no arquivo."),
         h("div", { classe: "linha" }, botao("Baixar cópia", () => baixar(`${mesa.nome} ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ mesa: mesa.nome, docs: [...mesa.docs].flatMap(([doc_, m]) => [...m].map(([id, campos]) => ({ doc: doc_, id, campos }))) }), "application/json")),
@@ -51,5 +67,6 @@ export function abaAjustes(refazer) {
         if (nome == null) return;
         if (nome !== mesa.nome) return avisar("O nome não confere. Nada foi apagado.");
         try { await api("POST", "/api/mesas/apagar", { id: mesa.id }); location.href = "/mesa/"; } catch (x) { avisar(x.message); }
-      }, { classe: "perigo" }))));
+      }, { classe: "perigo" })),
+      h("small", null, CREDITO)));
 }

@@ -116,6 +116,28 @@ impl Grade {
     fn casas(&self) -> f64 {
         self.casas.clamp(4.0, 300.0)
     }
+    /// O lugar livre mais perto de `perto_de`, encaixado nas casas, para uma peça de `n` casas de lado.
+    pub fn vaga(&self, perto_de: P, n: f64, prop: f64, ocupadas: &[(P, f64)], serve: impl Fn(P) -> bool) -> Option<P> {
+        let c = self.casas();
+        let encaixe = |v: f64, desvio: f64| if n as i64 % 2 == 1 { (v - desvio).floor() + 0.5 + desvio } else { (v - desvio).round() + desvio };
+        let centro = [encaixe(perto_de[0] * c, self.x), encaixe(perto_de[1] * prop * c, self.y)];
+        let (largura, altura, meia) = (c, c * prop, n / 2.0);
+        let mut candidatos: Vec<P> = (-20..=20).flat_map(|i| (-20..=20).map(move |j| [f64::from(i), f64::from(j)])).collect();
+        candidatos.sort_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+        let para_fracao = |v: P| [(v[0] / largura).clamp(0.0, 1.0), (v[1] / altura).clamp(0.0, 1.0)];
+        candidatos
+            .into_iter()
+            .map(|d| [centro[0] + d[0], centro[1] + d[1]])
+            .filter(|v| v[0] >= meia && v[1] >= meia && v[0] <= largura - meia && v[1] <= altura - meia)
+            .find(|v| {
+                let livre = |(o, m): &(P, f64)| {
+                    let folga = meia + m / 2.0 - 0.05;
+                    (o[0] * largura - v[0]).abs() >= folga || (o[1] * altura - v[1]).abs() >= folga
+                };
+                ocupadas.iter().all(livre) && serve(para_fracao(*v))
+            })
+            .map(para_fracao)
+    }
     /// Em metros. Com a grade ligada conta casas, e a diagonal vale uma (regras de 2024).
     pub fn metros(&self, a: P, b: P, prop: f64) -> f64 {
         let em_casas = |p: P| [p[0] * self.casas() - self.x, p[1] * prop * self.casas() - self.y];

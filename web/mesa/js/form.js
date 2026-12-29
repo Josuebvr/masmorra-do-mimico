@@ -1,9 +1,25 @@
 /* Formulário para criar e editar qualquer documento do mestre, a partir de uma lista de campos. */
 
 import { doc, gravar, remover } from "./conexao.js";
-import { botao, campo, chave, confirmar, dialogo, escolha, h, novoId } from "./base.js";
+import { botao, botaoIcone, campo, chave, confirmar, dialogo, escolha, h, novoId } from "./base.js";
 
-/** campos: [nome, rótulo, tipo, extra]. Tipos: texto, area, numero, sim, escolha, varios. */
+/** Uma lista de linhas com um campo para cada coisa, no lugar de "Espada | 5 | 1d8".
+    colunas: [chave, rótulo, { classe, numero, area }]. Muda a própria `lista`. */
+export function linhasDe(rotulo, lista, colunas, nova, acao) {
+  const caixa = h("fieldset", { classe: "largo linhas-campos" });
+  const entrada = (l) => ([k, nome, x = {}]) => h(x.area ? "textarea" : "input", { classe: x.classe || "", type: x.area ? null : x.numero ? "number" : "text", rows: x.area ? 2 : null, valor: l[k] ?? "", placeholder: nome, "aria-label": nome, title: nome,
+    oninput: (e) => (l[k] = x.numero ? (e.target.value === "" ? null : +e.target.value) : e.target.value) });
+  const pintar = (focar) => {
+    caixa.replaceChildren(h("legend", null, rotulo), ...lista.map((l, i) => h("div", { classe: "linha-campos" }, colunas.map(entrada(l)), botaoIcone("lixo", "Tirar esta linha", () => { lista.splice(i, 1); pintar(); }))),
+      botao(acao, () => { lista.push(structuredClone(nova)); pintar(true); }, { classe: "pequeno" }));
+    if (focar) caixa.querySelector(".linha-campos:last-of-type input")?.focus();
+  };
+  pintar();
+  return caixa;
+}
+
+/** campos: [nome, rótulo, tipo, extra]. Tipos: texto, area, numero, sim, escolha, varios, linhas, livre.
+    ["", "Mais opções", "grupo", [campos]] guarda o que quase nunca se usa. */
 export function formulario(titulo, campos, valores, { acao = "Salvar", apagar } = {}) {
   return dialogo(titulo, (fechar) => {
     const v = structuredClone(valores);
@@ -15,6 +31,8 @@ export function formulario(titulo, campos, valores, { acao = "Salvar", apagar } 
         case "sim": return h("div", { classe: "largo" }, chave(rotulo, v[k], muda(k)));
         case "escolha": return campo(rotulo, escolha(v[k] ?? "", extra.lista, (x) => muda(k)(x === "" ? null : extra.numero ? +x : x)));
         case "varios": return h("fieldset", { classe: "largo" }, h("legend", null, rotulo), h("div", { classe: "marcas" }, extra.lista.map(([id, nome]) => chave(nome, (v[k] || []).includes(id), (sim) => (v[k] = sim ? [...(v[k] || []), id] : v[k].filter((x) => x !== id))))));
+        case "linhas": v[k] = extra.ler ? extra.ler(v[k]) : v[k] || []; return linhasDe(rotulo, v[k], extra.colunas, extra.nova, extra.acao);
+        case "grupo": return h("details", { classe: "largo mais-opcoes" }, h("summary", null, rotulo), h("div", { classe: "grade-campos" }, extra.filter(Boolean).map(um)));
         case "livre": return h("div", { classe: "largo" }, extra(v));
         default: return campo(rotulo, h("input", { valor: v[k] ?? "", ...extra, oninput: (e) => muda(k)(e.target.value) }), extra.largo ? "largo" : "");
       }

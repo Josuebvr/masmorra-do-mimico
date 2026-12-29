@@ -6,10 +6,11 @@ import { mostrarImagem, rostoDe } from "./palco.js";
 import { editarDoc } from "./form.js";
 import { relogio } from "./jogador.js";
 import { teia } from "./teia.js";
-import { sessaoAtual } from "./mestre-diario.js";
+import { abaDiario, abaGeradores, sessaoAtual } from "./mestre-diario.js";
 import { darXp, xpJaDado } from "./mestre-nivel.js";
 
-let parte = "tempo";
+let parte = "diario";
+export const verParte = (p) => { parte = p; };
 
 /** Consequências: o que muda depois, e quantas fatias de um relógio isso enche. */
 const consequencias = (chaveDo = "consequencias") => (v) => {
@@ -75,6 +76,6 @@ const relogios = () => [botao("Novo relógio", () => editarRelogio(null), { clas
   !todos("relogio").length && vazio("Um relógio enche conforme o perigo se aproxima.")];
 
 export function abaHistoria(refazer) {
-  return [h("nav", { classe: "subabas", role: "tablist" }, [["tempo", "Linha do tempo"], ["caminhos", "Caminhos"], ["relacoes", "Relações"], ["relogios", "Relógios"]].map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(parte === k), onclick: () => { parte = k; refazer(); } }, t))),
-    h("div", { chave: "h" + parte, classe: "secoes" }, { tempo, caminhos, relacoes, relogios }[parte]())];
+  return [h("nav", { classe: "subabas", role: "tablist" }, [["diario", "Diário"], ["tempo", "Linha do tempo"], ["caminhos", "Caminhos"], ["relacoes", "Relações"], ["relogios", "Relógios"], ["geradores", "Geradores"]].map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(parte === k), onclick: () => { parte = k; refazer(); } }, t))),
+    h("div", { chave: "h" + parte, classe: "secoes" }, { diario: abaDiario, tempo, caminhos, relacoes, relogios, geradores: abaGeradores }[parte](refazer))];
 }

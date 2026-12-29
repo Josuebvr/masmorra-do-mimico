@@ -1,66 +1,108 @@
-/* Combate: montar, rolar iniciativa e conduzir os turnos. As regras ficam no servidor. */
+/* A luta, ao lado do mapa: começar num clique, conduzir os turnos e encerrar. As regras ficam no servidor. */
 
 import { doc, enviar, gravar, todos } from "./conexao.js";
-import { CONDICOES, avisar, botao, botaoIcone, campo, confirmar, dialogo, escolha, h, novoId, sinal, vazio } from "./base.js";
+import { CONDICOES, avisar, botao, botaoIcone, campo, confirmar, dialogo, escolha, h, novoId, sinal } from "./base.js";
 import { rosto } from "./arquivos.js";
-import { barraVida, campoDeVida, marcasMorte, menuCondicoes, pvDe, pvMax, rolavel } from "./ficha.js";
-import { rostoDe } from "./palco.js";
+import { barraVida, campoDeVida, marcasMorte, menuCondicoes, pvDe, pvMax } from "./ficha.js";
+import { mostrarMapa, palco, rostoDe } from "./palco.js";
 import { tocarClima } from "./mestre-som.js";
 import { rolar } from "./conversa.js";
 import { formulario } from "./form.js";
 import { ataquesDe, camposCriatura } from "./mestre-gente.js";
-import { atacar } from "./alvo.js";
+import { atacar, golpeDe, golpesDaFicha, linhaDeAtaque } from "./alvo.js";
 import { dificuldade, fecharCombate } from "./mestre-nivel.js";
 import { emMetros } from "./mapa.js";
+import { arenaEm, mapaDaLuta, mapas, verMapa } from "./mestre-mapa.js";
+import { abrirBestiario } from "./bestiario.js";
 
 export const lutar = (acao, extra = {}) => enviar({ tipo: "combate", acao, ...extra });
-
-const montagem = { nome: "", encontro: null, fora: new Set(), criaturas: new Map() };
-function abrirEncontro(e) {
-  Object.assign(montagem, { nome: e.nome, encontro: e.id, criaturas: new Map(e.criaturas || []) });
+const fichaDe = (p) => (p.personagem != null ? doc("personagem", p.personagem) || {} : null);
+const nomeDe = (p) => (p.personagem != null ? doc("personagem", p.personagem)?.nome : p.ficha.nome) || "?";
+const morto = (x) => (x.falhas || 0) >= 3;
+function vidaDe(p) {
+  const x = fichaDe(p), max = x ? pvMax(x) : p.ficha.pv || 0;
+  return { max, pv: x ? pvDe(x) : Math.max(0, max - p.ferimento), temp: (x || p).temporarios };
 }
-export function iniciarEncontro(id) { const e = doc("encontro", id); if (e) abrirEncontro({ ...e, id }); }
+const caiu = (p) => { const x = fichaDe(p), { pv, max } = vidaDe(p); return x ? morto(x) : max > 0 && pv === 0; };
+
+/* ---------- Começar ---------- */
+
+const vaziaMontagem = () => ({ nome: "", encontro: null, clima: null, mapa: undefined, fora: new Set(), criaturas: new Map() });
+let montagem = vaziaMontagem();
+const usarEncontro = (e) => Object.assign(montagem, { nome: e.nome, encontro: e.id, clima: e.clima ?? null, mapa: undefined, criaturas: new Map(e.criaturas || []) });
+const listaDe = (criaturas) => criaturas.filter(([id, n]) => n > 0 && doc("criatura", id));
+const lerLista = (lista) => lista.map(([id, n]) => `${n}× ${doc("criatura", id).nome}`).join(", ");
+const vivos = () => todos("personagem").filter((p) => !morto(p));
+
+/** Monta, põe as peças, mostra o mapa, toca a música e rola por quem não tem jogador. */
+async function comecarLuta({ nome, encontro = null, criaturas, personagens = vivos().map((p) => p.id), clima = null, mapa = mapaDaLuta(encontro) }) {
+  if (doc("combate", 0)) return avisar("Já há uma luta. Encerre antes de começar outra."), false;
+  const lista = listaDe(criaturas);
+  if (!lista.length && !personagens.length) return avisar("Escolha quem vai lutar."), false;
+  if (!lutar("montar", { nome: nome || "Combate", encontro, personagens, criaturas: lista, sozinho: true, arena: mapa != null ? arenaEm(mapa) : null, clima })) return false;
+  if (clima != null) tocarClima(clima);
+  montagem = vaziaMontagem();
+  if (mapa != null) {
+    verMapa(mapa);
+    const p = palco();
+    if (p.modo !== "mapa" || p.mapa !== mapa || p.escondido) await mostrarMapa(mapa);
+  }
+  return true;
+}
+export async function comecarEncontro(id, irPara) {
+  const e = doc("encontro", id);
+  if (e) await comecarLuta({ nome: e.nome, encontro: id, criaturas: e.criaturas || [], clima: e.clima ?? null });
+  irPara("combate");
+}
+/** Leva o encontro para o painel, para mudar quantidades antes de começar. */
+export function ajustarEncontro(id, irPara) {
+  const e = doc("encontro", id);
+  if (e) usarEncontro({ ...e, id });
+  irPara("combate");
+}
 
 function montar(refazer) {
-  const gente = todos("personagem"), lista = [...montagem.criaturas].filter(([id, n]) => n > 0 && doc("criatura", id));
-  const dentro = gente.filter((p) => !montagem.fora.has(p.id));
+  const gente = todos("personagem"), lista = listaDe([...montagem.criaturas]), dentro = gente.filter((p) => !montagem.fora.has(p.id) && !morto(p));
+  const mudar = (id, d) => { montagem.criaturas.set(id, Math.min(20, Math.max(0, (montagem.criaturas.get(id) || 0) + d))); refazer(); };
+  const mapa = montagem.mapa === undefined ? mapaDaLuta(montagem.encontro) : montagem.mapa;
   const guardar = async () => {
-    const v = await formulario("Guardar encontro", [["nome", "Nome", "texto", { largo: true }], ["clima", "Música", "escolha", { numero: true, lista: [["", "Nenhuma"], ...todos("clima").map((c) => [c.id, c.nome])] }], ["notas", "Notas", "area"]], { ...doc("encontro", montagem.encontro), nome: montagem.nome || "Encontro" });
+    const v = await formulario("Guardar encontro", [["nome", "Nome", "texto", { largo: true, required: true }], ["cena", "Cena", "escolha", { numero: true, lista: [["", "Nenhuma"], ...todos("cena").map((c) => [c.id, c.nome])] }], ["clima", "Música", "escolha", { numero: true, lista: [["", "Nenhuma"], ...todos("clima").map((c) => [c.id, c.nome])] }], ["notas", "Notas", "area"]], { ...doc("encontro", montagem.encontro), nome: montagem.nome || lerLista(lista), clima: montagem.clima });
     if (!v) return;
-    montagem.encontro ??= novoId(); montagem.nome = v.nome;
-    gravar("encontro", montagem.encontro, { ...v, criaturas: lista });
+    const id = montagem.encontro ?? novoId();
+    gravar("encontro", id, { ...v, criaturas: lista });
+    montagem = vaziaMontagem();
+    avisar("Encontro guardado. Ele começa com um clique.");
+    refazer();
   };
-  return h("div", { classe: "duas" },
-    h("section", null, h("h2", null, "Encontros prontos"),
-      todos("encontro").length ? h("ul", { classe: "cartoes" }, todos("encontro").map((e) => h("li", { chave: "e" + e.id, classe: "cartao" + (montagem.encontro === e.id ? " atual" : "") }, h("button", { type: "button", onclick: () => { abrirEncontro(e); refazer(); } }, h("b", null, e.nome), h("small", null, (e.criaturas || []).map(([id, n]) => `${n}× ${doc("criatura", id)?.nome || "?"}`).join(", "))), e.notas && h("p", { classe: "notas" }, e.notas))))
-        : h("p", { classe: "dica" }, "Monte um ao lado e guarde para usar depois."),
-      h("h3", null, "Criaturas"),
-      todos("criatura").length ? h("ul", { classe: "simples" }, todos("criatura").map((c) => h("li", { chave: "c" + c.id, classe: "linha" }, rosto(rostoDe(c), c.nome), h("span", { classe: "cresce" }, c.nome, h("small", null, ` ${c.pv || "—"} PV, CA ${c.ca || "—"}`)),
-        h("span", { classe: "contador" }, botao("−", () => { montagem.criaturas.set(c.id, Math.max(0, (montagem.criaturas.get(c.id) || 0) - 1)); refazer(); }, { "aria-label": `Menos ${c.nome}` }), h("b", null, montagem.criaturas.get(c.id) || 0), botao("+", () => { montagem.criaturas.set(c.id, (montagem.criaturas.get(c.id) || 0) + 1); refazer(); }, { "aria-label": `Mais ${c.nome}` })))))
-        : h("p", { classe: "dica" }, "Crie criaturas na aba Gente.")),
-    h("section", null, h("h2", null, "Esta luta"),
-      campo("Nome", h("input", { valor: montagem.nome, placeholder: "Emboscada na estrada", oninput: (e) => (montagem.nome = e.target.value) })),
-      h("div", { classe: "marcas" }, gente.map((p) => h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !montagem.fora.has(p.id), onchange: (e) => { montagem.fora[e.target.checked ? "delete" : "add"](p.id); refazer(); } }), h("span", null, p.nome)))),
-      lista.length > 0 && h("p", null, lista.map(([id, n]) => `${n}× ${doc("criatura", id).nome}`).join(", ")),
-      lista.length > 0 && h("p", { classe: "dica" }, dificuldade(lista.reduce((s, [id, n]) => s + (doc("criatura", id).lado === "Aliado" ? 0 : (doc("criatura", id).xp || 0) * n), 0), dentro)),
-      h("div", { classe: "pilha linha" },
-        botao("Chamar para a luta", () => {
-          if (!dentro.length && !lista.length) return avisar("Escolha quem vai lutar.");
-          lutar("montar", { nome: montagem.nome || "Combate", encontro: montagem.encontro, personagens: dentro.map((p) => p.id), criaturas: lista });
-          const clima = doc("encontro", montagem.encontro)?.clima;
-          if (clima != null) tocarClima(clima);
-        }, { classe: "principal" }),
-        botao("Guardar encontro", guardar), botao("Limpar", () => { Object.assign(montagem, { nome: "", encontro: null, criaturas: new Map(), fora: new Set() }); refazer(); }))));
+  const prontos = todos("encontro");
+  return [
+    prontos.length > 0 && h("section", { classe: "secoes", chave: "prontos" }, h("h3", null, "Encontros prontos"), h("ul", { classe: "encontros" }, prontos.map((e) => h("li", { chave: "e" + e.id, classe: montagem.encontro === e.id ? "atual" : "", title: e.notas || "" },
+      h("div", null, h("b", null, e.nome), h("small", null, lerLista(listaDe(e.criaturas || [])) || "sem criaturas")),
+      botaoIcone("engrenagem", `Ajustar ${e.nome}`, () => { usarEncontro(e); refazer(); }), botao("Começar", () => comecarLuta({ nome: e.nome, encontro: e.id, criaturas: e.criaturas || [], clima: e.clima ?? null }), { classe: "principal", "aria-label": `Começar ${e.nome}` }))))),
+    h("section", { classe: "secoes", chave: "montar" }, h("h3", null, montagem.encontro != null ? `Ajustar: ${montagem.nome}` : "Montar uma luta"),
+      lista.length > 0 && h("ul", { classe: "simples" }, lista.map(([id, n]) => { const c = doc("criatura", id); return h("li", { chave: "c" + id, classe: "linha" }, rosto(rostoDe(c), c.nome), h("span", { classe: "cresce" }, c.nome), h("span", { classe: "contador" }, botao("−", () => mudar(id, -1), { "aria-label": `Menos ${c.nome}` }), h("b", null, n), botao("+", () => mudar(id, 1), { "aria-label": `Mais ${c.nome}` }))); })),
+      botao(lista.length ? "Pôr mais inimigos" : "Escolher inimigos", () => abrirBestiario("Escolher inimigos", { escolher: (id) => mudar(id, 1), quantos: (id) => montagem.criaturas.get(id) || 0 }), { classe: lista.length ? "" : "principal" }),
+      lista.length > 0 && dentro.length > 0 && h("p", { classe: "dica" }, dificuldade(lista.reduce((s, [id, n]) => s + (doc("criatura", id).lado === "Aliado" ? 0 : (doc("criatura", id).xp || 0) * n), 0), dentro)),
+      (lista.length > 0 || gente.length > 0) && h("details", { classe: "mais-opcoes", chave: "mais" }, h("summary", null, "Quem luta, onde e a música"), h("div", { classe: "secoes" },
+        gente.map((p) => h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !montagem.fora.has(p.id) && !morto(p), disabled: morto(p), onchange: (e) => { montagem.fora[e.target.checked ? "delete" : "add"](p.id); refazer(); } }), h("span", null, p.nome, morto(p) && h("small", null, " morreu")))),
+        campo("Mapa", escolha(mapa, [["", "Sem mapa"], ...mapas().map((m) => [m.id, m.nome])], (v) => { montagem.mapa = v === "" ? null : +v; refazer(); })),
+        campo("Música", escolha(montagem.clima, [["", "Não mudar"], ...todos("clima").map((c) => [c.id, c.nome])], (v) => { montagem.clima = v === "" ? null : +v; })),
+        campo("Nome da luta", h("input", { valor: montagem.nome, placeholder: "Emboscada na estrada", oninput: (e) => (montagem.nome = e.target.value) })))),
+      lista.length > 0 && [botao("Começar a luta", () => comecarLuta({ nome: montagem.nome, encontro: montagem.encontro, criaturas: lista, personagens: dentro.map((p) => p.id), clima: montagem.clima, mapa }), { classe: "principal grande" }),
+        h("div", { classe: "linha" }, botao("Guardar para depois", guardar, { classe: "pequeno" }), botao("Limpar", () => { montagem = vaziaMontagem(); refazer(); }, { classe: "pequeno" }))],
+      !lista.length && h("p", { classe: "dica" }, "O site põe as peças no mapa, rola a iniciativa dos inimigos e pede a dos jogadores.")),
+  ];
 }
 
-const nomeDe = (p) => (p.personagem != null ? doc("personagem", p.personagem)?.nome : p.ficha.nome) || "?";
+/* ---------- Conduzir ---------- */
+
 const encerrar = async (k) => { const v = await fecharCombate(k); if (v) lutar("encerrar", v); };
 
 /** Quanto quem está na vez andou e pode andar. A conta que vale é a do servidor (nucleo.rs, `limite`). */
 export function deslocamentoDaVez() {
   const k = doc("combate", 0), p = k?.rodada > 0 && k.participantes.find((x) => x.id === k.vez);
   if (!p) return null;
-  const x = p.personagem != null ? doc("personagem", p.personagem) || {} : null, desl = (x ? x.ficha : p.ficha)?.desl;
+  const x = fichaDe(p), desl = (x ? x.ficha : p.ficha)?.desl;
   const [, n, pes] = /(\d+(?:\.\d+)?)\s*(p[ée]|ft)?/i.exec(String(desl ?? "").replace(",", ".")) || [], metros = n == null ? 9 : +n * (pes ? 0.3 : 1);
   const preso = ((x || p).condicoes || []).some((c) => ["Agarrado", "Contido", "Inconsciente", "Paralisado", "Petrificado"].includes(c));
   const solto = k.sem_limite || doc("config", 0)?.movimento === "livre";
@@ -68,67 +110,94 @@ export function deslocamentoDaVez() {
 }
 function andar() {
   const d = deslocamentoDaVez();
-  return d && h("div", { classe: "linha andar" }, h("span", null, "Andou ", h("b", null, emMetros(d.andou)), d.limite != null ? ` de ${emMetros(d.limite)}` : ", sem limite"),
+  return d && h("div", { classe: "linha andar" }, h("span", { classe: "cresce" }, "Andou ", h("b", null, emMetros(d.andou)), d.limite != null ? ` de ${emMetros(d.limite)}` : ", sem limite"),
     d.limite != null && botao(d.corridas ? "Correr mais" : "Correr", () => enviar({ tipo: "correr", vezes: d.corridas + 1 }), { classe: "pequeno", disabled: d.corridas >= 3 }), d.corridas > 0 && botao("Não correr", () => enviar({ tipo: "correr", vezes: d.corridas - 1 }), { classe: "pequeno" }),
-    doc("config", 0)?.movimento !== "livre" && botao(d.solto ? "Voltar a limitar" : "Sem limite neste turno", () => lutar("sem_limite", { ligado: !d.solto }), { classe: "pequeno" }));
+    doc("config", 0)?.movimento !== "livre" && botao(d.solto ? "Limitar" : "Sem limite", () => lutar("sem_limite", { ligado: !d.solto }), { classe: "pequeno", title: "Vale só neste turno" }));
 }
 
-function linha(k, p) {
-  const x = p.personagem != null ? doc("personagem", p.personagem) || {} : null, f = p.ficha || {}, ativo = k.rodada > 0 && k.vez === p.id;
-  const [pv, max, temp, cond] = x ? [pvDe(x), pvMax(x), x.temporarios, x.condicoes || []] : [Math.max(0, (f.pv || 0) - p.ferimento), f.pv || 0, p.temporarios, p.condicoes];
-  const caiu = x ? (x.falhas || 0) >= 3 : max > 0 && pv === 0, fase = !x && (f.fases || [])[p.fase], ataques = x ? x.ficha?.ataques || [] : ataquesDe(f);
-  const golpe = (g, semAlvo) => atacar({ ...(x ? { personagem: p.personagem } : { participante: p.id }), ...g, semAlvo });
-  const id = p.id, editar = (campos) => lutar("editar", { id, campos });
+/* Usado pelo mapa: tocar numa peça durante a luta. */
+export const participanteDaPeca = (d) => doc("combate", 0)?.participantes.find((p) => (d.personagem != null ? p.personagem === d.personagem : d.participante != null && p.id === d.participante));
+export function quemEstaNaVez() {
+  const k = doc("combate", 0), p = k?.rodada > 0 && k.participantes.find((x) => x.id === k.vez), x = p && fichaDe(p);
+  if (!p) return null;
+  return { id: p.id, nome: nomeDe(p), ...(x ? { personagem: p.personagem, golpes: golpesDaFicha(x.ficha) } : { participante: p.id, golpes: ataquesDe(p.ficha).map(golpeDe).filter(Boolean) }) };
+}
+export const vidaDoParticipante = (p) => campoDeVida((acao, n, critico) => lutar(acao, { id: p.id, n, ...(acao === "dano" && { critico }) }));
+
+let aberta = null, vezVista = null;
+function linha(k, p, refazer) {
+  const x = fichaDe(p), f = p.ficha || {}, id = p.id, comecou = k.rodada > 0, ativo = comecou && k.vez === id, aberto = ativo || aberta === id;
+  const { pv, max, temp } = vidaDe(p), cond = (x || p).condicoes || [], fora = caiu(p), testes = p.testes || [];
+  const fase = !x && (f.fases || [])[p.fase], naFase = fase && pv * 100 <= max * fase.pv;
+  const rostinho = rosto(rostoDe(x || f), nomeDe(p), x?.cor);
+  const cabeca = h("div", { classe: "lutador-topo" },
+    h("button", { type: "button", classe: "lutador-nome", "aria-expanded": String(aberto), disabled: ativo, onclick: () => { aberta = aberta === id ? null : id; refazer(); } }, rostinho,
+      h("span", null, h("b", null, nomeDe(p), p.oculto && h("small", null, " escondido")), max > 0 && barraVida(pv / max, `${pv}/${max}${temp ? ` +${temp}` : ""}`), !aberto && cond.length > 0 && h("small", null, cond.join(", ")))),
+    comecou ? (naFase || testes.length > 0) && !aberto && h("span", { classe: "contagem", title: "Precisa da sua atenção" }, "!")
+      : h("input", { type: "number", classe: "iniciativa", valor: p.iniciativa ?? "", placeholder: "falta", "aria-label": `Iniciativa de ${nomeDe(p)}`, title: "Iniciativa", onchange: (e) => lutar("iniciativa", { id, valor: e.target.value === "" ? null : Math.trunc(+e.target.value) }) }));
+  return h("li", { chave: "l" + id, classe: ["lutador", ativo && "ativo", fora && "caido", p.oculto && "oculto", x ? "" : f.lado === "Aliado" ? "aliado" : "inimigo"].filter(Boolean).join(" ") }, cabeca, aberto && detalhes(k, p, { x, f, pv, max, cond, ativo, fase: naFase && fase, testes }));
+}
+function detalhes(k, p, { x, f, pv, max, cond, ativo, fase, testes }) {
+  const id = p.id, editar = (campos) => lutar("editar", { id, campos }), ataques = x ? x.ficha?.ataques || [] : ataquesDe(f);
+  const golpes = ataques.length > 0 && h("ul", { classe: "linhas" }, ataques.map((a) => linhaDeAtaque(a, (g) => atacar({ ...(x ? { personagem: p.personagem } : { participante: id }), ...g }))));
   const bolinhas = (rotulo, total, gastas, acao) => total > 0 && h("span", { classe: "bolas", title: rotulo }, h("small", null, rotulo), Array.from({ length: total }, (_, i) => h("button", { type: "button", classe: i < total - gastas ? "cheia" : "", "aria-label": `${rotulo}: ${total - gastas} de ${total}`, onclick: () => lutar(acao, { id, gastas: i < total - gastas ? total - i : total - i - 1 }) })));
-  return h("li", { chave: "l" + id, classe: ["lutador", ativo && "ativo", caiu && "caido", p.oculto && "oculto", x ? "" : f.lado === "Aliado" ? "aliado" : "inimigo"].filter(Boolean).join(" ") },
-    h("div", { classe: "lutador-topo" },
-      h("input", { type: "number", classe: "iniciativa", valor: p.iniciativa ?? "", placeholder: "—", "aria-label": `Iniciativa de ${nomeDe(p)}`, title: "Iniciativa", onchange: (e) => lutar("iniciativa", { id, valor: e.target.value === "" ? null : Math.trunc(+e.target.value) }) }),
-      rosto(x ? rostoDe(x) : rostoDe(f), nomeDe(p), x?.cor), h("b", { classe: "cresce" }, nomeDe(p), p.oculto && h("small", null, " oculto")), h("span", { classe: "ca" }, `CA ${(x ? x.ficha?.ca : f.ca) || "—"}`),
-      botaoIcone("semOlho", p.oculto ? "Revelar aos jogadores" : "Esconder dos jogadores", () => lutar("oculto", { id }), { "aria-pressed": String(p.oculto) }),
-      k.rodada > 0 && !ativo && botaoIcone("play", "Passar a vez para este", () => lutar("vez", { id })),
-      h("span", { classe: "setas" }, h("button", { type: "button", "aria-label": "Subir", onclick: () => lutar("ordem", { id, passo: -1 }) }, "▲"), h("button", { type: "button", "aria-label": "Descer", onclick: () => lutar("ordem", { id, passo: 1 }) }, "▼")),
-      botaoIcone("lixo", "Tirar do combate", async () => { if (await confirmar("Tirar do combate", `${nomeDe(p)} sai da ordem de turnos.`, "Tirar")) lutar("retirar", { id }); })),
-    max > 0 && barraVida(pv / max, `${pv} / ${max}${temp ? ` +${temp}` : ""}`),
+  return h("div", { classe: "lutador-corpo", chave: "corpo" },
     x && pv === 0 && marcasMorte([x.sucessos || 0, x.falhas || 0]),
-    h("div", { classe: "lutador-acoes" }, max > 0 && campoDeVida((acao, n, critico) => lutar(acao, { id, n, ...(acao === "dano" && { critico }) })),
-      h("span", { classe: "linha" }, menuCondicoes(cond, (nome) => lutar("condicao", { id, nome, rodadas: 0 }), ` de ${nomeDe(p)}`), botao("Com prazo…", () => comPrazo(id, nomeDe(p)), { classe: "pequeno" }))),
+    testes.length > 0 && h("div", { classe: "alerta-morte" }, h("b", null, `Concentração: CD ${testes[0]}`), !x && botao(`Rolar ${sinal(f.con || 0)}`, () => rolar(`${nomeDe(p)}: concentração`, `1d20${f.con >= 0 ? "+" : ""}${f.con || 0}`, { secreta: true })), botao("Manteve", () => lutar("concentracao", { id, passou: true })), botao("Perdeu", () => lutar("concentracao", { id, passou: false }))),
+    fase && h("div", { classe: "alerta-morte" }, h("div", null, h("b", null, fase.titulo), h("p", null, fase.notas)), botao("Entrar nesta fase", () => { lutar("fase", { id }); if (fase.clima != null) tocarClima(fase.clima); }, { classe: "principal" })),
+    ativo && andar(),
+    // O jogador ataca pela tela dele; aqui fica guardado para quando ele faltar.
+    x?.dono ? golpes && h("details", { classe: "mais-opcoes", chave: "golpes" }, h("summary", null, `Atacar por ${x.nome}`), golpes) : golpes,
+    max > 0 && vidaDoParticipante(p),
     cond.length > 0 && h("div", { classe: "condicoes" }, cond.map((c) => { const t = p.prazos.find((z) => z.condicao === c); return h("button", { type: "button", classe: "condicao", title: "Clique para tirar", onclick: () => lutar("condicao", { id, nome: c }) }, c, t && ` (${t.rodadas})`, " ×"); })),
-    p.testes.length > 0 && h("div", { classe: "alerta-morte" }, h("b", null, `Concentração: CD ${p.testes[0]}`), !x && botao(`Rolar ${sinal(f.con || 0)}`, () => rolar(`${nomeDe(p)}: concentração`, `1d20${f.con >= 0 ? "+" : ""}${f.con || 0}`, { secreta: true })), botao("Manteve", () => lutar("concentracao", { id, passou: true })), botao("Perdeu", () => lutar("concentracao", { id, passou: false }))),
-    !x && h("div", { classe: "linha" }, bolinhas("Lendárias", f.lendarias, p.lendarias_gastas, "lendaria"), bolinhas("Resistências", f.resistencias, p.resistencias_gastas, "resistencia")),
-    fase && pv * 100 <= max * fase.pv && h("div", { classe: "alerta-morte" }, h("div", null, h("b", null, fase.titulo), h("p", null, fase.notas)), botao("Entrar nesta fase", () => { lutar("fase", { id }); if (fase.clima != null) tocarClima(fase.clima); }, { classe: "principal" })),
+    h("div", { classe: "linha" }, menuCondicoes(cond, (nome) => lutar("condicao", { id, nome, rodadas: 0 }), ` de ${nomeDe(p)}`), h("small", null, `CA ${(x ? x.ficha?.ca : f.ca) || "—"}`)),
+    !x && (f.lendarias > 0 || f.resistencias > 0) && h("div", { classe: "linha" }, bolinhas("Lendárias", f.lendarias, p.lendarias_gastas, "lendaria"), bolinhas("Resistências", f.resistencias, p.resistencias_gastas, "resistencia")),
     (f.membros || []).length > 0 && h("ul", { classe: "simples" }, f.membros.map((m, i) => h("li", null, h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !m.fora, onchange: (e) => editar({ membros: f.membros.map((y, j) => (j === i ? { ...y, fora: !e.target.checked } : y)) }) }), h("span", null, h("b", null, m.nome), m.notas && `: ${m.notas}`))))),
-    ativo && [andar(), ataques.length > 0 && h("div", { classe: "ataques-vez" }, ataques.map(([nome, bonus, dano]) => h("span", null, h("b", null, nome),
-        rolavel(bonus) && h("button", { type: "button", title: "Rolar o ataque", onclick: () => golpe({ nome, bonus: parseInt(bonus.replace("−", "-"), 10), efeito: dano }, () => rolar(`${x ? nomeDe(p) : f.nome_publico || nomeDe(p)}: ${nome}`, `1d20${bonus}`)) }, bonus),
-        dano && h("button", { type: "button", title: "Rolar o dano. Com Shift, crítico.", onclick: (e) => { const critico = e.shiftKey; golpe({ nome, efeito: dano, critico }, () => rolar(`${nome}: dano`, dano, { critico })); } }, dano)))),
-      f.notas && h("p", { classe: "notas" }, f.notas), !x && botao("Mudar os números desta criatura", async () => { const v = await formulario(nomeDe(p), camposCriatura(), f); if (v) editar(v); }, { classe: "pequeno" })]);
+    f.notas && h("p", { classe: "notas" }, f.notas),
+    h("details", { classe: "mais-opcoes", chave: "mais" }, h("summary", null, "Mais opções"), h("div", { classe: "linha" },
+      botao(p.oculto ? "Revelar aos jogadores" : "Esconder dos jogadores", () => lutar("oculto", { id }), { classe: "pequeno" }), k.rodada > 0 && !ativo && botao("Passar a vez para este", () => lutar("vez", { id }), { classe: "pequeno" }),
+      botao("Condição com prazo", () => comPrazo(id, nomeDe(p)), { classe: "pequeno" }), k.rodada > 0 && [botao("Subir na ordem", () => lutar("ordem", { id, passo: -1 }), { classe: "pequeno" }), botao("Descer na ordem", () => lutar("ordem", { id, passo: 1 }), { classe: "pequeno" })],
+      !x && botao("Mudar os números", async () => { const v = await formulario(nomeDe(p), camposCriatura(), f); if (v) editar(v); }, { classe: "pequeno" }),
+      botao("Tirar da luta", async () => { if (await confirmar("Tirar da luta", `${nomeDe(p)} sai da ordem de turnos.`, "Tirar")) lutar("retirar", { id }); }, { classe: "pequeno perigo" }))));
 }
 const comPrazo = (id, nome) => dialogo(`Condição em ${nome}`, (fechar) => h("form", { onsubmit: (e) => { e.preventDefault(); const [c, r] = e.target.elements; lutar("condicao", { id, nome: c.value, rodadas: +r.value || 0 }); fechar(); } },
   campo("Condição", h("select", null, CONDICOES.map((c) => h("option", null, c)))), campo("Acaba depois de quantos turnos dele", h("input", { type: "number", min: 1, max: 100, value: 1 })), h("div", { classe: "dialogo-botoes" }, h("button", { classe: "botao principal" }, "Aplicar"))));
 
-export function abaCombate(refazer) {
+function chamar(k) {
+  const dentro = new Set(k.participantes.map((p) => p.personagem));
+  abrirBestiario("Chamar para a luta", { escolher: (id) => lutar("incluir", { criatura: id, n: 1 }),
+    gente: todos("personagem").filter((p) => !dentro.has(p.id)).map((p) => ({ chave: "g" + p.id, nome: p.nome, cor: p.cor, retrato: p.retrato, foto: p.foto, nota: p.dono || "sem jogador", escolher: () => lutar("incluir_personagem", { personagem: p.id }) })) });
+}
+
+/** O painel ao lado do mapa. */
+export function painelLuta(refazer) {
   const k = doc("combate", 0);
-  if (!k) return montar(refazer);
-  const faltam = k.participantes.filter((p) => p.iniciativa == null), dentro = new Set(k.participantes.map((p) => p.personagem));
+  if (!k) { vezVista = null; return montar(refazer); }
+  const ativo = k.rodada > 0 && k.participantes.find((p) => p.id === k.vez), faltam = k.participantes.filter((p) => p.iniciativa == null);
+  const inimigos = k.participantes.filter((p) => p.personagem == null && p.ficha.lado === "Inimigo"), venceram = k.rodada > 0 && inimigos.length > 0 && inimigos.every(caiu);
+  if (ativo && ativo.id !== vezVista) {
+    [vezVista, aberta] = [ativo.id, null];
+    requestAnimationFrame(() => document.querySelector(".lutador.ativo")?.scrollIntoView({ block: "nearest" }));
+  }
   return [
-    h("header", { classe: "secao" }, h("h2", null, k.nome, h("small", null, k.rodada ? ` rodada ${k.rodada}` : " iniciativa")),
-      k.rodada === 0 ? [botao("Rolar pelos inimigos", () => lutar("rolar_inimigos")), botao(faltam.length ? `Começar (faltam ${faltam.length})` : "Começar", () => lutar("comecar"), { classe: "principal" })] : botao("Próximo turno", () => lutar("proximo"), { classe: "principal" }),
-      escolha("", [["", "Chamar mais alguém…"], ...todos("personagem").filter((p) => !dentro.has(p.id)).map((p) => ["p" + p.id, p.nome]), ...todos("criatura").map((c) => ["c" + c.id, c.nome])], (v) => { if (v) lutar(...(v[0] === "p" ? ["incluir_personagem", { personagem: +v.slice(1) }] : ["incluir", { criatura: +v.slice(1), n: 1 }])); refazer(); }, { "aria-label": "Chamar mais alguém" }),
-      botao("Encerrar", () => encerrar(k), { classe: "perigo" })),
-    k.rodada === 0 && h("p", { classe: "dica" }, "Os jogadores já receberam o pedido de iniciativa. Você também pode digitar os números aqui."),
-    h("ol", { classe: "lutadores" }, k.participantes.map((p) => linha(k, p))),
-    !k.participantes.length && vazio("Ninguém na luta ainda."),
+    h("header", { classe: "luta-topo", chave: "topo" }, h("div", null, h("small", null, venceram ? "Vitória" : k.rodada ? `Rodada ${k.rodada}${ativo ? ", vez de" : ""}` : k.nome), h("b", null, venceram ? "Todos os inimigos caíram" : ativo ? nomeDe(ativo) : k.rodada ? k.nome : "Iniciativa")),
+      k.rodada > 0 && (venceram ? botao("Encerrar a luta", () => encerrar(k), { classe: "principal" }) : botao("Próximo turno", () => lutar("proximo"), { classe: "principal" }))),
+    k.rodada === 0 && (faltam.length ? h("div", { classe: "secoes" }, h("p", { classe: "dica" }, `Esperando a iniciativa de ${faltam.map(nomeDe).join(", ")}. A luta começa sozinha.`), botao("Rolar por quem falta", () => lutar("rolar_inimigos", { todos: true }), { classe: "principal" }))
+      : botao("Começar", () => lutar("comecar"), { classe: "principal" })),
+    h("ol", { classe: "lutadores" }, k.participantes.map((p) => linha(k, p, refazer))),
+    h("div", { classe: "linha" }, botao("Chamar mais alguém", () => chamar(k)), !venceram && botao("Encerrar a luta", () => encerrar(k), { classe: "perigo" })),
   ];
 }
 
-/** A faixa que acompanha o mestre em qualquer aba. */
+/** A faixa que acompanha o mestre nas outras abas. */
 export function faixaDoMestre(abrir) {
   const k = doc("combate", 0);
   if (!k) return null;
-  return h("section", { classe: "turnos" }, h("button", { type: "button", classe: "rodada", onclick: abrir }, h("small", null, k.rodada ? "Rodada" : "Iniciativa"), h("b", null, k.rodada || "…")),
+  return h("section", { classe: "turnos" }, h("button", { type: "button", classe: "rodada", onclick: () => abrir() }, h("small", null, k.rodada ? "Rodada" : "Iniciativa"), h("b", null, k.rodada || "…")),
     h("ol", null, k.participantes.map((p) => {
-      const x = p.personagem != null ? doc("personagem", p.personagem) || {} : null, max = x ? pvMax(x) : p.ficha.pv || 0, pv = x ? pvDe(x) : Math.max(0, max - p.ferimento);
-      return h("li", { chave: "t" + p.id, classe: [k.rodada && k.vez === p.id && "ativo", (x ? x.falhas >= 3 : max > 0 && pv === 0) && "caido", !x && p.ficha.lado === "Inimigo" && "inimigo", p.oculto && "oculto"].filter(Boolean).join(" ") },
-        h("button", { type: "button", onclick: abrir, title: nomeDe(p) }, rosto(rostoDe(x || p.ficha), nomeDe(p), x?.cor || (p.ficha?.lado === "Inimigo" ? "#f87171" : "")), h("span", null, nomeDe(p), max > 0 ? barraVida(pv / max) : null, k.rodada === 0 && h("small", null, p.iniciativa ?? "falta"))));
+      const x = fichaDe(p), { pv, max } = vidaDe(p);
+      return h("li", { chave: "t" + p.id, classe: [k.rodada && k.vez === p.id && "ativo", caiu(p) && "caido", !x && p.ficha.lado === "Inimigo" && "inimigo", p.oculto && "oculto"].filter(Boolean).join(" ") },
+        h("button", { type: "button", onclick: () => { aberta = p.id; abrir(); }, title: nomeDe(p) }, rosto(rostoDe(x || p.ficha), nomeDe(p), x?.cor || (p.ficha?.lado === "Inimigo" ? "#f87171" : "")), h("span", null, nomeDe(p), max > 0 ? barraVida(pv / max) : null, k.rodada === 0 && h("small", null, p.iniciativa ?? "falta"))));
     })),
-    k.rodada > 0 ? botao("Próximo", () => lutar("proximo"), { classe: "principal" }) : botao("Conduzir", abrir, { classe: "principal" }));
+    k.rodada > 0 ? botao("Próximo turno", () => lutar("proximo"), { classe: "principal" }) : botao("Abrir a luta", () => abrir(), { classe: "principal" }));
 }

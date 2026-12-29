@@ -9,6 +9,16 @@
    ---------------------------------------------------------- */
 const PORTAIS = [
   {
+    nome: "Mesas de RPG",
+    custo: 3,
+    tipo: "Jogue online",
+    icone: "mesas",
+    texto: "Jogue com seu grupo: mapa, ficha, dados e voz.",
+    poder: "20/20",
+    cores: ["#6d28d9", "#1e1b4b", "#f3d58a"],
+    link: "/mesa/",
+  },
+  {
     nome: "Comunidade",
     custo: 2,
     tipo: "Conversa e grupos",
@@ -83,6 +93,7 @@ const SINAIS = [
 
 /* Ícones das cartas (SVG em linha, traço em currentColor) */
 const ICONES = {
+  mesas: '<path d="M32 5l23 13.500v27L32 59 9 45.500v-27z"/><path d="M32 17l14 24H18z"/><path d="M32 5v12M9 18.500L32 17l23 1.500M9 45.500L18 41 9 18.500M55 45.500L46 41l9-22.500M32 59L18 41M32 59l14-18"/>',
   taverna: '<path d="M14 18h26v30a6 6 0 0 1-6 6H20a6 6 0 0 1-6-6z"/><path d="M40 24h5a6 6 0 0 1 0 12h-5"/><path d="M14 18c0-5 4-8 8-7 2-4 9-4 11 0 4-1 8 2 7 7"/><path d="M21 28v18M27 28v18M33 28v18"/>',
   eventos: '<path d="M32 6v52"/><path d="M32 10c10-4 16 4 26 0v20c-10 4-16-4-26 0z"/><circle cx="16" cy="20" r="8"/><path d="M13 14a8 8 0 0 0 9 11"/><path d="M8 58h48"/>',
   videos: '<ellipse cx="32" cy="28" rx="20" ry="22"/><ellipse cx="32" cy="28" rx="14" ry="16"/><path d="M28 21l10 7-10 7z" fill="currentColor"/><path d="M22 50l-4 8h28l-4-8"/>',
@@ -249,71 +260,6 @@ const observador = new IntersectionObserver((entradas) => {
   });
 }, { threshold: 0.15 });
 document.querySelectorAll(".revelar, .carta-casca").forEach((el) => observador.observe(el));
-
-/* ---------- O Mímico: vida própria ---------- */
-const bau = document.querySelector(".bau");
-const mira = bau.querySelector(".mira");
-const olho = bau.querySelector(".olho ellipse");
-bau.setAttribute("tabindex", "0");
-
-const DURACAO = { pulo: 750, mordida: 700, lamber: 1600, desconfiado: 1600 };
-let emAcao = false;
-
-function agir(acao) {
-  if (reduzirMovimento || emAcao) return;
-  emAcao = true;
-  bau.classList.add(acao);
-  setTimeout(() => { bau.classList.remove(acao); emAcao = false; }, DURACAO[acao]);
-}
-
-// clique, toque ou Enter: ele morde
-const morder = () => agir("mordida");
-bau.addEventListener("click", morder);
-bau.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); morder(); } });
-
-// olho segue o cursor
-let ultimoMovimento = 0;
-function mirar(x, y) { mira.style.transform = `translate(${x}px, ${y}px)`; }
-if (!reduzirMovimento) {
-  window.addEventListener("pointermove", (e) => {
-    const r = olho.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2);
-    const dy = e.clientY - (r.top + r.height / 2);
-    const dist = Math.hypot(dx, dy) || 1;
-    const forca = Math.min(1, dist / 250);
-    mirar((dx / dist) * 9 * forca, (dy / dist) * 3 * forca);
-    ultimoMovimento = Date.now();
-  });
-}
-
-// rotina: de tempos em tempos ele faz alguma coisa sozinho
-const rotina = [
-  ["pulo", 3], ["mordida", 2], ["lamber", 2], ["desconfiado", 1], ["olhar", 2],
-];
-function sortear() {
-  const total = rotina.reduce((s, [, peso]) => s + peso, 0);
-  let n = Math.random() * total;
-  return rotina.find(([, peso]) => (n -= peso) < 0)[0];
-}
-function olharEmVolta() {
-  if (Date.now() - ultimoMovimento < 2000) return; // quem manda é o cursor
-  mirar(-9, 1);
-  setTimeout(() => mirar(9, 1), 600);
-  setTimeout(() => mirar(0, 0), 1200);
-}
-
-let bauVisivel = false;
-new IntersectionObserver(([e]) => { bauVisivel = e.isIntersecting; }).observe(bau);
-
-(function viver() {
-  setTimeout(() => {
-    if (bauVisivel && !bau.matches(":hover") && !document.hidden) {
-      const acao = sortear();
-      acao === "olhar" ? olharEmVolta() : agir(acao);
-    }
-    viver();
-  }, 2200 + Math.random() * 2800);
-})();
 
 /* ---------- Luz do cursor ---------- */
 if (ponteiroFino && !reduzirMovimento) {

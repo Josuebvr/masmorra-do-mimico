@@ -2,7 +2,7 @@
    No celular, uma coisa de cada vez, com a barra embaixo. */
 
 import { enviar, mesa, ouvir } from "./conexao.js";
-import { $, avisar, botao, botaoIcone, corDe, dialogo, h, icone, markdown, pintar, vazio } from "./base.js";
+import { avisar, botao, botaoIcone, corDe, dialogo, h, icone, markdown, pintar, vazio } from "./base.js";
 import { imagem, rosto } from "./arquivos.js";
 import { Mapa, emMetros } from "./mapa.js";
 import { barraVida, condicoes, ficha, marcasMorte } from "./ficha.js";
@@ -12,29 +12,56 @@ import { som, regular } from "./som.js";
 import { Particulas } from "./particulas.js";
 import { teia } from "./teia.js";
 import { comSinal } from "./niveis.js";
+import { atacar, atacarAlvo, golpeDe, golpesDaFicha, naLutaPorId, oQueRola } from "./alvo.js";
+import { criarPersonagem } from "./criar.js";
+import { criarMimico } from "/assets/mimico.js";
 
-let aba = "ficha", celular = "cena", escolhido = null;
+let aba = "ficha", celular = "cena", escolhido = null, mimico = null;
 
 export function telaJogador(raiz, sairDaMesa) {
   const V = mesa.visao;
   const topo = h("header", { classe: "topo" }), turnos = h("div", { classe: "turnos-caixa" }), palco = h("main", { classe: "palco", "aria-label": "Cena" });
-  const lado = h("aside", { classe: "lado", "aria-label": "Ficha e livros" }), conversa = h("aside", { classe: "conversa-lado", "aria-label": "Conversa e voz" }), barra = h("nav", { classe: "barra-baixo", "aria-label": "Telas" });
-  const corpo = h("div", { classe: "tela jogador" }, topo, turnos, lado, palco, conversa, barra);
+  const lado = h("aside", { classe: "lado", "aria-label": "Ficha e livros" }), conversa = h("aside", { classe: "conversa-lado", "aria-label": "Conversa e voz" }), vez = h("div", { classe: "vez-caixa" }), barra = h("nav", { classe: "barra-baixo", "aria-label": "Telas" });
+  const corpo = h("div", { classe: "tela jogador" }, topo, turnos, lado, palco, vez, conversa, barra);
   raiz.replaceChildren(corpo);
   const particulas = new Particulas();
+  mimico ??= criarMimico();
+  mimico._fixo = true; // ele se mexe sozinho; redesenhar a tela não toca nele
 
   const mapa = new Mapa({
     mover: (p, x, y) => enviar({ tipo: "mover", peca: p.id, x, y }),
     apontar: (x, y) => V.mapa && enviar({ tipo: "apontar", mapa: V.mapa.id, x, y }),
+    clicarPeca: tocarPeca,
   });
+  /** Meus personagens que estão na luta e de pé. O da vez vem primeiro. */
+  const lutando = () => (V.combate?.lista || []).filter((x) => x.meu && !x.caido).sort((a, b) => !!b.ativo - !!a.ativo).map((x) => (V.meus || []).find((p) => p.id === x.personagem)).filter(Boolean);
+  /** Na luta, tocar em alguém é escolher com que arma atacar, ou como curar. */
+  function tocarPeca(p) {
+    const alvo = !mesa.ver && !p.minha && V.combate?.rodada > 0 && p.alvo != null && naLutaPorId(p.alvo), quem = lutando();
+    if (alvo && quem.length) atacarAlvo(alvo, quem.map((x) => ({ nome: x.nome, personagem: x.id, golpes: golpesDaFicha(x.ficha) })), { aviso: !V.combate.minha_vez && "Ainda não é a sua vez. Um ataque agora conta como reação." });
+  }
+  /** No turno de quem olha: quanto andou, com que atacar e passar a vez, junto do mapa. */
+  function pintarVez() {
+    const k = V.combate, p = k?.minha_vez && !mesa.ver && lutando()[0];
+    pintar(vez, p && h("section", { classe: "vez", "aria-label": "Sua vez" },
+      h("div", { classe: "linha" }, h("div", { classe: "cresce" }, h("b", null, "Sua vez", (V.meus || []).length > 1 && `: ${p.nome}`), h("small", null, "Andou ", emMetros(k.andou || 0), k.limite != null && ` de ${emMetros(k.limite)}`)),
+        k.limite != null && botao(k.corridas ? "Correr mais" : "Correr", () => enviar({ tipo: "correr", vezes: k.corridas + 1 }), { title: "Usa a ação do turno e soma o deslocamento de novo", disabled: k.corridas >= 3 }),
+        k.corridas > 0 && botao("Não correr", () => enviar({ tipo: "correr", vezes: k.corridas - 1 })), botao("Passar a vez", () => enviar({ tipo: "passar_vez" }), { classe: "principal" })),
+      h("div", { classe: "vez-armas", role: "group", "aria-label": "Atacar" }, (p.ficha?.ataques || []).map(golpeDe).filter(Boolean).map((g) => h("button", { type: "button", onclick: () => atacar({ personagem: p.id, ...g }) }, h("b", null, g.nome), h("span", null, oQueRola(g).replace(" para acertar", "")))),
+        p.ficha?.magia?.lista?.length > 0 && h("button", { type: "button", onclick: () => { aba = "ficha"; celular = "lado"; pintarLado(); pintarBarra(); } }, h("b", null, "Magias"), h("span", null, "na ficha")))));
+  }
+  const criar = async () => {
+    const p = await criarPersonagem({ nivel: V.config?.nivel || 1 });
+    if (p && enviar({ tipo: "criar_personagem", ...p })) avisar(`Ficha pronta: ${p.nome}. Bom jogo!`);
+  };
   /** Quanto ainda dá para andar: a linha do arrasto fica vermelha quando passa. */
   const limitar = () => { const k = V.combate; mapa.sobra = k?.minha_vez && k.limite != null ? Math.max(0, k.limite - (k.andou || 0)) : null; mapa.desenhar(); };
-  const ferramentas = h("div", { classe: "ferramentas" });
+  const ferramentas = h("div", { classe: "ferramentas" }), ferramenta = (i, nome, title, onclick, extra = {}) => h("button", { type: "button", title, onclick, ...extra }, icone(i), h("span", null, nome));
   const pintarFerramentas = () => pintar(ferramentas,
-    [["mover", "mover", "Mover: arraste sua peça. Setas também andam."], ["regua", "regua", "Medir distância"], ["apontar", "alvo", "Apontar um lugar para todos"]].map(([f, i, t]) =>
-      botaoIcone(i, t, () => { mapa.usar(f); pintarFerramentas(); }, { "aria-pressed": String(mapa.ferramenta === f) })),
-    botaoIcone("todos", "Ver o mapa inteiro", () => mapa.enquadrar()),
-    botaoIcone("ficha", "Ir até minha peça", () => { const p = V.mapa?.pecas.find((x) => x.minha); if (p) mapa.focar(p.x, p.y, 0.4); else avisar("Sua peça não está neste mapa."); }));
+    [["mover", "mover", "Mover", "Arraste sua peça. Setas também andam."], ["regua", "regua", "Medir", "Medir distância"], ["apontar", "alvo", "Apontar", "Apontar um lugar para todos"]].map(([f, i, nome, t]) =>
+      ferramenta(i, nome, t, () => { mapa.usar(f); pintarFerramentas(); }, { "aria-pressed": String(mapa.ferramenta === f) })),
+    ferramenta("todos", "Inteiro", "Ver o mapa inteiro", () => mapa.enquadrar()),
+    ferramenta("ficha", "Eu", "Ir até minha peça", () => { const p = V.mapa?.pecas.find((x) => x.minha); if (p) mapa.focar(p.x, p.y, 0.4); else avisar("Sua peça não está neste mapa."); }));
 
   const pintarTopo = () => pintar(topo,
     botaoIcone("casa", "Minhas mesas", sairDaMesa),
@@ -49,9 +76,9 @@ export function telaJogador(raiz, sairDaMesa) {
       veMapa ? [mapa.el, ferramentas, V.mapa.arquivo == null && h("p", { classe: "espera" }, "O mestre está preparando o mapa…")]
         : p.modo === "imagem" && p.arquivo != null ? h("div", { classe: "cena-imagem", chave: "i" + p.arquivo }, imagem(p.arquivo, p.titulo || "Cena"))
         : p.modo === "texto" ? h("div", { classe: "cena-texto pergaminho", chave: "t" }, markdown(p.texto || ""))
-        : h("div", { classe: "cena-vazia", chave: "v" }, h("img", { src: "/assets/favicon.svg", alt: "", width: 84 }), h("p", null, mesa.online.has(mesa.dono) ? "O mestre ainda não mostrou nada." : "Esperando o mestre chegar.")),
+        : h("div", { classe: "cena-vazia", chave: "v" }, mimico, h("p", null, mesa.online.has(mesa.dono) ? "O mestre ainda não mostrou nada." : "Esperando o mestre chegar.")),
       particulas.el,
-      p.titulo && p.modo !== "nada" && h("div", { classe: "cena-titulo", chave: "titulo" + p.titulo + p.vez }, p.titulo));
+      p.titulo && p.modo !== "nada" && h("div", { classe: "cena-titulo" + (p.modo === "texto" ? "" : " some"), chave: "titulo" + p.titulo + p.vez }, p.titulo));
     particulas.usar(p.modo === "nada" ? "nenhuma" : p.particulas);
     if (veMapa) mapa.desenhar();
   }
@@ -66,6 +93,7 @@ export function telaJogador(raiz, sairDaMesa) {
     const meus = V.meus || [], p = meus.find((x) => x.id === escolhido) || meus[0];
     const paginas = {
       ficha: () => p ? [meus.length > 1 && h("div", { classe: "segmentos" }, meus.map((x) => h("button", { type: "button", "aria-pressed": String(x === p), onclick: () => { escolhido = x.id; pintarLado(); } }, x.nome))), ficha(p, pintarLado)]
+        : V.config?.criar_personagem && !mesa.ver ? vazio("Você ainda não tem personagem. São quatro passos, e tudo já vem sugerido.", botao("Criar meu personagem", criar, { classe: "principal" }))
         : vazio("Você ainda não tem personagem. O mestre cria a ficha e entrega para você."),
       grupo: () => (V.grupo || []).map((c) => h("article", { classe: "companheiro", chave: "g" + c.id }, rosto(c.mini, c.nome, c.cor),
         h("div", null, h("b", null, c.nome), h("small", null, `${c.dono || "sem jogador"} · nível ${c.nivel}`), barraVida(c.vida / 100), condicoes(c.condicoes), c.morte && marcasMorte(c.morte)))),
@@ -79,11 +107,12 @@ export function telaJogador(raiz, sairDaMesa) {
     corpo.dataset.celular = celular;
     if (celular === "conversa") naoLidas.n = 0;
     pintar(barra, [["cena", "mapa", "Cena"], ["lado", "ficha", "Ficha"], ["conversa", "conversa", "Conversa"]].map(([k, i, t]) =>
-      h("button", { type: "button", "aria-pressed": String(celular === k), onclick: () => { celular = k; pintarBarra(); if (k === "cena") mapa.desenhar(); } }, icone(i), t, k === "conversa" && naoLidas.n > 0 && h("b", { classe: "contagem" }, naoLidas.n))));
+      h("button", { type: "button", "aria-pressed": String(celular === k), onclick: () => { celular = k; pintarBarra(); if (k === "cena") mapa.desenhar(); if (k === "lado") pintarLado(); } }, icone(i), t, k === "conversa" && naoLidas.n > 0 && h("b", { classe: "contagem" }, naoLidas.n))));
   };
   corpo.addEventListener("naolida", pintarBarra);
 
-  const tudo = () => { pintarTopo(); pintarPalco(); pintarTurnos(); pintarLado(); pintarBarra(); pintarFerramentas(); };
+  const tudo = () => { pintarTopo(); pintarPalco(); pintarTurnos(); pintarVez(); pintarLado(); pintarBarra(); pintarFerramentas(); };
+  const digitando = () => !!document.querySelector("dialog[open]") || (/^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName) && !!document.activeElement.value);
   let jaEraVez = false;
   const ganhos = new Map((V.meus || []).map((p) => [p.id, p.ganho?.quando]));
   const contarGanhos = () => (V.meus || []).forEach((p) => {
@@ -94,12 +123,12 @@ export function telaJogador(raiz, sairDaMesa) {
   const fins = [
     ouvir("visao", (t) => {
       if (t.has("palco") || t.has("mapa")) pintarPalco();
-      if (t.has("combate") || t.has("meus")) pintarTurnos();
+      if (t.has("combate") || t.has("meus")) { pintarTurnos(); pintarVez(); }
       if (t.has("combate")) limitar();
       if (t.has("meus")) contarGanhos();
-      if (["meus", "grupo", "biblioteca", "historia"].some((x) => t.has(x))) pintarLado();
+      if (["meus", "grupo", "biblioteca", "historia", "config", "combate"].some((x) => t.has(x))) pintarLado();
       const vez = !!V.combate?.minha_vez;
-      if (vez && !jaEraVez && !mesa.ver) { avisar("É a sua vez!", 5000); navigator.vibrate?.(200); }
+      if (vez && !jaEraVez && !mesa.ver) { avisar("É a sua vez!", 5000); navigator.vibrate?.(200); if (!digitando()) { celular = "cena"; pintarBarra(); mapa.desenhar(); } }
       jaEraVez = vez;
     }),
     ouvir("presenca", () => { pintarTopo(); pintarPalco(); }),
@@ -130,10 +159,7 @@ function faixaDeTurnos(k, meus, focar) {
     h("span", { classe: "rodada" }, h("small", null, "Rodada"), h("b", null, k.rodada)),
     h("ol", null, k.lista.map((p) => h("li", { chave: "t" + p.id + (p.personagem || ""), classe: [p.ativo && "ativo", p.caido && "caido", p.lado === "Inimigo" && "inimigo"].filter(Boolean).join(" "), "aria-current": p.ativo ? "step" : null },
       h("button", { type: "button", onclick: () => p.personagem && focar(p.personagem), title: [p.nome, ...(p.condicoes || [])].join(" · ") }, rosto(p.mini, p.nome, p.cor || (p.lado === "Inimigo" ? "#f87171" : "")),
-        h("span", null, p.nome, p.ferido && h("small", null, "Ferido"), p.vida != null && barraVida(p.vida / 100)))))),
-    k.minha_vez && !mesa.ver && h("div", { classe: "vez-acoes" }, h("span", null, "Andou ", h("b", null, emMetros(k.andou || 0)), k.limite != null && ` de ${emMetros(k.limite)}`),
-      k.limite != null && botao(k.corridas ? "Correr mais" : "Correr", () => enviar({ tipo: "correr", vezes: k.corridas + 1 }), { title: "Usa a ação do turno e soma o deslocamento de novo", disabled: k.corridas >= 3 }),
-      k.corridas > 0 && botao("Não correr", () => enviar({ tipo: "correr", vezes: k.corridas - 1 })), botao("Passar a vez", () => enviar({ tipo: "passar_vez" }), { classe: "principal" })));
+        h("span", null, p.nome, p.ferido && h("small", null, "Ferido"), p.vida != null && barraVida(p.vida / 100)))))));
 }
 
 export function historia(H) {

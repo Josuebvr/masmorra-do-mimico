@@ -4,9 +4,10 @@ import { doc, gravar, todos } from "./conexao.js";
 import { avisar, botao, botaoIcone, campo, h, icone, markdown, vazio } from "./base.js";
 import { comPalco, mostrarImagem, mostrarMapa } from "./palco.js";
 import { porAmbientes, tocarClima, tocarEfeito } from "./mestre-som.js";
-import { iniciarEncontro } from "./mestre-combate.js";
+import { ajustarEncontro, comecarEncontro } from "./mestre-combate.js";
 import { editarDoc } from "./form.js";
 import { anotar } from "./mestre-diario.js";
+import { guia } from "./guia.js";
 
 let aberta = null;
 const nada = [["", "Nenhum"]];
@@ -32,16 +33,17 @@ export async function comecarCena(id) {
 export function abaCenas(refazer, irPara) {
   const lista = todos("cena", (a, b) => (a.ato || 0) - (b.ato || 0) || (a.ordem || 0) - (b.ordem || 0)), ativa = doc("palco", 0)?.cena;
   const c = lista.find((x) => x.id === aberta) || lista.find((x) => x.id === ativa) || lista[0];
-  if (!c) return vazio("Uma cena junta imagem, música, ambientes e notas. Um clique leva a mesa inteira para ela.", h("div", { classe: "pilha linha" }, botao("Criar cena", () => editarCena(null), { classe: "principal" }), botao("Importar a campanha", () => irPara("ajustes"))));
+  const passos = guia(refazer, irPara);
+  if (!c) return [passos, vazio("Uma cena junta imagem, música, ambientes e notas. Um clique leva a mesa inteira para ela.", h("div", { classe: "pilha linha" }, botao("Criar cena", () => editarCena(null), { classe: passos ? "" : "principal" }), botao("Importar a campanha", () => irPara("ajustes"))))];
   const i = lista.indexOf(c), img = doc("imagem", c.imagem), encontros = todos("encontro").filter((e) => e.cena === c.id);
-  return h("div", { classe: "duas leitura" },
+  return [passos, h("div", { classe: "duas leitura", chave: "cenas" },
     h("section", null, botao("Nova cena", () => editarCena(null)),
       [...Map.groupBy(lista, (x) => x.ato || 0)].map(([ato, v]) => [h("h3", null, ato ? `Ato ${ato}` : "Prólogo"), h("ul", { classe: "estante" }, v.map((x) => h("li", { chave: "c" + x.id }, h("button", { type: "button", "aria-current": x === c ? "true" : null, onclick: () => { aberta = x.id; refazer(); } }, icone(x.id === ativa ? "play" : "cena"), h("span", null, x.nome)))))])),
     h("section", { classe: "caixa", chave: "v" + c.id }, h("div", { classe: "linha" }, h("h2", { classe: "cresce" }, c.nome), botaoIcone("engrenagem", "Editar cena", () => editarCena(c.id))),
       h("div", { classe: "linha" }, botao(c.id === ativa ? "Começar de novo" : "Começar esta cena", () => comecarCena(c.id), { classe: "principal" }), lista[i + 1] && botao(`Próxima: ${lista[i + 1].nome}`, () => { aberta = lista[i + 1].id; refazer(); }),
         img?.tipo === "Mapa" && botao("Abrir o mapa", () => irPara("mapa", c.imagem))),
       h("p", { classe: "dica" }, [img && `Imagem: ${img.nome}`, c.clima != null && `Música: ${doc("clima", c.clima)?.nome || "?"}`, (c.ambientes || []).length > 0 && `Ambientes: ${c.ambientes.map(([a]) => doc("ambiente", a)?.nome).filter(Boolean).join(", ")}`].filter(Boolean).join(" · ") || "Sem imagem nem música."),
-      encontros.map((e) => botao(`Preparar combate: ${e.nome}`, () => { iniciarEncontro(e.id); irPara("combate"); })),
+      encontros.map((e) => h("div", { classe: "linha", chave: "e" + e.id }, botao(`Começar a luta: ${e.nome}`, () => comecarEncontro(e.id, irPara), { classe: "ouro" }), botaoIcone("engrenagem", `Ajustar ${e.nome} antes`, () => ajustarEncontro(e.id, irPara)))),
       h("div", { classe: "pergaminho" }, markdown(c.notas || "*Sem notas.*")),
-      campo("Anotar no diário", h("input", { placeholder: "O que o grupo fez aqui? Enter guarda.", onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { anotar(e.target.value.trim()); e.target.value = ""; avisar("Anotado no diário."); } } }))));
+      campo("Anotar no diário", h("input", { placeholder: "O que o grupo fez aqui? Enter guarda.", onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { anotar(e.target.value.trim()); e.target.value = ""; avisar("Anotado no diário."); } } }))))];
 }

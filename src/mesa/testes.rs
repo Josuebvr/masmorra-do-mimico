@@ -15,7 +15,7 @@ fn mesa() -> Nucleo {
         "ficha": { "pv": 20, "prof": 2, "dv": "3d8", "atributos": { "DES": 14, "CON": 12 }, "salvaguardas": ["CON"],
             "recursos": [["Fôlego", 2, "1 no curto, todos no longo"], ["Fúria", 3, "descanso longo"]], "artefato": { "nome": "Relíquia" } } }));
     g("personagem", 2, json!({ "nome": "Dario", "dono": "caio", "ficha": { "pv": 10 } }));
-    g("criatura", 5, json!({ "nome": "Goblin espião", "nome_publico": "Goblin", "lado": "Inimigo", "pv": 7, "ca": 13, "iniciativa": 0, "notas": "foge" }));
+    g("criatura", 5, json!({ "nome": "Goblin espião", "retrato": 31, "nome_publico": "Goblin", "lado": "Inimigo", "pv": 7, "ca": 13, "iniciativa": 0, "notas": "foge" }));
     g("imagem", 30, json!({ "nome": "Bruna", "tipo": "Retrato", "arquivo": 300, "mini": 301 }));
     g("imagem", 31, json!({ "nome": "Carta", "tipo": "Documento", "arquivo": 310 }));
     g("imagem", 40, json!({ "nome": "Cripta", "tipo": "Mapa", "arquivo": 400, "publica": 401, "largura": 1000, "altura": 1000,
@@ -30,10 +30,13 @@ fn mesa() -> Nucleo {
     n.colher();
     n
 }
+fn montar(personagens: Vec<Id>, criaturas: Vec<(Id, u32)>) -> AcaoCombate {
+    AcaoCombate::Montar { nome: "Cripta".into(), encontro: None, personagens, criaturas, sozinho: false, arena: None, clima: None }
+}
 fn lutando() -> Nucleo {
     let mut n = mesa();
-    let montar = AcaoCombate::Montar { nome: "Cripta".into(), encontro: None, personagens: vec![1, 2], criaturas: vec![(5, 2)] };
-    n.lutar(montar, &mut seis, 0).unwrap();
+    let acao = montar(vec![1, 2], vec![(5, 2)]);
+    n.lutar(acao, &mut seis, 0).unwrap();
     for (id, valor) in [(1, 18), (2, 12), (3, 15), (4, 3)] {
         n.lutar(AcaoCombate::Iniciativa { id, valor: Some(valor) }, &mut seis, 0).unwrap();
     }
@@ -198,17 +201,18 @@ fn encerrar_guarda_no_diario_e_solta_as_pecas() {
     let mut n = lutando();
     n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "nome": "Goblin espião 1", "x": 0.2, "y": 0.2, "revelada": true }))).unwrap();
     n.lutar(AcaoCombate::Dano { id: 3, n: 50, critico: false }, &mut seis, 0).unwrap();
-    n.lutar(AcaoCombate::Encerrar { xp: None }, &mut seis, 1234).unwrap();
+    n.lutar(AcaoCombate::Encerrar { xp: None, limpar: false }, &mut seis, 1234).unwrap();
     assert!(n.combate().is_none());
     assert!(texto(n.doc("nota", 1234).unwrap(), "texto").contains("Derrotados: Goblin espião 1"));
     assert_eq!(n.doc("peca", 52).unwrap()["nome"], "Goblin 1", "fica só o nome que os jogadores conheciam");
+    assert_eq!((&n.doc("peca", 52).unwrap()["retrato"], &n.doc("peca", 52).unwrap()["lado"]), (&json!(31), &json!("Inimigo")), "a peça continua com o rosto e a cor");
 }
 
 #[test]
 fn iniciativa_do_jogador_so_antes_da_luta() {
     let mut n = mesa();
-    let montar = AcaoCombate::Montar { nome: "x".into(), encontro: None, personagens: vec![1], criaturas: vec![] };
-    n.lutar(montar, &mut seis, 0).unwrap();
+    let acao = montar(vec![1], vec![]);
+    n.lutar(acao, &mut seis, 0).unwrap();
     assert_eq!(n.visao("ana")["combate"]["falta_iniciativa"], json!([1]));
     n.agir(Papel::Jogador("ana"), 1, AcaoPersonagem::Iniciativa { modo: Modo::Normal }, &mut seis).unwrap();
     assert_eq!(n.combate().unwrap().participantes[0].iniciativa, Some(8));
@@ -297,7 +301,7 @@ fn subir_de_nivel_precisa_de_xp_e_mexe_na_ficha() {
 fn fim_do_combate_da_o_xp_e_anota() {
     let mut n = lutando();
     let xp = Some(premio(vec![(1, 50), (2, 50)]));
-    n.lutar(AcaoCombate::Encerrar { xp }, &mut seis, 1234).unwrap();
+    n.lutar(AcaoCombate::Encerrar { xp, limpar: false }, &mut seis, 1234).unwrap();
     assert_eq!((p(&n, 1)["xp"].clone(), p(&n, 2)["xp"].clone()), (json!(50), json!(50)));
     assert!(n.combate().is_none() && texto(n.doc("nota", 1234).unwrap(), "texto").ends_with("XP: Bruna +50, Dario +50."));
     // O navegador antigo encerra sem falar de XP.
@@ -350,7 +354,7 @@ fn ataque_respeita_quem_pode_e_quem_se_ve() {
     let ana = Papel::Jogador("ana");
     assert_eq!(n.atacar(ana, ataque(Some(2), None, 3), &mut seis).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(n.atacar(ana, ataque(None, Some(3), 4), &mut seis).unwrap_err(), SEM_PERMISSAO);
-    assert_eq!(n.atacar(ana, Ataque { alvos: vec![], ..ataque(Some(1), None, 3) }, &mut seis).unwrap_err(), "pedido_invalido");
+    assert_eq!(n.atacar(ana, Ataque { alvos: vec![], ..ataque(Some(2), None, 3) }, &mut seis).unwrap_err(), SEM_PERMISSAO);
     n.lutar(AcaoCombate::Oculto { id: 3 }, &mut seis, 0).unwrap();
     assert_eq!(n.atacar(ana, ataque(Some(1), None, 3), &mut seis).unwrap_err(), INEXISTENTE);
     // O mestre ataca com o oculto, e a rolagem fica só com ele.
@@ -388,4 +392,95 @@ fn cada_um_anda_so_o_deslocamento() {
     n.mover(Papel::Mestre, 52, 0.95, 0.95).unwrap();
     let m = |t: &str| metros_da_ficha(&json!(t));
     assert_eq!((m("10,5 m, voo 18 m"), m("30 pés"), m("0 m"), m(""), metros_da_ficha(&json!(null))), (10.5, 9.0, 0.0, 9.0, 9.0));
+}
+
+#[test]
+fn luta_comeca_sozinha_e_poe_todos_no_mapa() {
+    let mut n = mesa();
+    n.gravar("personagem", 2, mapa_de(json!({ "dono": null }))).unwrap();
+    // Uma peça que o mestre já tinha preparado para o goblin é aproveitada.
+    n.gravar("peca", 53, mapa_de(json!({ "mapa": 40, "nome": "Goblin 2", "lado": "Inimigo", "x": 0.75, "y": 0.75, "casas": 1, "revelada": false }))).unwrap();
+    n.gravar("som", 0, mapa_de(json!({ "musica": { "nome": "Calma", "clima": 8 } }))).unwrap();
+    let arena = Some(Arena { mapa: 40, grupo: [0.25, 0.5], inimigos: [0.75, 0.5] });
+    let AcaoCombate::Montar { nome, encontro, personagens, criaturas, .. } = montar(vec![1, 2], vec![(5, 3)]) else { unreachable!() };
+    n.lutar(AcaoCombate::Montar { nome, encontro, personagens, criaturas, sozinho: true, arena, clima: Some(9) }, &mut seis, 0).unwrap();
+    n.mudar("som", 0, |s| s["musica"] = json!({ "nome": "Tambores", "clima": 9 }));
+    // Só falta quem tem jogador.
+    let k = n.combate().unwrap();
+    assert_eq!(k.participantes.iter().map(|p| p.iniciativa.is_some()).collect::<Vec<_>>(), [false, true, true, true, true]);
+    assert_eq!(k.rodada, 0);
+    let do_mapa: Vec<Value> = n.todos("peca").filter(|(_, p)| p["mapa"] == 40).map(|(_, p)| p.clone()).collect();
+    for id in 3..=5 {
+        assert_eq!(do_mapa.iter().filter(|p| p["participante"] == id).count(), 1);
+    }
+    assert_eq!((do_mapa.iter().filter(|p| p["personagem"] == 1).count(), do_mapa.iter().filter(|p| p["personagem"] == 2).count()), (1, 1));
+    assert_eq!((n.doc("peca", 53).unwrap()["participante"].clone(), n.doc("peca", 53).unwrap()["revelada"].clone()), (json!(3), json!(true)));
+    for (i, a) in do_mapa.iter().enumerate() {
+        assert!(do_mapa[i + 1..].iter().all(|b| (numero(a, "x") - numero(b, "x")).abs() > 0.09 || (numero(a, "y") - numero(b, "y")).abs() > 0.09), "duas peças na mesma casa");
+    }
+    // A última iniciativa abre a rodada 1.
+    n.agir(Papel::Jogador("ana"), 1, AcaoPersonagem::Iniciativa { modo: Modo::Normal }, &mut seis).unwrap();
+    assert_eq!(n.combate().unwrap().rodada, 1);
+    // Quem chega depois já entra na ordem.
+    n.lutar(AcaoCombate::Incluir { criatura: 5, n: 1 }, &mut seis, 0).unwrap();
+    assert!(n.combate().unwrap().participantes.iter().all(|p| p.iniciativa.is_some()));
+    assert_eq!(n.todos("peca").filter(|(_, p)| !p["participante"].is_null()).count(), 4);
+    // No fim, o derrotado sai do mapa, os outros ficam e a música de antes volta.
+    n.lutar(AcaoCombate::Dano { id: 3, n: 50, critico: false }, &mut seis, 0).unwrap();
+    n.lutar(AcaoCombate::Encerrar { xp: None, limpar: true }, &mut seis, 77).unwrap();
+    assert!(n.doc("peca", 53).is_none());
+    assert_eq!(n.todos("peca").filter(|(_, p)| p["criatura"] == 5).count(), 3);
+    assert_eq!((n.doc("som", 0).unwrap()["musica"]["nome"].clone(), n.doc("som", 0).unwrap()["musica"]["inicio"].clone()), (json!("Calma"), json!(77)));
+}
+
+#[test]
+fn mestre_pode_rolar_por_quem_demora() {
+    let mut n = mesa();
+    n.lutar(montar(vec![1, 2], vec![(5, 1)]), &mut seis, 0).unwrap();
+    n.lutar(AcaoCombate::RolarInimigos { todos: false }, &mut seis, 0).unwrap();
+    assert_eq!(n.combate().unwrap().participantes.iter().filter(|p| p.iniciativa.is_none()).count(), 2);
+    n.lutar(AcaoCombate::RolarInimigos { todos: true }, &mut seis, 0).unwrap();
+    // DES 14 soma 2. Sem "sozinho", quem abre a rodada é o mestre.
+    let k = n.combate().unwrap();
+    assert_eq!((k.participantes.iter().find(|p| p.personagem == Some(1)).unwrap().iniciativa, k.rodada), (Some(8), 0));
+}
+
+#[test]
+fn jogador_cria_o_proprio_personagem() {
+    let mut n = mesa();
+    let novo = |nome: &str| NovoPersonagem { nome: nome.into(), epiteto: "a Breve".into(), cor: "#ff00aa".into(), ficha: json!({ "pv": 12, "ca": 15 }) };
+    assert_eq!(n.criar_personagem("ana", novo("Outra"), 5).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.visao("davi")["config"]["criar_personagem"], true);
+    assert_eq!(n.criar_personagem("davi", novo("  "), 5).unwrap_err(), "pedido_invalido");
+    n.gravar("config", 0, mapa_de(json!({ "nivel": 3, "criar_personagem": false }))).unwrap();
+    assert_eq!(n.criar_personagem("davi", novo("Lia"), 5).unwrap_err(), SEM_PERMISSAO);
+    n.gravar("config", 0, mapa_de(json!({ "criar_personagem": true }))).unwrap();
+    n.criar_personagem("davi", novo("Lia"), 5).unwrap();
+    let lia = p(&n, 5000);
+    assert_eq!((texto(lia, "dono"), texto(lia, "nome"), lia["nivel"].clone(), lia["ficha_aberta"].clone()), ("davi", "Lia", json!(3), json!(true)));
+    assert_eq!(n.criar_personagem("davi", novo("Mais uma"), 6).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.visao("davi")["meus"][0]["nome"], "Lia");
+    // Se ela morrer, dá para criar outra.
+    n.mudar("personagem", 5000, |p| p["falhas"] = 3.into());
+    assert!(n.pode_criar_personagem("davi"));
+}
+
+#[test]
+fn golpe_sem_alvo_rola_ataque_e_dano_juntos() {
+    let mut n = mesa();
+    let golpe = |bonus| Ataque { personagem: Some(1), nome: "Espada".into(), bonus, efeito: "1d6+1".into(), ..Default::default() };
+    let g = n.atacar(Papel::Jogador("ana"), golpe(Some(5)), &mut seis).unwrap();
+    assert_eq!(g.rolagens.iter().map(|r| r.1.total).collect::<Vec<_>>(), [11, 7]);
+    let g = n.atacar(Papel::Jogador("ana"), golpe(Some(5)), &mut |l| l).unwrap();
+    assert_eq!((g.rolagens[0].0.as_str(), g.rolagens[1].1.total), ("Espada: crítico!", 13));
+    assert_eq!(n.atacar(Papel::Jogador("caio"), golpe(None), &mut seis).unwrap_err(), SEM_PERMISSAO);
+}
+
+#[test]
+fn peca_diz_quem_e_na_luta() {
+    let mut n = lutando();
+    n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "x": 0.15, "y": 0.15, "casas": 1, "revelada": true }))).unwrap();
+    let v = n.visao("ana");
+    let alvos: Vec<Value> = v["mapa"]["pecas"].as_array().unwrap().iter().map(|p| p["alvo"].clone()).collect();
+    assert!(alvos.contains(&json!(3)) && alvos.contains(&json!(1)), "{alvos:?}");
 }

@@ -26,7 +26,7 @@ use worker::*;
 
 use crate::{interno, regras, seguranca};
 use dados::Modo;
-use nucleo::{AcaoCombate, AcaoPersonagem, AcaoXp, Ataque, Id, Nucleo, Papel};
+use nucleo::{AcaoCombate, AcaoPersonagem, AcaoXp, Ataque, Id, NovoPersonagem, Nucleo, Papel};
 
 const MENSAGENS_POR_PAGINA: i64 = 60;
 const PEDIDO_DO_JOGADOR: usize = 128 * 1024;
@@ -86,6 +86,7 @@ enum Pedido {
     PassarVez,
     Correr { vezes: u32 },
     Atacar(Ataque),
+    CriarPersonagem(NovoPersonagem),
     Gravar { docs: Vec<Gravacao> },
     Remover { docs: Vec<Alvo> },
     Combate { #[serde(flatten)] acao: AcaoCombate },
@@ -645,8 +646,16 @@ impl Mesa {
                 for (rotulo, r) in golpe.rolagens {
                     self.publicar_rolagem(eu, Some(golpe.como.clone()), &rotulo, r, golpe.secreto)?;
                 }
-                ws.send_with_str(json!({ "tipo": "aviso", "texto": golpe.resumo }).to_string())?;
+                if !golpe.resumo.is_empty() {
+                    ws.send_with_str(json!({ "tipo": "aviso", "texto": golpe.resumo }).to_string())?;
+                }
                 Ok(nucleo::Feito { avisos: golpe.avisos, rolagem: None })
+            }
+            Pedido::CriarPersonagem(novo) => {
+                if eu.mestre || !self.pode_falar(&eu.nome) {
+                    return Ok(Err("sem_permissao"));
+                }
+                self.nucleo.borrow_mut().criar_personagem(&eu.nome, novo, agora())
             }
             Pedido::Apontar { mapa, x, y } => {
                 self.anunciar(&json!({ "tipo": "apontar", "mapa": mapa, "x": x, "y": y, "nome": eu.nome }), |_| true);

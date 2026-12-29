@@ -48,7 +48,7 @@ function painelDar(st, repintar, depois) {
 }
 /** Abre de qualquer aba: do alto da tela, de uma mensagem ou de um acontecimento. */
 export function darXp({ so, motivo, origem } = {}) {
-  if (!todos("personagem").length) return avisar("Crie os personagens antes, na aba Gente.");
+  if (!todos("personagem").length) return avisar("Crie os personagens antes, em Gente.");
   const st = novaDoacao({ ...(motivo && { motivo }), origem });
   if (so) st.fora = new Set(todos("personagem").filter((p) => p.id !== so).map((p) => p.id));
   return dialogo("Dar XP", (fechar) => {
@@ -98,15 +98,18 @@ export function fecharCombate(k) {
     return { nome: p.ficha.nome, xp: p.ficha.xp || 0, n: 1, conta: caiu, por: p.derrubado_por ?? null, nota: caiu ? "" : saiu.has(p.id) ? "saiu da luta" : "ainda de pé" };
   });
   const st = { itens, fora: new Set(todos("personagem").filter((p) => !presentes.has(p.id)).map((p) => p.id)), ajudantes: k.participantes.filter((p) => p.personagem == null && p.ficha.lado === "Aliado").length };
-  return dialogo("Encerrar o combate", (fechar) => {
+  let limpar = true;
+  const caidos = itens.filter((x) => x.conta).length;
+  return dialogo("Encerrar a luta", (fechar) => {
     const caixa = h("div", { classe: "secoes" });
     const repintar = () => {
       const { partes, total } = dividir(st), ganha = total > 0 && partes.some(([, n]) => n > 0);
       pintar(caixa,
         itens.length > 0 && presentes.size > 0 && k.rodada > 0 && [h("p", null, "Marque quem foi vencido. Afugentar, capturar ou enganar também vale XP."), painelDivisao(st, repintar)],
-        h("p", { classe: "dica" }, "O resumo vai para o diário e as peças ficam no mapa."),
-        h("div", { classe: "dialogo-botoes" }, botao("Voltar", () => fechar()), botao(ganha ? "Encerrar sem XP" : "Encerrar", () => fechar({}), { classe: ganha ? "" : "principal" }),
-          ganha && botao("Encerrar e dar o XP", () => fechar({ xp: { partes, motivo: `Combate: ${k.nome}`, nota: itens.filter((x) => x.conta).map((x) => x.nome).join(", ") } }), { classe: "principal" })));
+        caidos > 0 && chave("Tirar do mapa as peças dos derrotados", limpar, (v) => { limpar = v; }),
+        h("p", { classe: "dica" }, "A música de antes volta, e o resumo vai para o diário."),
+        h("div", { classe: "dialogo-botoes" }, botao("Voltar", () => fechar()), botao(ganha ? "Encerrar sem XP" : "Encerrar", () => fechar({ limpar }), { classe: ganha ? "" : "principal" }),
+          ganha && botao("Encerrar e dar o XP", () => fechar({ limpar, xp: { partes, motivo: `Combate: ${k.nome}`, nota: itens.filter((x) => x.conta).map((x) => x.nome).join(", ") } }), { classe: "principal" })));
     };
     repintar();
     return caixa;
@@ -138,7 +141,7 @@ function calculadora(refazer) {
   };
   const criaturas = todos("criatura").filter((c) => c.lado !== "Aliado"), { partes, total } = dividir(conta);
   return h("section", { classe: "caixa" }, h("h2", null, "Calculadora"),
-    h("p", { classe: "dica" }, "Para lutas fora da aba Combate, ou para planejar. O XP dos vencidos é somado e dividido igual entre quem participou."),
+    h("p", { classe: "dica" }, "Para lutas que o site não conduziu, ou para planejar. O XP dos vencidos é somado e dividido igual entre quem participou."),
     h("div", { classe: "linha" }, h("input", { type: "number", classe: "curto", min: 1, max: 99, valor: quantos, "aria-label": "Quantidade", onchange: (e) => (quantos = Math.max(1, Math.trunc(+e.target.value) || 1)) }),
       escolha(nd, NDS.map((x) => [x, `ND ${x} (${mil(XP_POR_ND[x])} XP)`]), (x) => (nd = x), { "aria-label": "Nível de desafio" }), botao("Somar", () => por(`ND ${nd}`, XP_POR_ND[nd], quantos))),
     criaturas.length > 0 && escolha("", [["", "Somar uma criatura da campanha…"], ...criaturas.map((c) => [c.id, `${c.nome} (${mil(c.xp || 0)} XP)`])], (v) => { const c = doc("criatura", +v); if (c) por(c.nome, c.xp || 0, quantos); }, { "aria-label": "Criatura da campanha" }),
@@ -156,7 +159,7 @@ function historico(refazer) {
 }
 export function abaNivel(refazer) {
   const grupo = todos("personagem"), cfg = doc("config", 0) || {};
-  if (!grupo.length) return vazio("Crie os personagens na aba Gente. O XP e o nível de cada um aparecem aqui.");
+  if (!grupo.length) return vazio("Crie os personagens primeiro. O XP e o nível de cada um aparecem aqui.");
   doacao ??= novaDoacao();
   return [
     h("ul", { classe: "cartoes grade" }, grupo.map(cartao)),
