@@ -127,7 +127,8 @@ function trocarModo(novo) {
   $("#aba-criar").setAttribute("aria-selected", String(criarConta));
   $("#botao-entrada").textContent = criarConta ? "Criar conta" : "Entrar";
   $("#campo-senha").autocomplete = criarConta ? "new-password" : "current-password";
-  $("#entrada-dica").hidden = !criarConta;
+  $("#entrada-dica").hidden = $("#linha-email").hidden = !criarConta;
+  $("#abrir-pedir").hidden = criarConta;
   $("#entrada-erro").textContent = "";
 }
 
@@ -139,8 +140,13 @@ $("#form-entrada").addEventListener("submit", async (e) => {
   const nome = $("#campo-nome").value.trim();
   const senha = $("#campo-senha").value;
   const erro = $("#entrada-erro");
+  const email = $("#campo-email").value.trim();
   if (!nome || !senha) {
     erro.textContent = "Preencha o nome e a senha.";
+    return;
+  }
+  if (modo === "criar" && !email) {
+    erro.textContent = "Preencha o e-mail. É por ele que você recupera a senha.";
     return;
   }
   const botao = $("#botao-entrada");
@@ -150,7 +156,7 @@ $("#form-entrada").addEventListener("submit", async (e) => {
     const r = await fetch(modo === "criar" ? "/api/registrar" : "/api/entrar", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nome, senha }),
+      body: JSON.stringify(modo === "criar" ? { nome, senha, email } : { nome, senha }),
     });
     const dados = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -161,12 +167,103 @@ $("#form-entrada").addEventListener("submit", async (e) => {
     localStorage.setItem("mdm-token", dados.token);
     $("#campo-senha").value = "";
     mostrarApp();
+    if (modo === "criar") avisar(`Conta criada. ${dados.aviso || `Falta confirmar o e-mail: abra o link que mandamos para ${email}.`}`, 9000);
   } catch {
     erro.textContent = "Não consegui falar com o servidor. Verifique sua internet.";
   } finally {
     botao.disabled = false;
   }
 });
+
+/* ---------- Esqueci minha senha ----------
+   Os links trazem o código no endereço (/comunidade/#recuperar=CODIGO). Depois do #,
+   ele não é enviado ao servidor nem aparece nos registros de acesso. */
+
+let codigoDoLink = "";
+const TELAS_ENTRADA = { entrada: "Entre para conversar com a comunidade.", pedir: "Esqueceu a senha?", recuperar: "Escolha uma senha nova." };
+
+/** Troca o formulário do cartão de entrada: "entrada", "pedir" ou "recuperar". */
+function telaDoCartao(qual) {
+  for (const nome of Object.keys(TELAS_ENTRADA)) $(`#form-${nome}`).hidden = nome !== qual;
+  $("#abas-entrada").hidden = qual !== "entrada";
+  $(".entrada-sub").textContent = TELAS_ENTRADA[qual];
+  $("#pedir-erro").textContent = $("#recuperar-erro").textContent = "";
+  $("#form-recuperar").reset();
+  $("#linha-codigo").hidden = !!codigoDoLink;
+  $({ entrada: "#campo-nome", pedir: "#pedir-quem", recuperar: codigoDoLink ? "#recuperar-nova" : "#recuperar-codigo" }[qual]).focus();
+}
+
+$("#abrir-pedir").addEventListener("click", () => {
+  $("#pedir-quem").value = $("#campo-nome").value;
+  telaDoCartao("pedir");
+});
+$("#abrir-codigo").addEventListener("click", () => telaDoCartao("recuperar"));
+document.querySelectorAll("[data-voltar]").forEach((b) => b.addEventListener("click", () => {
+  codigoDoLink = "";
+  telaDoCartao("entrada");
+  if (estado.token) mostrarApp(); // abriu o link já estando na conta
+}));
+
+$("#form-pedir").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const quem = $("#pedir-quem").value.trim();
+  const erro = $("#pedir-erro");
+  erro.textContent = "";
+  if (!quem) return void (erro.textContent = "Digite seu e-mail ou nome.");
+  const botao = $("#pedir-enviar");
+  botao.disabled = true;
+  try {
+    await pedir("/api/recuperar/pedir", { quem });
+    $("#pedir-recado").textContent = "Se essa conta tiver um e-mail confirmado, o link chega em instantes. Olhe também o spam. Para pedir outro, espere um minuto. Se não chegar, use seu código de recuperação ou peça um link ao admin.";
+  } catch (x) {
+    erro.textContent = x.message;
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+$("#form-recuperar").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const codigo = codigoDoLink || $("#recuperar-codigo").value.trim();
+  const nova = $("#recuperar-nova").value;
+  const erro = $("#recuperar-erro");
+  erro.textContent = "";
+  if (!codigo) return void (erro.textContent = "Digite o código de recuperação.");
+  if ([...nova].length < 8) return void (erro.textContent = "A senha nova precisa ter pelo menos 8 caracteres.");
+  if (nova !== $("#recuperar-repetida").value) return void (erro.textContent = "As senhas não são iguais.");
+  const botao = $("#recuperar-salvar");
+  botao.disabled = true;
+  try {
+    const dados = await pedir("/api/recuperar", { codigo, nova });
+    codigoDoLink = "";
+    estado.token = dados.token;
+    localStorage.setItem("mdm-token", dados.token);
+    telaDoCartao("entrada");
+    mostrarApp();
+    avisar(`Senha trocada. Seu nome de entrada é ${dados.usuario.nome}.`, 8000);
+  } catch (x) {
+    erro.textContent = x.message;
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+/** Pedido à parte da conexão em tempo real. A mensagem do erro já vem pronta para mostrar. */
+async function pedir(caminho, corpo) {
+  let r;
+  try {
+    r = await fetch(caminho, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(estado.token && { Authorization: `Bearer ${estado.token}` }) },
+      body: JSON.stringify(corpo),
+    });
+  } catch {
+    throw new Error("Não consegui falar com o servidor. Verifique sua internet.");
+  }
+  const dados = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(dados.erro || "Algo deu errado. Tente de novo.");
+  return dados;
+}
 
 function mostrarEntrada() {
   $("#app").hidden = true;
@@ -985,12 +1082,83 @@ function renderMembros() {
       nome.style.color = ligado ? corDe(m.nome) : "";
       linha.append(avatar(m.nome, true, ligado), nome);
       if (m.admin) linha.append(criar("span", "etiqueta-admin", "Admin"));
-      else if (estado.usuario?.admin) linha.append(botaoRemover(m.nome));
+      else if (estado.usuario?.admin) linha.append(botaoLink(m.nome), botaoRemover(m.nome));
       frag.append(linha);
     }
   }
   $("#lista-membros").replaceChildren(frag);
 }
+
+/* ---------- Códigos e links de senha nova ---------- */
+
+function mostrarCodigo(titulo, texto, rotulo, valor) {
+  $("#codigo-titulo").textContent = titulo;
+  $("#codigo-texto").textContent = texto;
+  $("#codigo-rotulo").textContent = rotulo;
+  $("#codigo-valor").value = valor;
+  $("#dialogo-codigo").showModal();
+  $("#codigo-valor").select();
+}
+
+$("#codigo-copiar").addEventListener("click", async () => {
+  const campo = $("#codigo-valor");
+  campo.select();
+  try {
+    await navigator.clipboard.writeText(campo.value);
+    $("#codigo-copiar").textContent = "Copiado";
+  } catch {
+    $("#codigo-copiar").textContent = "Use Ctrl+C";
+  }
+});
+$("#dialogo-codigo").addEventListener("close", () => {
+  $("#codigo-valor").value = "";
+  $("#codigo-copiar").textContent = "Copiar";
+});
+
+$("#form-codigo").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const senha = $("#codigo-senha").value;
+  const erro = $("#codigo-erro");
+  erro.textContent = "";
+  if (!senha) return void (erro.textContent = "Digite sua senha atual.");
+  const botao = $("#codigo-gerar");
+  botao.disabled = true;
+  try {
+    const { codigo } = await pedir("/api/recuperacao/codigo", { senha });
+    $("#codigo-senha").value = "";
+    mostrarCodigo("Guarde este código", "Ele aparece só agora. Para usar, clique em “Esqueci minha senha” na tela de entrada.", "Código de recuperação", codigo);
+  } catch (x) {
+    erro.textContent = x.message;
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+/** Só admin: link para um membro escolher outra senha. */
+function botaoLink(nome) {
+  const botao = criar("button", "botao-icone membro-remover membro-link");
+  botao.type = "button";
+  botao.title = `Gerar link de senha nova para ${nome}`;
+  botao.setAttribute("aria-label", botao.title);
+  botao.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M7 7a5 5 0 1 0 4.6 7H14v3h3v-3h2v-4h-7.400A5 5 0 0 0 7 7m0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4"/></svg>';
+  botao.addEventListener("click", () => {
+    $("#dialogo-link").dataset.nome = nome;
+    $("#link-nome").textContent = nome;
+    $("#dialogo-link").showModal();
+  });
+  return botao;
+}
+
+$("#dialogo-link form").addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "gerar") return;
+  const nome = $("#dialogo-link").dataset.nome;
+  try {
+    const { codigo } = await pedir("/api/recuperacao/link", { nome });
+    mostrarCodigo(`Link para ${nome}`, "Vale 24 horas e só uma vez. Gerar outro cancela este.", "Link de senha nova", `${location.origin}/comunidade/#recuperar=${codigo}`);
+  } catch (x) {
+    avisar(x.message, 6000);
+  }
+});
 
 /* ---------- Remover conta (só admin) ---------- */
 
@@ -1048,6 +1216,10 @@ function aplicarPagina() {
   // Entrando ou saindo, não ficam senhas digitadas na página.
   $("#form-senha").reset();
   $("#senha-erro").textContent = "";
+  $("#form-email").reset();
+  $("#email-erro").textContent = "";
+  $("#form-codigo").reset();
+  $("#codigo-erro").textContent = "";
   marcarPerfilAtual();
   fecharPaineis();
   if (abrir) {
@@ -1078,10 +1250,15 @@ function renderPerfil() {
   $("#perfil-avatar").replaceChildren(avatar(u.nome));
   $("#perfil-nome").textContent = u.nome;
   $("#perfil-papel").textContent = u.admin ? "Admin da comunidade" : "Membro da comunidade";
-  $("#senha-usuario").value = u.nome;
+  $("#senha-usuario").value = $("#email-usuario").value = $("#codigo-usuario").value = u.nome;
+  renderEmail();
 }
 
-window.addEventListener("hashchange", aplicarPagina);
+window.addEventListener("hashchange", () => {
+  // Link de e-mail aberto numa aba que já estava na comunidade: começa do zero.
+  if (/^#(recuperar|confirmar)/.test(location.hash)) location.reload();
+  else aplicarPagina();
+});
 window.addEventListener("popstate", aplicarPagina);
 $("#perfil-voltar").addEventListener("click", fecharPerfil);
 
@@ -1119,6 +1296,56 @@ $("#form-senha").addEventListener("submit", async (e) => {
     botao.disabled = false;
   }
 });
+
+/* ---------- E-mail de recuperação ---------- */
+
+async function renderEmail() {
+  const recado = $("#email-estado");
+  try {
+    const r = await fetch("/api/email", { headers: { Authorization: `Bearer ${estado.token}` } });
+    if (!r.ok) throw new Error();
+    const { email, pendente } = await r.json();
+    recado.textContent = pendente
+      ? `Falta confirmar ${pendente} pelo link do e-mail. Se não chegou, salve de novo.${email ? ` Até lá vale ${email}.` : ""}`
+      : email ? `Confirmado: ${email}` : "Sua conta ainda não tem e-mail. Coloque um, ou guarde um código de recuperação.";
+    if (!$("#email-novo").value) $("#email-novo").value = pendente || email || "";
+  } catch {
+    recado.textContent = "Não consegui ver seu e-mail agora.";
+  }
+}
+
+$("#form-email").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = $("#email-novo").value.trim();
+  const senha = $("#email-senha").value;
+  const erro = $("#email-erro");
+  erro.textContent = "";
+  if (!email) return void (erro.textContent = "Digite o e-mail.");
+  if (!senha) return void (erro.textContent = "Digite sua senha atual.");
+  const botao = $("#email-salvar");
+  botao.disabled = true;
+  try {
+    await pedir("/api/email", { email, senha });
+    $("#email-senha").value = "";
+    avisar(`Mandamos um link de confirmação para ${email}.`, 7000);
+  } catch (x) {
+    erro.textContent = x.message;
+  } finally {
+    botao.disabled = false;
+    renderEmail();
+  }
+});
+
+/** Link de confirmação aberto. Pode ser em outro aparelho, sem ninguém na conta. */
+async function confirmarEmail(codigo) {
+  try {
+    await pedir("/api/email/confirmar", { codigo });
+    avisar("E-mail confirmado. Se esquecer a senha, o link vai para ele.", 8000);
+    if (perfilAberto()) renderEmail();
+  } catch (x) {
+    avisar(x.message, 8000);
+  }
+}
 
 function renderEu() {
   const u = estado.usuario;
@@ -1174,5 +1401,13 @@ document.addEventListener("keydown", (e) => {
 
 /* ---------- Início ---------- */
 
-if (estado.token) mostrarApp();
+const [, acaoDoLink, codigoNoEndereco = ""] = location.hash.match(/^#(recuperar|confirmar)(?:=([\w-]+))?/) || [];
+if (acaoDoLink) history.replaceState(null, "", location.pathname); // o código não fica no histórico
+if (acaoDoLink === "recuperar") {
+  codigoDoLink = codigoNoEndereco;
+  mostrarEntrada();
+  telaDoCartao(codigoDoLink ? "recuperar" : "pedir");
+} else if (estado.token) mostrarApp();
 else mostrarEntrada();
+
+if (acaoDoLink === "confirmar") confirmarEmail(codigoNoEndereco);

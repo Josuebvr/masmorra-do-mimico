@@ -43,8 +43,11 @@ src/                 servidor em Rust
   mesa/nucleo.rs     regras: fichas, combate, movimento e o que cada jogador pode ver
   mesa/nevoa.rs      névoa e grade do mapa
   mesa/dados.rs      rolagem de dados (feita no servidor)
-  seguranca.rs       senhas (Argon2) e tokens de sessão (guardados como hash)
+  recuperacao.rs     e-mail da conta e senha esquecida
+  correio.rs         envio de e-mail (Brevo)
+  seguranca.rs       senhas (Argon2), tokens de sessão e códigos (guardados como hash)
   regras.rs          nomes, mensagens e anti-flood (5 mensagens a cada 5 s)
+ferramentas/         recuperar-admin.mjs: senha nova para o admin
 wrangler.toml        configuração da Cloudflare
 ```
 
@@ -90,7 +93,37 @@ npx wrangler deploy
   Trocar a senha encerra as sessões dos outros aparelhos (`POST /api/senha {atual, nova}`).
 - O admin remove contas pela lista de membros, com a opção de apagar as mensagens.
   O nome removido fica bloqueado (tabela `nomes_bloqueados`).
-- Contas de admin não podem ser removidas. Ainda não existe recuperação de senha esquecida.
+- Contas de admin não podem ser removidas.
+
+### Senha esquecida
+
+A senha nova sai por um link com código de uso único (só o hash fica no banco):
+
+- **E-mail:** cada conta tem um, pedido ao criar a conta ou posto no perfil, e só vale depois de confirmado.
+  "Esqueci minha senha" manda o link, que vale 1 hora. O e-mail não aparece para ninguém, nem para o admin.
+- **Código guardado:** cada pessoa gera o seu no perfil, confirmando a senha. Não vence e não depende de e-mail.
+- **Link do admin:** botão de chave ao lado do nome, na lista de membros. Vale 24 horas. Não serve para contas de admin.
+- **Admin sem senha, e-mail ou código:** quem tem acesso à conta da Cloudflare roda o comando abaixo e abre o
+  endereço que aparecer. Vale 30 minutos, só para a conta de admin mais antiga.
+
+```powershell
+node ferramentas/recuperar-admin.mjs
+```
+
+Trocar a senha, por qualquer caminho, cancela os códigos e links anteriores da conta e desconecta os outros aparelhos.
+
+### Envio de e-mail
+
+Quem envia é o [Brevo](https://www.brevo.com) (plano grátis: 300 por dia; o site para em 250). Crie a conta, confirme
+o endereço remetente em "Senders", gere uma chave de API e guarde os dois na Cloudflare. Cada comando pede o valor:
+
+```powershell
+npx wrangler secret put EMAIL_CHAVE
+npx wrangler secret put EMAIL_REMETENTE
+```
+
+Sem isso o site funciona, mas não confirma e-mails nem manda links. Limites em `src/recuperacao.rs`: um e-mail
+por minuto e seis por dia para cada endereço.
 
 ## Mesas de RPG (`/mesa/`)
 

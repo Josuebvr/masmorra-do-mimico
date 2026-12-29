@@ -22,7 +22,7 @@
       <h1>Masmorra do Mímico</h1>
       <p class="entrada-sub">Entre para conversar com a comunidade.</p>
 
-      <div class="abas" role="tablist" aria-label="Escolha como entrar">
+      <div class="abas" id="abas-entrada" role="tablist" aria-label="Escolha como entrar">
         <button type="button" role="tab" id="aba-entrar" aria-selected="true">Entrar</button>
         <button type="button" role="tab" id="aba-criar" aria-selected="false">Criar conta</button>
       </div>
@@ -32,13 +32,48 @@
           <span>Nome</span>
           <input id="campo-nome" name="nome" autocomplete="username" required minlength="3" maxlength="20" spellcheck="false" />
         </label>
+        <label class="campo" id="linha-email" hidden>
+          <span>E-mail</span>
+          <input id="campo-email" name="email" type="email" autocomplete="email" maxlength="254" />
+        </label>
         <label class="campo">
           <span>Senha</span>
           <input id="campo-senha" name="senha" type="password" autocomplete="current-password" required minlength="8" maxlength="128" />
         </label>
-        <p id="entrada-dica" class="dica" hidden>Nome com 3 a 20 caracteres (letras, números, _ ou -). Senha com pelo menos 8.</p>
+        <p id="entrada-dica" class="dica" hidden>Nome com 3 a 20 caracteres (letras, números, _ ou -). Senha com pelo menos 8. O e-mail serve para recuperar a senha e ninguém mais vê.</p>
         <p id="entrada-erro" class="erro" role="alert"></p>
         <button type="submit" class="botao-principal" id="botao-entrada">Entrar</button>
+        <button type="button" class="botao-texto" id="abrir-pedir">Esqueci minha senha</button>
+      </form>
+
+      <form id="form-pedir" novalidate hidden>
+        <label class="campo">
+          <span>Seu e-mail ou nome</span>
+          <input id="pedir-quem" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" />
+        </label>
+        <p id="pedir-recado" class="dica" role="status">Mandamos um link para o e-mail confirmado da conta. Sem e-mail na conta? Use seu código de recuperação ou peça um link ao admin.</p>
+        <p id="pedir-erro" class="erro" role="alert"></p>
+        <button type="submit" class="botao-principal" id="pedir-enviar">Enviar link</button>
+        <button type="button" class="botao-texto" id="abrir-codigo">Tenho um código de recuperação</button>
+        <button type="button" class="botao-texto" data-voltar>Voltar</button>
+      </form>
+
+      <form id="form-recuperar" novalidate hidden>
+        <label class="campo" id="linha-codigo">
+          <span>Código de recuperação</span>
+          <input id="recuperar-codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="60" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" />
+        </label>
+        <label class="campo">
+          <span>Senha nova</span>
+          <input id="recuperar-nova" type="password" autocomplete="new-password" maxlength="128" />
+        </label>
+        <label class="campo">
+          <span>Repita a senha nova</span>
+          <input id="recuperar-repetida" type="password" autocomplete="new-password" maxlength="128" />
+        </label>
+        <p id="recuperar-erro" class="erro" role="alert"></p>
+        <button type="submit" class="botao-principal" id="recuperar-salvar">Trocar senha e entrar</button>
+        <button type="button" class="botao-texto" data-voltar>Voltar</button>
       </form>
 
       <a href="/" class="voltar">← Voltar para o site</a>
@@ -152,6 +187,39 @@
               <button type="submit" class="botao-principal" id="senha-salvar">Trocar senha</button>
             </form>
           </section>
+
+          <section class="perfil-cartao" aria-labelledby="titulo-email">
+            <h2 id="titulo-email">E-mail de recuperação</h2>
+            <p class="dica" id="email-estado"></p>
+            <form id="form-email" novalidate>
+              <input id="email-usuario" autocomplete="username" hidden />
+              <label class="campo">
+                <span>E-mail</span>
+                <input id="email-novo" type="email" autocomplete="email" maxlength="254" />
+              </label>
+              <label class="campo">
+                <span>Senha atual</span>
+                <input id="email-senha" type="password" autocomplete="current-password" maxlength="128" />
+              </label>
+              <p class="dica">É para onde vai o link se você esquecer a senha. Ninguém mais vê.</p>
+              <p id="email-erro" class="erro" role="alert"></p>
+              <button type="submit" class="botao-principal" id="email-salvar">Salvar e confirmar</button>
+            </form>
+          </section>
+
+          <section class="perfil-cartao" aria-labelledby="titulo-codigo">
+            <h2 id="titulo-codigo">Código de recuperação</h2>
+            <form id="form-codigo" novalidate>
+              <p class="dica">Se você esquecer a senha, este código deixa criar outra, mesmo sem e-mail. Guarde fora daqui, num papel ou gerenciador de senhas. Ele vale uma vez; gerar outro ou trocar a senha cancela o anterior.</p>
+              <input id="codigo-usuario" autocomplete="username" hidden />
+              <label class="campo">
+                <span>Senha atual</span>
+                <input id="codigo-senha" type="password" autocomplete="current-password" maxlength="128" />
+              </label>
+              <p id="codigo-erro" class="erro" role="alert"></p>
+              <button type="submit" class="botao-principal" id="codigo-gerar">Gerar código</button>
+            </form>
+          </section>
         </div>
       </div>
     </main>
@@ -191,6 +259,32 @@
       </label>
       <p class="dica" id="dica-microfone">Fale alguma coisa: a barra precisa se mexer.</p>
       <div class="dialogo-botoes"><button class="botao-principal">Pronto</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-codigo" class="dialogo">
+    <form method="dialog">
+      <h2 id="codigo-titulo"></h2>
+      <p class="dialogo-texto" id="codigo-texto"></p>
+      <label class="campo">
+        <span id="codigo-rotulo"></span>
+        <input id="codigo-valor" readonly />
+      </label>
+      <div class="dialogo-botoes">
+        <button type="button" class="botao-secundario" id="codigo-copiar">Copiar</button>
+        <button class="botao-principal">Pronto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-link" class="dialogo">
+    <form method="dialog">
+      <h2>Link de senha nova</h2>
+      <p class="dialogo-texto">Gera um link para <b id="link-nome"></b> escolher outra senha. Quem abrir o link entra na conta, então mande só para essa pessoa. A senha atual continua valendo até o link ser usado.</p>
+      <div class="dialogo-botoes">
+        <button value="cancelar" class="botao-secundario">Cancelar</button>
+        <button value="gerar" class="botao-principal">Gerar link</button>
+      </div>
     </form>
   </dialog>
 

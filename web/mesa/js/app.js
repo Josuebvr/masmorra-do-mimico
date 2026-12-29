@@ -18,7 +18,7 @@ let convite = busca.get("convite"), desmontar = null;
 function telaEntrada(criar = false, recado = "") {
   document.title = "Mesas · Masmorra do Mímico";
   const erro = h("p", { classe: "erro", role: "alert" }, recado);
-  const nome = h("input", { autocomplete: "username", required: true, minlength: 3, maxlength: 20, spellcheck: "false" }), senha = h("input", { type: "password", autocomplete: criar ? "new-password" : "current-password", required: true, maxlength: 128 });
+  const nome = h("input", { autocomplete: "username", required: true, minlength: 3, maxlength: 20, spellcheck: "false" }), senha = h("input", { type: "password", autocomplete: criar ? "new-password" : "current-password", required: true, maxlength: 128 }), email = h("input", { type: "email", autocomplete: "email", required: true, maxlength: 254 });
   const ir = h("button", { classe: "botao-principal" }, criar ? "Criar conta" : "Entrar");
   raiz.replaceChildren(h("main", { classe: "entrada" }, h("div", { classe: "entrada-cartao" }, h("img", { src: "/assets/favicon.svg", classe: "entrada-logo", alt: "", width: 72, height: 72 }), h("h1", null, "Mesas de RPG"),
     h("p", { classe: "entrada-sub" }, convite ? "Você foi convidado para uma mesa. Entre para jogar." : "Use a mesma conta da comunidade."),
@@ -27,11 +27,12 @@ function telaEntrada(criar = false, recado = "") {
       e.preventDefault();
       ir.disabled = true;
       try {
-        const r = await api("POST", criar ? "/api/registrar" : "/api/entrar", { nome: nome.value.trim(), senha: senha.value });
+        const r = await api("POST", criar ? "/api/registrar" : "/api/entrar", { nome: nome.value.trim(), senha: senha.value, ...(criar && { email: email.value.trim() }) });
         localStorage.setItem("mdm-token", r.token);
+        if (criar) avisar(`Conta criada. ${r.aviso || `Falta confirmar o e-mail: abra o link que mandamos para ${email.value.trim()}.`}`, 9000);
         rotear();
       } catch (x) { erro.textContent = x.message; } finally { ir.disabled = false; }
-    } }, campo("Nome", nome), campo("Senha", senha), criar && h("p", { classe: "dica" }, "Nome com 3 a 20 caracteres. Senha com pelo menos 8."), erro, ir),
+    } }, campo("Nome", nome), criar && campo("E-mail", email), campo("Senha", senha), criar && h("p", { classe: "dica" }, "Nome com 3 a 20 caracteres. Senha com pelo menos 8. O e-mail serve para recuperar a senha e ninguém mais vê."), erro, ir, !criar && h("a", { href: "/comunidade/#recuperar", classe: "botao-texto" }, "Esqueci minha senha")),
     h("a", { href: "/", classe: "voltar" }, "← Voltar para o site"))));
   nome.focus();
 }

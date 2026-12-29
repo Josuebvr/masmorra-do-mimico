@@ -451,8 +451,9 @@
 .perfil-pessoa h2 { font: 700 1.35rem/1.25 var(--corpo); color: var(--texto); overflow-wrap: anywhere; }
 .perfil-pessoa p { margin: .15rem 0 0; color: var(--texto-2); }
 .perfil-pessoa .avatar { width: 72px; height: 72px; font-size: 1.8rem; }
-#form-senha { display: grid; gap: .9rem; margin-top: 1rem; }
-#form-senha .botao-principal { justify-self: start; }
+:is(#form-senha, #form-email, #form-codigo) { display: grid; gap: .9rem; margin-top: 1rem; }
+#email-estado { margin-top: .5rem; color: var(--texto-2); overflow-wrap: anywhere; }
+:is(#form-senha, #form-email, #form-codigo) .botao-principal { justify-self: start; }
 
 /* ---------- Membros ---------- */
 
@@ -486,6 +487,7 @@
 .membro-remover { flex: none; width: 26px; height: 26px; opacity: 0; }
 .membro:hover .membro-remover, .membro-remover:focus-visible { opacity: 1; }
 .membro-remover:hover { color: var(--perigo); }
+.membro-link:hover { color: var(--lilas); }
 /* Celular e tablet não têm "passar o mouse": o botão fica sempre visível. */
 @media (hover: none) { .membro-remover { opacity: 1; } }
 

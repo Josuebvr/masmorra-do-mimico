@@ -6,9 +6,11 @@
 //!   - `Mesa` (um por campanha): tudo de uma mesa de RPG online.
 
 mod comunidade;
+mod correio;
 mod interno;
 mod mesa;
 mod mesas;
+mod recuperacao;
 mod regras;
 mod seguranca;
 

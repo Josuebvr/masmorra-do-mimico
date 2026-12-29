@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use worker::*;
 
-use crate::{interno::sessao_do_pedido, mesas, regras, seguranca};
+use crate::{interno::sessao_do_pedido, mesas, recuperacao, regras, seguranca};
 
 const MENSAGENS_POR_PAGINA: i64 = 50;
 /// Maior inteiro que o JavaScript representa sem perder precisão.
@@ -49,8 +49,8 @@ const SALAS_INICIAIS: &[(&str, &str, &str, &str)] = &[
 
 /// Quem é o dono da conexão. Fica preso no WebSocket e sobrevive à hibernação.
 #[derive(Serialize, Deserialize, Clone)]
-struct Anexo {
-    nome: String,
+pub(crate) struct Anexo {
+    pub(crate) nome: String,
     admin: bool,
     /// Identifica esta conexão (a mesma pessoa pode ter várias abas abertas).
     #[serde(default)]
@@ -70,9 +70,9 @@ struct Participante {
 }
 
 #[derive(Serialize)]
-struct Membro {
-    nome: String,
-    admin: bool,
+pub(crate) struct Membro {
+    pub(crate) nome: String,
+    pub(crate) admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -88,10 +88,10 @@ impl From<LinhaMembro> for Membro {
 }
 
 #[derive(Deserialize)]
-struct LinhaUsuario {
-    nome: String,
-    hash: String,
-    admin: i64,
+pub(crate) struct LinhaUsuario {
+    pub(crate) nome: String,
+    pub(crate) hash: String,
+    pub(crate) admin: i64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,8 +113,8 @@ struct Mensagem {
 }
 
 #[derive(Deserialize)]
-struct Contagem {
-    n: i64,
+pub(crate) struct Contagem {
+    pub(crate) n: i64,
 }
 
 #[derive(Deserialize)]
@@ -129,16 +129,23 @@ struct Credenciais {
 }
 
 #[derive(Deserialize)]
+struct ContaNova {
+    nome: String,
+    senha: String,
+    email: String,
+}
+
+#[derive(Deserialize)]
 struct TrocaDeSenha {
     atual: String,
     nova: String,
 }
 
 #[derive(Deserialize)]
-struct LinhaSessao {
-    chave: String,
-    nome: String,
-    hash: String,
+pub(crate) struct LinhaSessao {
+    pub(crate) chave: String,
+    pub(crate) nome: String,
+    pub(crate) hash: String,
 }
 
 #[derive(Deserialize)]
@@ -207,6 +214,7 @@ fn preparar_banco(sql: &SqlStorage) -> Result<()> {
         sql.exec(comando, None)?;
     }
     mesas::preparar(sql)?;
+    recuperacao::preparar(sql)?;
 
     let Contagem { n } = sql.exec("SELECT COUNT(*) AS n FROM salas", None)?.one()?;
     if n == 0 {
@@ -222,7 +230,7 @@ fn preparar_banco(sql: &SqlStorage) -> Result<()> {
 
 #[durable_object]
 pub struct Comunidade {
-    state: State,
+    pub(crate) state: State,
     pub(crate) env: Env,
     pub(crate) sql: SqlStorage,
     /// Anti-flood: nome -> horários das últimas mensagens. Fica só na memória:
@@ -247,6 +255,13 @@ impl DurableObject for Comunidade {
             (Method::Post, "/api/entrar") => self.entrar(req).await,
             (Method::Post, "/api/sair") => self.sair(&req),
             (Method::Post, "/api/senha") => self.trocar_senha(req).await,
+            (Method::Get, "/api/email") => self.meu_email(&req),
+            (Method::Post, "/api/email") => self.trocar_email(req).await,
+            (Method::Post, "/api/email/confirmar") => self.confirmar_email(req).await,
+            (Method::Post, "/api/recuperar/pedir") => self.pedir_recuperacao(req).await,
+            (Method::Post, "/api/recuperacao/codigo") => self.gerar_codigo_guardado(req).await,
+            (Method::Post, "/api/recuperacao/link") => self.gerar_link(req).await,
+            (Method::Post, "/api/recuperar") => self.recuperar_senha(req).await,
             (Method::Get, "/ws") => self.abrir_conexao(&req),
             (_, c) if c == "/api/mesas" || c.starts_with("/api/mesas/") => self.tratar_mesas(req).await,
             (Method::Post, c) if c.starts_with("/interno/") => self.tratar_interno(req).await,
@@ -295,8 +310,9 @@ impl Comunidade {
     // ---------- contas ----------
 
     async fn registrar(&self, mut req: Request) -> Result<Response> {
-        let Ok(c) = req.json::<Credenciais>().await else {
-            return falha(400, "Pedido inválido.");
+        let origem = recuperacao::origem(&req)?;
+        let Ok(c) = req.json::<ContaNova>().await else {
+            return falha(400, "Pedido inválido. Recarregue a página e tente de novo.");
         };
         let nome = c.nome.trim().to_string();
         if !regras::nome_valido(&nome) {
@@ -305,6 +321,9 @@ impl Comunidade {
         if !regras::senha_valida(&c.senha) {
             return falha(400, "A senha precisa ter de 8 a 128 caracteres.");
         }
+        let Some(email) = regras::limpar_email(&c.email) else {
+            return falha(400, "Esse e-mail não parece certo. Confira se não falta nada.");
+        };
         let chave = nome.to_lowercase();
         if self.usuario(&chave)?.is_some() || self.nome_bloqueado(&chave)? {
             return falha(409, "Esse nome já está em uso.");
@@ -323,7 +342,9 @@ impl Comunidade {
         )?;
 
         self.anunciar(&json!({ "tipo": "membro", "membro": Membro { nome: nome.clone(), admin } }));
-        self.abrir_sessao(&chave, Membro { nome, admin })
+        // Se o envio falhar, a conta já existe: a pessoa entra e pede outra confirmação no perfil.
+        let aviso = self.pedir_confirmacao(&chave, &nome, &email, &origem).await?.err().map(|(_, motivo)| motivo);
+        self.abrir_sessao(&chave, Membro { nome, admin }, aviso)
     }
 
     async fn entrar(&self, mut req: Request) -> Result<Response> {
@@ -337,7 +358,7 @@ impl Comunidade {
         if !seguranca::conferir_senha(&c.senha, &usuario.hash) {
             return falha(401, "Nome ou senha incorretos.");
         }
-        self.abrir_sessao(&chave, Membro { nome: usuario.nome, admin: usuario.admin != 0 })
+        self.abrir_sessao(&chave, Membro { nome: usuario.nome, admin: usuario.admin != 0 }, None)
     }
 
     fn sair(&self, req: &Request) -> Result<Response> {
@@ -355,16 +376,7 @@ impl Comunidade {
             return falha(400, "Pedido inválido.");
         };
         // A sessão é conferida depois do `await`, para não usar um dado que mudou no meio.
-        let linhas: Vec<LinhaSessao> = self
-            .sql
-            .exec(
-                "SELECT u.chave AS chave, u.nome AS nome, u.hash AS hash
-                 FROM sessoes s JOIN usuarios u ON u.chave = s.chave
-                 WHERE s.hash_token = ?",
-                vec![sessao.clone().into()],
-            )?
-            .to_array()?;
-        let Some(usuario) = linhas.into_iter().next() else {
+        let Some(usuario) = self.conta_da_sessao(&sessao)? else {
             return falha(401, "Sua sessão expirou. Entre de novo.");
         };
         if !regras::senha_valida(&pedido.nova) {
@@ -380,7 +392,7 @@ impl Comunidade {
             return falha(500, "Erro no servidor. Tente de novo em instantes.");
         };
 
-        self.sql.exec("UPDATE usuarios SET hash = ? WHERE chave = ?", vec![hash.into(), usuario.chave.clone().into()])?;
+        self.gravar_senha(&usuario.chave, hash)?;
         self.sql.exec(
             "DELETE FROM sessoes WHERE chave = ? AND hash_token <> ?",
             vec![usuario.chave.clone().into(), sessao.clone().into()],
@@ -388,6 +400,20 @@ impl Comunidade {
         self.desconectar("sessao_invalida", |a| a.nome == usuario.nome && a.sessao != sessao);
         self.desligar_das_mesas(&usuario.chave, &usuario.nome, Some(&sessao)).await?;
         resposta(200, json!({ "ok": true }))
+    }
+
+    /// De quem é a sessão (hash do token), se ela ainda valer.
+    pub(crate) fn conta_da_sessao(&self, sessao: &str) -> Result<Option<LinhaSessao>> {
+        let linhas: Vec<LinhaSessao> = self
+            .sql
+            .exec(
+                "SELECT u.chave AS chave, u.nome AS nome, u.hash AS hash
+                 FROM sessoes s JOIN usuarios u ON u.chave = s.chave
+                 WHERE s.hash_token = ?",
+                vec![sessao.into()],
+            )?
+            .to_array()?;
+        Ok(linhas.into_iter().next())
     }
 
     fn nome_bloqueado(&self, chave: &str) -> Result<bool> {
@@ -398,7 +424,7 @@ impl Comunidade {
         Ok(n > 0)
     }
 
-    fn usuario(&self, chave: &str) -> Result<Option<LinhaUsuario>> {
+    pub(crate) fn usuario(&self, chave: &str) -> Result<Option<LinhaUsuario>> {
         let linhas: Vec<LinhaUsuario> = self
             .sql
             .exec("SELECT nome, hash, admin FROM usuarios WHERE chave = ?", vec![chave.into()])?
@@ -406,13 +432,13 @@ impl Comunidade {
         Ok(linhas.into_iter().next())
     }
 
-    fn abrir_sessao(&self, chave: &str, membro: Membro) -> Result<Response> {
+    pub(crate) fn abrir_sessao(&self, chave: &str, membro: Membro, aviso: Option<&str>) -> Result<Response> {
         let token = seguranca::novo_token();
         self.sql.exec(
             "INSERT INTO sessoes (hash_token, chave, criada) VALUES (?, ?, ?)",
             vec![seguranca::hash_token(&token).into(), chave.into(), agora().into()],
         )?;
-        resposta(200, json!({ "token": token, "usuario": membro }))
+        resposta(200, json!({ "token": token, "usuario": membro, "aviso": aviso }))
     }
 
     // ---------- conexões ----------
@@ -485,7 +511,7 @@ impl Comunidade {
     }
 
     /// Desconecta na hora as conexões escolhidas e avisa quem ficou.
-    fn desconectar(&self, codigo: &str, escolher: impl Fn(&Anexo) -> bool) {
+    pub(crate) fn desconectar(&self, codigo: &str, escolher: impl Fn(&Anexo) -> bool) {
         let mut sairam = Vec::new();
         for ws in self.state.get_websockets() {
             let Ok(Some(a)) = ws.deserialize_attachment::<Anexo>() else {
@@ -700,6 +726,7 @@ impl Comunidade {
                 }
                 self.sql.exec("DELETE FROM sessoes WHERE chave = ?", vec![chave.clone().into()])?;
                 self.sql.exec("DELETE FROM usuarios WHERE chave = ?", vec![chave.clone().into()])?;
+                self.esquecer_recuperacao(&chave)?;
                 // Sem a sessão, ninguém novo entra; as conexões abertas nas mesas também caem.
                 self.desligar_das_mesas(&chave, &alvo.nome, None).await?;
                 self.sql.exec("DELETE FROM mesa_jogadores WHERE chave = ?", vec![chave.clone().into()])?;

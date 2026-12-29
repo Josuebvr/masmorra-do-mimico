@@ -72,3 +72,31 @@ pub fn pode_enviar(janela: &mut VecDeque<u64>, agora: u64) -> bool {
     janela.push_back(agora);
     true
 }
+
+/// E-mail em minúsculas, se tiver cara de e-mail. A prova de verdade é a pessoa abrir o link
+/// de confirmação; aqui só barra erro de digitação e caracteres que não têm por que aparecer.
+pub fn limpar_email(email: &str) -> Option<String> {
+    let email = email.trim().to_lowercase();
+    let (nome, dominio) = email.split_once('@')?;
+    let valido = email.len() <= 254
+        && !nome.is_empty()
+        && email.is_ascii()
+        && !email.contains(|c: char| c.is_ascii_whitespace() || c.is_ascii_control() || "<>\"(),:;\\[]".contains(c))
+        && !dominio.contains('@')
+        && dominio.contains('.')
+        && dominio.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    valido.then_some(email)
+}
+
+#[cfg(test)]
+mod testes_email {
+    use super::limpar_email;
+
+    #[test]
+    fn reconhece_email() {
+        assert_eq!(limpar_email(" Ana.Silva+rpg@Exemplo.com.br ").as_deref(), Some("ana.silva+rpg@exemplo.com.br"));
+        for ruim in ["", "ana", "ana@", "@exemplo.com", "ana@exemplo", "ana@@exemplo.com", "a b@exemplo.com", "ana@exemplo..com", "a@b.com,c@d.com", "<a@b.com>", "a\n@b.com"] {
+            assert_eq!(limpar_email(ruim), None, "{ruim}");
+        }
+    }
+}
