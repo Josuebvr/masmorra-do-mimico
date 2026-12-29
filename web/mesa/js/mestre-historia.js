@@ -7,6 +7,7 @@ import { editarDoc } from "./form.js";
 import { relogio } from "./jogador.js";
 import { teia } from "./teia.js";
 import { sessaoAtual } from "./mestre-diario.js";
+import { darXp, xpJaDado } from "./mestre-nivel.js";
 
 let parte = "tempo";
 
@@ -29,6 +30,7 @@ function tempo() {
     [...Map.groupBy(lista, (a) => a.ato || 0)].map(([ato, v]) => [h("h3", null, ato ? `Ato ${ato}` : "Prólogo"), h("ol", { classe: "linha-do-tempo mestre" }, v.map((a) => h("li", { chave: "a" + a.id, classe: a.sessao != null ? "vivido" : "" },
       h("div", { classe: "linha" }, h("b", { classe: "cresce" }, a.titulo), a.sessao != null && h("small", null, `sessão ${a.sessao}`),
         botao(a.sessao != null ? "Desfazer" : "Aconteceu", () => gravar("acontecimento", a.id, { sessao: a.sessao != null ? null : sessaoAtual()?.numero ?? 1 }), { classe: a.sessao != null ? "pequeno" : "pequeno principal" }),
+        a.sessao != null && (xpJaDado("acontecimento:" + a.id) ? h("small", { classe: "selo" }, "XP dado") : botaoIcone("estrela", "Dar XP por isto", () => darXp({ motivo: a.titulo, origem: "acontecimento:" + a.id }))),
         a.imagem != null && botaoIcone("cena", "Mostrar a imagem", () => mostrarImagem(a.imagem)), botaoIcone("engrenagem", "Editar", () => editarAcontecimento(a.id))),
       a.publico && h("p", null, a.publico), a.segredo && h("p", { classe: "segredo" }, a.segredo),
       (a.consequencias || []).map((c, i) => c.texto && chave(c.texto, c.resolvida, (r) => gravar("acontecimento", a.id, { consequencias: a.consequencias.map((x, j) => (j === i ? { ...x, resolvida: r } : x)) }))))))]),

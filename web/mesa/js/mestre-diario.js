@@ -1,4 +1,4 @@
-/* Diário das sessões, oferendas e geradores. */
+/* Diário das sessões e geradores. */
 
 import { doc, gravar, mesa, todos } from "./conexao.js";
 import { avisar, botao, botaoIcone, campo, chave, escolha, h, hora, novoId, vazio } from "./base.js";
@@ -49,32 +49,6 @@ export function abaDiario() {
       h("ul", { classe: "notas-sessao" }, notasDe(s.id).map((x) => h("li", { chave: "n" + x.id, classe: x.resolvida ? "resolvida" : "" }, h("time", null, hora(x.quando)), x.marca !== "Nota" && h("small", { classe: "selo" }, x.marca), h("span", { classe: "cresce" }, x.texto), botaoIcone("engrenagem", "Editar nota", () => editarNota(x.id))))))),
     !sessoes.length && vazio("A primeira nota abre a sessão 1. O fim de cada combate também é anotado aqui."),
   ];
-}
-
-/* ---------- Oferendas ----------
-   Regras da campanha: uma grande ou três pequenas sobem um nível do item especial.
-   Nos níveis 5, 11 e 17 é preciso uma grande de cada personagem. */
-
-const editarOferenda = (id) => editarDoc("oferenda", id, id != null ? "Oferenda" : "Nova oferenda", [["quem", "Quem ofereceu", "escolha", { numero: true, lista: todos("personagem").map((p) => [p.id, p.nome]) }], ["tipo", "Tipo", "escolha", { lista: [["Pacto", "Pacto"], ["Sacrificio", "Sacrifício"], ["Tesouro", "Tesouro"]] }], ["grande", "É uma oferenda grande", "sim"], ["descricao", "O que foi oferecido", "area"], ["com_quem", "Com quem"], ["termos", "Termos do pacto", "area", { linhas: 2 }], ["cobranca", "O que será cobrado", "texto", { largo: true }], ["cobrado", "Já foi cobrado", "sim"], ["nivel", "Nível em que contou", "numero"]],
-  { quem: todos("personagem")[0]?.id, tipo: "Tesouro", grande: false, nivel: doc("config", 0)?.nivel || 1, quando: Date.now() });
-export function abaOferendas() {
-  const nivel = doc("config", 0)?.nivel || 1, grupo = todos("personagem"), lista = todos("oferenda", (a, b) => (b.quando || 0) - (a.quando || 0));
-  const livres = lista.filter((o) => !o.gasta), marco = [5, 11, 17].includes(nivel + 1);
-  const grandes = livres.filter((o) => o.grande), pequenas = livres.filter((o) => !o.grande);
-  const faltam = marco ? grupo.filter((p) => !grandes.some((o) => o.quem === p.id)) : [];
-  const pode = nivel < 20 && (marco ? grupo.length > 0 && !faltam.length : grandes.length > 0 || pequenas.length >= 3);
-  const subir = () => {
-    // As pequenas são gastas primeiro; o que sobra passa para o próximo nível.
-    const gastar = marco ? grupo.map((p) => grandes.find((o) => o.quem === p.id)) : pequenas.length >= 3 ? pequenas.slice(-3) : grandes.slice(-1);
-    gastar.forEach((o) => gravar("oferenda", o.id, { gasta: true, nivel: nivel + 1 }));
-    gravar("config", 0, { nivel: nivel + 1 });
-    avisar(`O grupo chegou ao nível ${nivel + 1}. Atualize as fichas.`, 6000);
-  };
-  return [h("div", { classe: "caixa linha" }, h("div", { classe: "cresce" }, h("h2", null, `Nível ${nivel}`), h("p", { classe: "dica" }, marco ? `O nível ${nivel + 1} é um marco: falta uma oferenda grande de ${faltam.map((p) => p.nome).join(", ") || "ninguém"}.` : `Para o nível ${nivel + 1}: uma grande (${grandes.length}) ou três pequenas (${pequenas.length}/3).`)), botao(`Subir para o nível ${nivel + 1}`, subir, { classe: "principal", disabled: !pode })),
-    botao("Registrar oferenda", () => editarOferenda(null)),
-    h("ul", { classe: "cartoes grade" }, lista.map((o) => h("li", { chave: "o" + o.id, classe: "cartao npc" + (o.gasta ? " morto" : "") }, h("header", null, h("div", null, h("b", null, `${o.tipo === "Sacrificio" ? "Sacrifício" : o.tipo} ${o.grande ? "grande" : "pequeno"}`), h("small", null, `${doc("personagem", o.quem)?.nome || "?"}${o.gasta ? `, usado no nível ${o.nivel}` : ""}`)), botaoIcone("engrenagem", "Editar", () => editarOferenda(o.id))),
-      h("p", null, o.descricao), o.com_quem && h("p", null, h("b", null, "Com: "), o.com_quem), o.cobranca && chave(`Cobrança: ${o.cobranca}`, o.cobrado, (v) => gravar("oferenda", o.id, { cobrado: v }))))),
-    h("p", { classe: "dica" }, "Os jogadores não veem esta contagem.")];
 }
 
 /* ---------- Geradores ----------

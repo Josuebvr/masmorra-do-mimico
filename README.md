@@ -41,6 +41,8 @@ src/                 servidor em Rust
   interno.rs         conversa entre a Comunidade e as Mesas (nunca exposta para fora)
   mesa/mod.rs        conexões, arquivos e protocolo de uma mesa
   mesa/nucleo.rs     regras: fichas, combate, movimento e o que cada jogador pode ver
+  mesa/progresso.rs  XP e níveis pelas regras de 2024
+  mesa/ataque.rs     ataque com alvo: rola, compara com a CA e tira a vida
   mesa/nevoa.rs      névoa e grade do mapa
   mesa/dados.rs      rolagem de dados (feita no servidor)
   recuperacao.rs     e-mail da conta e senha esquecida
@@ -133,6 +135,11 @@ por minuto e seis por dia para cada endereço.
   O mapa com névoa que o jogador baixa já vem pintado: o original nunca é enviado.
 - **A campanha não entra neste repositório.** Tudo em `web/` é público. O mestre traz o conteúdo pela aba
   Ajustes, "Trazer da Mesa do Mestre", escolhendo a pasta do aplicativo. É uma via só: nada volta para lá.
+- XP e nível seguem as regras de 2024: o XP das criaturas vencidas é dividido igual entre quem participou. O mestre dá
+  XP pela aba Nível, pela estrela no alto da tela ou pela estrela numa mensagem do jogador, e tudo pode ser desfeito.
+  "Quem derruba ganha em dobro" é uma opção da mesa e vem desligada.
+- Em combate, clicar num ataque ou magia abre a escolha do alvo e o servidor já tira a vida. No turno, cada um anda até
+  o deslocamento da ficha (sem nada escrito, 9 m). O mestre pode soltar o limite na aba Combate.
 - Limites (`src/mesas.rs` e `src/mesa/mod.rs`): 2 mesas e 100 MB por pessoa; 20 mesas e 1500 MB para o admin;
   12 jogadores por mesa; 40 MB por arquivo.
 - A voz vai direto de um navegador para o outro (WebRTC, até 8 pessoas). Sem servidor TURN, algumas redes

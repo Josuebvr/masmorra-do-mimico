@@ -5,10 +5,11 @@
 import { doc, gravarVarios, mesa, todos } from "./conexao.js";
 import { avisar, botao, chave, dialogo, h } from "./base.js";
 import { recortarRosto, reduzir, subir } from "./arquivos.js";
+import { LIMIARES } from "./niveis.js";
 
 const CORES = { paladino: "#f0845a", bruxa: "#c0a2dc", dragoa: "#dfb860" };
 const BASE_PROT = 9_000_001; // números dos três protagonistas, que no aplicativo não têm
-const PARTES = [["campanha", "Cenas, NPCs, criaturas, encontros, história, diário e oferendas"], ["imagens", "Mapas, retratos e documentos, com névoa e marcadores"], ["fichas", "Personagens e fichas"], ["textos", "História e regras (textos), e as tabelas dos geradores"], ["pdfs", "PDFs"], ["ambientes", "Sons de ambiente"], ["efeitos", "Efeitos sonoros"], ["musicas", "Músicas"]];
+const PARTES = [["campanha", "Cenas, NPCs, criaturas, encontros, história e diário"], ["imagens", "Mapas, retratos e documentos, com névoa e marcadores"], ["fichas", "Personagens e fichas"], ["textos", "História e regras (textos), e as tabelas dos geradores"], ["pdfs", "PDFs"], ["ambientes", "Sons de ambiente"], ["efeitos", "Efeitos sonoros"], ["musicas", "Músicas"]];
 const mb = (n) => `${(n / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
 
 /** As fichas são um arquivo de código. Ele roda isolado, sem acesso à página nem à sua conta. */
@@ -90,7 +91,6 @@ async function trazer(m, arq, quer) {
     (h_.caminhos || []).forEach((c) => por("caminho", c.id, { ...semId(c), decidem: (c.decidem || []).map(prot), escolhas: Object.fromEntries((c.escolhas || []).map((e, i) => [prot(i), e])) }));
     (h_.lacos || []).forEach((l) => por("laco", l.id, { de: dono(l.de), para: dono(l.para), texto: l.texto, segredo: l.segredo, revelado: l.revelado }));
     (h_.relogios || []).forEach((r) => por("relogio", r.id, { ...semId(r), mostrar: false }));
-    (m.oferendas || []).forEach((o, i) => por("oferenda", 9_100_000 + i, { ...o, quem: typeof o.quem === "number" ? prot(o.quem) : prot(["paladino", "bruxa", "dragoa"].indexOf(o.quem)), quando: Date.parse(o.quando) || i, gasta: (o.nivel || 0) < m.nivel }));
     (m.sessoes || []).forEach((s) => {
       por("sessao", 9_200_000 + s.numero, { numero: s.numero, titulo: s.titulo, data: s.data, resumo: s.resumo });
       (s.notas || []).forEach((n) => por("nota", n.id, { sessao: 9_200_000 + s.numero, quando: Date.parse(`${s.data}T${n.hora || "00:00"}`) || n.id, marca: n.marca || "Nota", texto: n.texto, resolvida: n.resolvida, cena: n.cena }));
@@ -105,7 +105,7 @@ async function trazer(m, arq, quer) {
         if (!f) return;
         const { id, nome, epiteto, nivel, ...ficha } = f;
         // Vida, bolsa e anotações do que já está em jogo online não são tocadas.
-        por("personagem", prot(i), { nome: p.nome || nome, epiteto, nivel, cor: CORES[p.id] || null, ficha, ordem: i, retrato: retratoDe(m, nome),
+        por("personagem", prot(i), { nome: p.nome || nome, epiteto, nivel, ...(ja?.xp != null && { xp: Math.max(ja.xp, LIMIARES[nivel - 1] ?? 0) }), cor: CORES[p.id] || null, ficha, ordem: i, retrato: retratoDe(m, nome),
           ...(!ja && { dono: null, ficha_aberta: true, ferimento: p.ferimento, temporarios: p.temporarios, dados_gastos: p.dados_gastos, gastos: p.gastos, condicoes: p.condicoes, sucessos: p.sucessos, falhas: p.falhas, inventario: p.inventario || "", anotacoes: p.anotacoes || "" }) });
         const item = apelido(f.artefato?.nome), carta = { entregue: ja?.carta?.entregue ?? !!p.carta_entregue };
         for (const lado of ["frente", "verso"]) {

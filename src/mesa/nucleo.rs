@@ -16,16 +16,26 @@ use super::{
     nevoa::Desenho,
 };
 
+#[path = "ataque.rs"]
+mod ataque;
+pub use ataque::Ataque;
+#[path = "progresso.rs"]
+mod progresso;
+pub use progresso::{AcaoXp, Premio};
+
 pub type Id = i64;
 
 /// Tipos que o mestre grava livremente. O `combate` fica de fora: só muda pelas ações.
 pub const TIPOS: &[&str] = &[
     "config", "palco", "som", "personagem", "peca", "area", "imagem", "arquivo", "texto", "clima", "ambiente", "efeito",
-    "cena", "npc", "criatura", "encontro", "acontecimento", "caminho", "laco", "relogio", "oferenda", "sessao", "nota",
+    "cena", "npc", "criatura", "encontro", "acontecimento", "caminho", "laco", "relogio", "sessao", "nota", "xp",
+    "oferenda", // não tem mais tela; fica para as cópias de segurança antigas
 ];
 
 const CONCENTRANDO: &str = "Concentrando";
 const INCONSCIENTE: &str = "Inconsciente";
+/// Com uma destas, o deslocamento é zero.
+const PRENDEM: &[&str] = &["Agarrado", "Contido", INCONSCIENTE, "Paralisado", "Petrificado"];
 /// Quem tem uma destas não consegue se concentrar.
 const INCAPACITAM: [&str; 5] = ["Atordoado", "Incapacitado", INCONSCIENTE, "Paralisado", "Petrificado"];
 const TEXTO_DO_JOGADOR: usize = 12_000;
@@ -96,6 +106,7 @@ pub enum AcaoPersonagem {
     DescansoCurto,
     DescansoLongo,
     Reviver,
+    SubirNivel { #[serde(default)] rolar: bool },
 }
 
 #[derive(Deserialize, Debug)]
@@ -121,7 +132,9 @@ pub enum AcaoCombate {
     Fase { id: Id },
     Editar { id: Id, campos: Map<String, Value> },
     Retirar { id: Id },
-    Encerrar,
+    /// Neste turno, quem está na vez anda quanto o mestre quiser.
+    SemLimite { ligado: bool },
+    Encerrar { #[serde(default)] xp: Option<Premio> },
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -149,6 +162,8 @@ pub struct Participante {
     pub lendarias_gastas: u32,
     pub resistencias_gastas: u32,
     pub fase: usize,
+    /// O personagem da vez quando a criatura caiu. É palpite: o mestre corrige no fim da luta.
+    pub derrubado_por: Option<Id>,
 }
 impl Participante {
     fn pv_max(&self) -> i32 {
@@ -176,8 +191,13 @@ pub struct Combate {
     pub vez: Id,
     pub proximo_id: Id,
     pub participantes: Vec<Participante>,
+    /// Quem o mestre tirou no meio da luta. Ainda conta para o XP.
+    pub sairam: Vec<Participante>,
     /// Metros que o personagem da vez já andou neste turno.
     pub andou: f64,
+    /// Quantas vezes correu neste turno: cada uma soma o deslocamento de novo.
+    pub corridas: u32,
+    pub sem_limite: bool,
 }
 impl Combate {
     fn entrar(&mut self, p: Participante) {
@@ -189,6 +209,9 @@ impl Combate {
     }
     fn do_personagem(&mut self, personagem: Id) -> Option<&mut Participante> {
         self.participantes.iter_mut().find(|p| p.personagem == Some(personagem))
+    }
+    fn abrir_vez(&mut self, id: Id) {
+        (self.vez, self.andou, self.corridas, self.sem_limite) = (id, 0.0, 0, false);
     }
     fn personagem_da_vez(&self) -> Option<Id> {
         (self.rodada > 0).then(|| self.participantes.iter().find(|p| p.id == self.vez)?.personagem).flatten()
@@ -462,6 +485,7 @@ impl Nucleo {
                 self.mudar("personagem", id, |p| p["ferimento"] = (Self::pv_max(p) - 1).into());
                 self.acordar(id);
             }
+            AcaoPersonagem::SubirNivel { rolar } => return self.subir_de_nivel(quem, id, rolar, dado),
         }
         Ok(feito)
     }
@@ -588,8 +612,7 @@ impl Nucleo {
             let j = (i + passo) % n;
             if !self.fora(&k.participantes[j]) {
                 k.rodada += u32::from(i + passo >= n);
-                k.vez = k.participantes[j].id;
-                k.andou = 0.0;
+                k.abrir_vez(k.participantes[j].id);
                 k.participantes[j].lendarias_gastas = 0;
                 return true;
             }
@@ -732,7 +755,7 @@ impl Nucleo {
             }
             AcaoCombate::Vez { id } => {
                 k.um(id)?;
-                (k.vez, k.andou) = (id, 0.0);
+                k.abrir_vez(id);
             }
             AcaoCombate::Ordem { id, passo } => {
                 if let Some(i) = k.participantes.iter().position(|p| p.id == id)
@@ -742,6 +765,7 @@ impl Nucleo {
                 }
             }
             AcaoCombate::Dano { id, n, .. } => {
+                let da_vez = k.personagem_da_vez();
                 let p = k.um(id)?;
                 if n > 0 && !p.caiu() {
                     let n = n.min(99_999);
@@ -754,6 +778,7 @@ impl Nucleo {
                     let nome = texto(&p.ficha, "nome").to_string();
                     if p.caiu() {
                         feito.avisos.push(format!("{nome} caiu"));
+                        p.derrubado_por = da_vez;
                         p.condicoes.retain(|c| c != CONCENTRANDO);
                         esquecer(p, CONCENTRANDO);
                     } else if p.condicoes.iter().any(|c| c == CONCENTRANDO) {
@@ -822,14 +847,27 @@ impl Nucleo {
                 if k.rodada > 0 && k.vez == id {
                     self.passar(&mut k);
                 }
-                k.participantes.retain(|p| p.id != id);
+                if let Some(i) = k.participantes.iter().position(|p| p.id == id) {
+                    let p = k.participantes.remove(i);
+                    if k.rodada > 0 {
+                        k.sairam.push(p);
+                    }
+                }
                 let pecas: Vec<Id> = self.todos("peca").filter(|(_, p)| id_em(p, "participante") == Some(id)).map(|x| x.0).collect();
                 pecas.into_iter().for_each(|i| self.tirar("peca", i));
             }
-            AcaoCombate::Encerrar => {
+            AcaoCombate::SemLimite { ligado } => k.sem_limite = ligado,
+            AcaoCombate::Encerrar { xp } => {
+                let mut resumo = self.resumo(&k);
+                if let Some(premio) = xp.filter(|x| !x.partes.is_empty()) {
+                    let nome = |id: &Id| self.doc("personagem", *id).map_or("", |p| texto(p, "nome")).to_string();
+                    let quem: Vec<String> = premio.partes.iter().map(|(id, n)| format!("{} {n:+}", nome(id))).collect();
+                    resumo += &format!(" XP: {}.", quem.join(", "));
+                    feito = self.premiar(premio, agora)?;
+                }
                 self.soltar_pecas();
                 if k.rodada > 0 {
-                    self.anotar(&self.resumo(&k), agora);
+                    self.anotar(&resumo, agora);
                 }
                 self.guardar_combate(None);
                 return Ok(feito);
@@ -887,6 +925,26 @@ impl Nucleo {
         Some((id, self.doc("imagem", id)?))
     }
 
+    /// Quantos metros quem está na vez pode andar neste turno, contando as corridas.
+    fn limite(&self, k: &Combate) -> f64 {
+        let Some(p) = k.participantes.iter().find(|p| p.id == k.vez) else { return 0.0 };
+        let (ficha, condicoes) = match p.personagem.and_then(|id| self.doc("personagem", id)) {
+            Some(x) => (&x["ficha"], textos(x, "condicoes")),
+            None => (&p.ficha, p.condicoes.clone()),
+        };
+        if condicoes.iter().any(|c| PRENDEM.contains(&c.as_str())) { 0.0 } else { metros_da_ficha(&ficha["desl"]) * f64::from(1 + k.corridas) }
+    }
+    /// Quem está na vez corre: ganha o deslocamento mais uma vez. Zero desiste.
+    pub fn correr(&mut self, quem: Papel, vezes: u32) -> Resposta {
+        let mut k = self.combate().filter(|k| k.rodada > 0).ok_or("sem_combate")?;
+        if let Papel::Jogador(_) = quem {
+            self.conferir_dono(quem, k.personagem_da_vez().ok_or(SEM_PERMISSAO)?)?;
+        }
+        k.corridas = vezes.min(3);
+        self.guardar_combate(Some(k));
+        Ok(Feito::default())
+    }
+
     pub fn mover(&mut self, quem: Papel, peca: Id, x: f64, y: f64) -> Resposta {
         if !x.is_finite() || !y.is_finite() {
             return Err("pedido_invalido");
@@ -898,13 +956,15 @@ impl Nucleo {
         let mapa = id_em(p, "mapa").and_then(|m| self.doc("imagem", m)).ok_or(INEXISTENTE)?;
         let (desenho, prop) = (Desenho::de(&mapa["desenho"]), Self::prop(mapa));
         let mut k = self.combate().filter(|k| k.rodada > 0);
-        let na_vez = personagem.is_some() && k.as_ref().and_then(Combate::personagem_da_vez) == personagem;
+        let participante = id_em(p, "participante");
+        let na_vez = k.as_ref().is_some_and(|k| if personagem.is_some() { k.personagem_da_vez() == personagem } else { participante == Some(k.vez) });
+        let regra = self.config("movimento").as_str().unwrap_or("vez");
         if let Papel::Jogador(_) = quem {
             self.conferir_dono(quem, personagem.ok_or(SEM_PERMISSAO)?)?;
             if self.mapa_ativo().map(|m| m.0) != id_em(p, "mapa") {
                 return Err(SEM_PERMISSAO);
             }
-            match self.config("movimento").as_str().unwrap_or("vez") {
+            match regra {
                 "travado" => return Err("movimento_travado"),
                 "vez" if k.is_some() && !na_vez => return Err("fora_da_vez"),
                 _ => {}
@@ -915,7 +975,12 @@ impl Nucleo {
             }
         }
         if na_vez && let Some(k) = &mut k {
-            k.andou += desenho.grade.metros(de, [x, y], prop);
+            let andou = k.andou + desenho.grade.metros(de, [x, y], prop);
+            // A folga é para a conta com vírgula, não para andar mais.
+            if regra != "livre" && !k.sem_limite && andou > self.limite(k) + 0.01 {
+                return Err("sem_deslocamento");
+            }
+            k.andou = andou;
             self.guardar_combate(Some(k.clone()));
         }
         self.mudar("peca", peca, |p| (p["x"], p["y"]) = (x.into(), y.into()));
@@ -969,6 +1034,7 @@ impl Nucleo {
         json!({
             "nivel": self.config("nivel"),
             "movimento": self.config("movimento").as_str().unwrap_or("vez"),
+            "subir_sozinho": self.config("subir_sozinho").as_bool().unwrap_or(true),
         })
     }
     fn visao_palco(&self) -> Value {
@@ -993,13 +1059,13 @@ impl Nucleo {
     fn visao_companheiro(&self, id: Id, p: &Value) -> Value {
         json!({
             "id": id, "nome": p["nome"], "epiteto": p["epiteto"], "dono": p["dono"], "cor": p["cor"],
-            "mini": self.rosto(p), "vida": Self::vida(p), "condicoes": p["condicoes"], "morte": Self::morte(p),
+            "nivel": self.nivel(p), "mini": self.rosto(p), "vida": Self::vida(p), "condicoes": p["condicoes"], "morte": Self::morte(p),
         })
     }
     fn visao_ficha(&self, id: Id, p: &Value, k: Option<&Combate>) -> Value {
-        let mut v = json!({ "id": id, "mini": self.rosto(p), "arte": self.arte(id_em(p, "retrato")) });
+        let mut v = json!({ "id": id, "mini": self.rosto(p), "arte": self.arte(id_em(p, "retrato")), "nivel": self.nivel(p), "xp": self.xp(p) });
         for campo in [
-            "nome", "epiteto", "nivel", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
+            "nome", "epiteto", "ganho", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
             "inventario", "anotacoes", "sucessos", "falhas", "ficha_aberta",
         ] {
             v[campo] = p[campo].clone();
@@ -1103,19 +1169,22 @@ impl Nucleo {
                 if let Some((id, x)) = p.personagem.and_then(|id| Some((id, self.doc("personagem", id)?))) {
                     let mut v = self.visao_companheiro(id, x);
                     v["personagem"] = id.into();
+                    v["alvo"] = p.id.into();
                     v["meu"] = meu(p).into();
                     v["ativo"] = ativo.into();
                     v["caido"] = Self::morto(x).into();
                     return v;
                 }
                 json!({
-                    "id": format!("c{}", p.id), "nome": p.nome_publico(), "lado": p.ficha["lado"], "ativo": ativo, "ferido": ferido(p),
+                    "id": format!("c{}", p.id), "alvo": p.id, "nome": p.nome_publico(), "lado": p.ficha["lado"], "ativo": ativo, "ferido": ferido(p),
                     "caido": p.caiu(), "mini": self.mini(id_em(&p.ficha, "retrato")),
                 })
             })
             .collect();
         let minha_vez = k.participantes.iter().any(|p| p.id == k.vez && meu(p));
-        json!({ "rodada": rodada, "lista": ordem, "minha_vez": minha_vez, "andou": if minha_vez { json!(k.andou) } else { Value::Null } })
+        json!({ "rodada": rodada, "lista": ordem, "minha_vez": minha_vez, "andou": if minha_vez { json!(k.andou) } else { Value::Null },
+            "limite": if minha_vez && !k.sem_limite && self.config("movimento") != "livre" { json!(self.limite(k)) } else { Value::Null },
+            "corridas": if minha_vez { k.corridas } else { 0 } })
     }
     fn visao_biblioteca(&self, nome: &str) -> Value {
         let mut v = vec![];
@@ -1212,6 +1281,18 @@ fn ferido(p: &Participante) -> bool {
     p.ficha["mostrar_ferido"].as_bool().unwrap_or(true) && p.pv_max() > 0 && p.pv() > 0 && p.pv() * 2 <= p.pv_max()
 }
 /// Metade do dano, no mínimo 10 e no máximo 30.
+/// `9 m`, `10,5 m, voo 18 m` ou `30 pés`: vale o primeiro número. Sem nada escrito, 9 m.
+fn metros_da_ficha(v: &Value) -> f64 {
+    if let Some(n) = v.as_f64() {
+        return n.max(0.0);
+    }
+    let t = v.as_str().unwrap_or("").to_lowercase().replace(',', ".");
+    let numero: String = t.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let resto = t.split_once(&numero).map_or("", |x| x.1).trim_start();
+    let em_pes = resto.starts_with("pé") || resto.starts_with("pe") || resto.starts_with("ft");
+    numero.trim_end_matches('.').parse::<f64>().map_or(9.0, |n| if em_pes { n * 0.3 } else { n })
+}
+
 fn cd_de_concentracao(dano: i32) -> i32 {
     (dano / 2).clamp(10, 30)
 }

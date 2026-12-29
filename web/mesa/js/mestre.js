@@ -13,13 +13,14 @@ import { abaGente } from "./mestre-gente.js";
 import { abaLivros } from "./mestre-livros.js";
 import { abaSons, pararMusica } from "./mestre-som.js";
 import { abaHistoria } from "./mestre-historia.js";
-import { abaDiario, abaGeradores, abaOferendas } from "./mestre-diario.js";
+import { abaDiario, abaGeradores } from "./mestre-diario.js";
+import { abaNivel, darXp } from "./mestre-nivel.js";
 import { abaAjustes } from "./ajustes.js";
 
 const ABAS = {
   cenas: ["Cenas", "cena", abaCenas], mapa: ["Mapa", "mapa", abaMapa], combate: ["Combate", "espadas", abaCombate], gente: ["Gente", "gente", abaGente],
   livros: ["Biblioteca", "livro", abaLivros], sons: ["Sons", "som", abaSons], historia: ["História", "historia", abaHistoria], diario: ["Diário", "diario", abaDiario],
-  oferendas: ["Oferendas", "chama", abaOferendas], geradores: ["Geradores", "dado", abaGeradores], ajustes: ["Ajustes", "engrenagem", abaAjustes],
+  nivel: ["Nível", "estrela", abaNivel], geradores: ["Geradores", "dado", abaGeradores], ajustes: ["Ajustes", "engrenagem", abaAjustes],
 };
 
 export function telaMestre(raiz, sairDaMesa) {
@@ -51,6 +52,7 @@ export function telaMestre(raiz, sairDaMesa) {
     pintar(topo, botaoIcone("casa", "Minhas mesas", sairDaMesa), h("h1", null, mesa.nome),
       h("div", { classe: "no-palco" + (p.escondido ? " escondido" : "") }, h("small", null, "Os jogadores veem"), h("b", null, vendo || "Nada ainda")),
       botao(p.escondido ? "Mostrar a tela" : "Esconder a tela", () => esconder(!p.escondido), { classe: p.escondido ? "principal" : "", "aria-pressed": String(!!p.escondido) }),
+      botao("Dar XP", () => darXp()),
       m && h("div", { classe: "no-palco" }, h("small", null, "Tocando"), h("b", null, m.nome)), m && botaoIcone("parar", "Parar a música", pararMusica),
       h("div", { classe: "topo-gente" }, mesa.jogadores.map((n) => h("span", { classe: "rosto mini" + (mesa.online.has(n) ? " aqui" : ""), title: n + (mesa.online.has(n) ? "" : " (fora)"), estilo: { "--cor": corDe(n) } }, [...n][0]))),
       h("label", { classe: "volume", title: "Volume só para você" }, icone("som", 18), h("input", { type: "range", min: 0, max: 1, step: 0.02, valor: som.volume, "aria-label": "Seu volume", oninput: (e) => regular(+e.target.value) })));
@@ -64,6 +66,7 @@ export function telaMestre(raiz, sairDaMesa) {
       pintarAba();
     }),
     ouvir("presenca", () => { pintarTopo(); if (["gente", "ajustes"].includes(aba)) pintarAba(); }),
+    ouvir("dar_xp", darXp),
     montarConversa(conversa),
   ];
   pintarTopo(); pintarTurnos(); pintarTrilho(); pintarAba();

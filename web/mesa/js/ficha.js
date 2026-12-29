@@ -4,6 +4,8 @@ import { enviar, mesa } from "./conexao.js";
 import { ATRIBUTOS, CONDICOES, PERICIAS, avisar, botao, botaoIcone, campo, chave, depois, dialogo, h, opcoes, sinal } from "./base.js";
 import { imagem, reduzir, rosto, subir, escolherArquivos } from "./arquivos.js";
 import { rolar } from "./conversa.js";
+import { atacar } from "./alvo.js";
+import { progresso } from "./niveis.js";
 
 let modo = "normal";
 const abas = new Map(); // personagem -> aba aberta
@@ -46,6 +48,8 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   const pode = !mesa.ver;
   const d20 = (rotulo, bonus) => { rolar(rotulo, `1d20${bonus >= 0 ? "+" : ""}${bonus}`, { modo, personagem: p.id }); modo = "normal"; repintar(); };
   const teste = (rotulo, bonus, classe, treinado) => h("button", { type: "button", classe, "data-treinado": treinado, title: `Rolar ${rotulo}`, onclick: () => d20(rotulo, bonus) }, h("span", null, rotulo), h("b", null, sinal(bonus)));
+  /** Na luta, escolhe o alvo e já tira a vida. Fora dela, só rola. */
+  const golpear = (g, semAlvo) => atacar({ personagem: p.id, modo, ...g, semAlvo }).then?.(() => { if (modo !== "normal") { modo = "normal"; repintar(); } });
   const pv = pvDe(p), max = pvMax(p), cond = p.condicoes || [];
   const aba = abas.get(p.id) || "acoes";
   const trocar = (a) => { abas.set(p.id, a); repintar(); };
@@ -76,8 +80,8 @@ export function ficha(p, repintar, { mestre = false } = {}) {
 
   const ataque = ([nome, bonus, dano, nota], magico) => h("li", { classe: "ataque" },
     h("div", null, h("b", null, nome), nota && h("small", null, nota)),
-    rolavel(bonus) ? h("button", { type: "button", title: "Rolar o ataque", onclick: () => d20(nome, parseInt(bonus.replace("−", "-"), 10)) }, bonus) : bonus && h("span", null, bonus),
-    /\dd\d|\d/.test(dano || "") && h("button", { type: "button", title: "Rolar o dano. Com Shift, dano crítico.", onclick: (e) => rolar(`${nome}: dano`, dano, { critico: e.shiftKey, personagem: p.id }) }, dano));
+    rolavel(bonus) ? h("button", { type: "button", title: "Rolar o ataque", onclick: () => { const n = parseInt(bonus.replace("−", "-"), 10); golpear({ nome, bonus: n, efeito: dano }, () => d20(nome, n)); } }, bonus) : bonus && h("span", null, bonus),
+    /\dd\d|\d/.test(dano || "") && h("button", { type: "button", title: "Rolar o dano. Com Shift, dano crítico.", onclick: (e) => { const critico = e.shiftKey; golpear({ nome, efeito: dano, critico }, () => rolar(`${nome}: dano`, dano, { critico, personagem: p.id })); } }, dano));
   const recurso = ([nome, maximo, volta]) => {
     const reserva = !maximo && nome.match(/^(.*?):\s*(\d+)\s*pontos?/), total = reserva ? +reserva[2] : maximo, gasto = Math.min(total, p.gastos?.[nome] || 0);
     if (!total) return h("li", { classe: "recurso" }, h("div", null, h("b", null, nome), h("small", null, volta)));
@@ -89,6 +93,13 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   };
   const blocos = (lista) => (lista || []).map(([n, t]) => h("details", { chave: "c" + n }, h("summary", null, n), h("p", null, t)));
 
+  const ataqueMagico = rolavel(f.magia?.ataque) ? parseInt(f.magia.ataque.replace("−", "-"), 10) : null;
+  const magiaComDados = (nome, texto = "") => {
+    const dados = texto.match(/\d+d\d+(?:\s*\+\s*\d+)?/)?.[0];
+    // O texto da magia diz se é cura e se pede ataque; quem joga pode trocar na hora.
+    const cura = /\b(cura|recupera)/i.test(texto) && !/dano/i.test(texto), teste = /ataque/i.test(texto) && !/salvaguarda/i.test(texto);
+    return dados && botao(`Rolar ${dados}`, () => golpear({ nome, efeito: dados, magia: true, cura, bonus: ataqueMagico, teste: teste && !cura }, () => rolar(nome, dados, { personagem: p.id })));
+  };
   const dvTotal = parseInt(f.dv, 10) || 0;
   const art = f.artefato;
   const paginas = {
@@ -101,9 +112,9 @@ export function ficha(p, repintar, { mestre = false } = {}) {
           h("span", { classe: "contador" }, h("b", null, `${Math.max(0, dvTotal - (p.dados_gastos || 0))}/${dvTotal}`), pode && botao("Rolar", () => agir(p, "dado_de_vida"))))),
       f.magia && [
         h("h3", null, `Magias, ${f.magia.atributo}`), h("p", { classe: "dica" }, `CD ${f.magia.cd} · ataque ${f.magia.ataque}`),
-        rolavel(f.magia.ataque) && botao(`Atacar com magia ${f.magia.ataque}`, () => d20("Ataque mágico", parseInt(f.magia.ataque.replace("−", "-"), 10))),
+        rolavel(f.magia.ataque) && botao(`Atacar com magia ${f.magia.ataque}`, () => golpear({ nome: "Ataque mágico", bonus: ataqueMagico, efeito: "" }, () => d20("Ataque mágico", ataqueMagico))),
         (f.magia.lista || []).map(([circulo, nome, texto]) => h("details", { chave: "m" + nome }, h("summary", null, nome, h("small", null, circulo)), h("p", null, texto),
-          /\d+d\d+/.test(texto) && botao(`Rolar ${texto.match(/\d+d\d+(?:\s*\+\s*\d+)?/)[0]}`, () => rolar(nome, texto.match(/\d+d\d+(?:\s*\+\s*\d+)?/)[0], { personagem: p.id })))),
+          magiaComDados(nome, texto))),
       ],
     ]],
     testes: ["Testes", () => [
@@ -133,7 +144,7 @@ export function ficha(p, repintar, { mestre = false } = {}) {
     ]],
     passado: ["História", () => (f.cena || []).length || p.arte ? [p.arte != null && imagem(p.arte, p.nome, "arte"), h("h3", null, (f.cena || [])[0]), (f.cena || []).slice(1).map((t) => h("p", null, t))] : h("p", { classe: "dica" }, "A ficha ainda não conta a história deste personagem.")],
   };
-  return h("article", { classe: "ficha", chave: "ficha" + p.id }, cabeca, vida,
+  return h("article", { classe: "ficha", chave: "ficha" + p.id }, cabeca, vida, progresso(p, mestre),
     h("nav", { classe: "subabas", role: "tablist" }, Object.entries(paginas).map(([k, [t]]) => h("button", { type: "button", role: "tab", "aria-selected": String(aba === k), onclick: () => trocar(k) }, t))),
     h("div", { classe: "ficha-pagina", chave: "pag" + aba }, paginas[aba][1]()));
 }

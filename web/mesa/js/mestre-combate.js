@@ -9,15 +9,11 @@ import { tocarClima } from "./mestre-som.js";
 import { rolar } from "./conversa.js";
 import { formulario } from "./form.js";
 import { ataquesDe, camposCriatura } from "./mestre-gente.js";
+import { atacar } from "./alvo.js";
+import { dificuldade, fecharCombate } from "./mestre-nivel.js";
+import { emMetros } from "./mapa.js";
 
 export const lutar = (acao, extra = {}) => enviar({ tipo: "combate", acao, ...extra });
-/** XP por personagem para uma luta fácil, média e difícil, do nível 1 ao 20. */
-const ORCAMENTO = [[50, 75, 100], [100, 150, 200], [150, 225, 400], [250, 375, 500], [500, 750, 1100], [600, 1000, 1400], [750, 1300, 1700], [1000, 1700, 2100], [1300, 2000, 2600], [1600, 2300, 3100], [1900, 2900, 4100], [2200, 3700, 4700], [2600, 4200, 5400], [2900, 4900, 6200], [3300, 5400, 7800], [3800, 6100, 9800], [4500, 7200, 11700], [5000, 8700, 14200], [5500, 10700, 17200], [6400, 13200, 22000]];
-function dificuldade(criaturas, quantos) {
-  const xp = criaturas.reduce((s, [id, n]) => { const c = doc("criatura", id); return s + (c?.lado === "Aliado" ? 0 : (c?.xp || 0) * n); }, 0);
-  const nivel = doc("config", 0)?.nivel || 1, [f, m, d] = ORCAMENTO[Math.min(20, Math.max(1, nivel)) - 1].map((x) => x * Math.max(1, quantos));
-  return `${xp.toLocaleString("pt-BR")} XP: ${xp > d ? "além do difícil" : xp > m ? "difícil" : xp > f ? "médio" : "fácil"} para ${quantos} de nível ${nivel}`;
-}
 
 const montagem = { nome: "", encontro: null, fora: new Set(), criaturas: new Map() };
 function abrirEncontro(e) {
@@ -46,7 +42,7 @@ function montar(refazer) {
       campo("Nome", h("input", { valor: montagem.nome, placeholder: "Emboscada na estrada", oninput: (e) => (montagem.nome = e.target.value) })),
       h("div", { classe: "marcas" }, gente.map((p) => h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !montagem.fora.has(p.id), onchange: (e) => { montagem.fora[e.target.checked ? "delete" : "add"](p.id); refazer(); } }), h("span", null, p.nome)))),
       lista.length > 0 && h("p", null, lista.map(([id, n]) => `${n}× ${doc("criatura", id).nome}`).join(", ")),
-      lista.length > 0 && h("p", { classe: "dica" }, dificuldade(lista, dentro.length)),
+      lista.length > 0 && h("p", { classe: "dica" }, dificuldade(lista.reduce((s, [id, n]) => s + (doc("criatura", id).lado === "Aliado" ? 0 : (doc("criatura", id).xp || 0) * n), 0), dentro)),
       h("div", { classe: "pilha linha" },
         botao("Chamar para a luta", () => {
           if (!dentro.length && !lista.length) return avisar("Escolha quem vai lutar.");
@@ -58,12 +54,30 @@ function montar(refazer) {
 }
 
 const nomeDe = (p) => (p.personagem != null ? doc("personagem", p.personagem)?.nome : p.ficha.nome) || "?";
-const encerrar = async () => { if (await confirmar("Encerrar o combate", "O resumo vai para o diário e as peças ficam no mapa.", "Encerrar")) lutar("encerrar"); };
+const encerrar = async (k) => { const v = await fecharCombate(k); if (v) lutar("encerrar", v); };
+
+/** Quanto quem está na vez andou e pode andar. A conta que vale é a do servidor (nucleo.rs, `limite`). */
+export function deslocamentoDaVez() {
+  const k = doc("combate", 0), p = k?.rodada > 0 && k.participantes.find((x) => x.id === k.vez);
+  if (!p) return null;
+  const x = p.personagem != null ? doc("personagem", p.personagem) || {} : null, desl = (x ? x.ficha : p.ficha)?.desl;
+  const [, n, pes] = /(\d+(?:\.\d+)?)\s*(p[ée]|ft)?/i.exec(String(desl ?? "").replace(",", ".")) || [], metros = n == null ? 9 : +n * (pes ? 0.3 : 1);
+  const preso = ((x || p).condicoes || []).some((c) => ["Agarrado", "Contido", "Inconsciente", "Paralisado", "Petrificado"].includes(c));
+  const solto = k.sem_limite || doc("config", 0)?.movimento === "livre";
+  return { andou: k.andou || 0, corridas: k.corridas || 0, solto, limite: solto ? null : preso ? 0 : metros * (1 + (k.corridas || 0)) };
+}
+function andar() {
+  const d = deslocamentoDaVez();
+  return d && h("div", { classe: "linha andar" }, h("span", null, "Andou ", h("b", null, emMetros(d.andou)), d.limite != null ? ` de ${emMetros(d.limite)}` : ", sem limite"),
+    d.limite != null && botao(d.corridas ? "Correr mais" : "Correr", () => enviar({ tipo: "correr", vezes: d.corridas + 1 }), { classe: "pequeno", disabled: d.corridas >= 3 }), d.corridas > 0 && botao("Não correr", () => enviar({ tipo: "correr", vezes: d.corridas - 1 }), { classe: "pequeno" }),
+    doc("config", 0)?.movimento !== "livre" && botao(d.solto ? "Voltar a limitar" : "Sem limite neste turno", () => lutar("sem_limite", { ligado: !d.solto }), { classe: "pequeno" }));
+}
 
 function linha(k, p) {
   const x = p.personagem != null ? doc("personagem", p.personagem) || {} : null, f = p.ficha || {}, ativo = k.rodada > 0 && k.vez === p.id;
   const [pv, max, temp, cond] = x ? [pvDe(x), pvMax(x), x.temporarios, x.condicoes || []] : [Math.max(0, (f.pv || 0) - p.ferimento), f.pv || 0, p.temporarios, p.condicoes];
   const caiu = x ? (x.falhas || 0) >= 3 : max > 0 && pv === 0, fase = !x && (f.fases || [])[p.fase], ataques = x ? x.ficha?.ataques || [] : ataquesDe(f);
+  const golpe = (g, semAlvo) => atacar({ ...(x ? { personagem: p.personagem } : { participante: p.id }), ...g, semAlvo });
   const id = p.id, editar = (campos) => lutar("editar", { id, campos });
   const bolinhas = (rotulo, total, gastas, acao) => total > 0 && h("span", { classe: "bolas", title: rotulo }, h("small", null, rotulo), Array.from({ length: total }, (_, i) => h("button", { type: "button", classe: i < total - gastas ? "cheia" : "", "aria-label": `${rotulo}: ${total - gastas} de ${total}`, onclick: () => lutar(acao, { id, gastas: i < total - gastas ? total - i : total - i - 1 }) })));
   return h("li", { chave: "l" + id, classe: ["lutador", ativo && "ativo", caiu && "caido", p.oculto && "oculto", x ? "" : f.lado === "Aliado" ? "aliado" : "inimigo"].filter(Boolean).join(" ") },
@@ -83,9 +97,9 @@ function linha(k, p) {
     !x && h("div", { classe: "linha" }, bolinhas("Lendárias", f.lendarias, p.lendarias_gastas, "lendaria"), bolinhas("Resistências", f.resistencias, p.resistencias_gastas, "resistencia")),
     fase && pv * 100 <= max * fase.pv && h("div", { classe: "alerta-morte" }, h("div", null, h("b", null, fase.titulo), h("p", null, fase.notas)), botao("Entrar nesta fase", () => { lutar("fase", { id }); if (fase.clima != null) tocarClima(fase.clima); }, { classe: "principal" })),
     (f.membros || []).length > 0 && h("ul", { classe: "simples" }, f.membros.map((m, i) => h("li", null, h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !m.fora, onchange: (e) => editar({ membros: f.membros.map((y, j) => (j === i ? { ...y, fora: !e.target.checked } : y)) }) }), h("span", null, h("b", null, m.nome), m.notas && `: ${m.notas}`))))),
-    ativo && [ataques.length > 0 && h("div", { classe: "ataques-vez" }, ataques.map(([nome, bonus, dano]) => h("span", null, h("b", null, nome),
-        rolavel(bonus) && h("button", { type: "button", title: "Rolar o ataque", onclick: () => rolar(`${x ? nomeDe(p) : f.nome_publico || nomeDe(p)}: ${nome}`, `1d20${bonus}`) }, bonus),
-        dano && h("button", { type: "button", title: "Rolar o dano. Com Shift, crítico.", onclick: (e) => rolar(`${nome}: dano`, dano, { critico: e.shiftKey }) }, dano)))),
+    ativo && [andar(), ataques.length > 0 && h("div", { classe: "ataques-vez" }, ataques.map(([nome, bonus, dano]) => h("span", null, h("b", null, nome),
+        rolavel(bonus) && h("button", { type: "button", title: "Rolar o ataque", onclick: () => golpe({ nome, bonus: parseInt(bonus.replace("−", "-"), 10), efeito: dano }, () => rolar(`${x ? nomeDe(p) : f.nome_publico || nomeDe(p)}: ${nome}`, `1d20${bonus}`)) }, bonus),
+        dano && h("button", { type: "button", title: "Rolar o dano. Com Shift, crítico.", onclick: (e) => { const critico = e.shiftKey; golpe({ nome, efeito: dano, critico }, () => rolar(`${nome}: dano`, dano, { critico })); } }, dano)))),
       f.notas && h("p", { classe: "notas" }, f.notas), !x && botao("Mudar os números desta criatura", async () => { const v = await formulario(nomeDe(p), camposCriatura(), f); if (v) editar(v); }, { classe: "pequeno" })]);
 }
 const comPrazo = (id, nome) => dialogo(`Condição em ${nome}`, (fechar) => h("form", { onsubmit: (e) => { e.preventDefault(); const [c, r] = e.target.elements; lutar("condicao", { id, nome: c.value, rodadas: +r.value || 0 }); fechar(); } },
@@ -99,7 +113,7 @@ export function abaCombate(refazer) {
     h("header", { classe: "secao" }, h("h2", null, k.nome, h("small", null, k.rodada ? ` rodada ${k.rodada}` : " iniciativa")),
       k.rodada === 0 ? [botao("Rolar pelos inimigos", () => lutar("rolar_inimigos")), botao(faltam.length ? `Começar (faltam ${faltam.length})` : "Começar", () => lutar("comecar"), { classe: "principal" })] : botao("Próximo turno", () => lutar("proximo"), { classe: "principal" }),
       escolha("", [["", "Chamar mais alguém…"], ...todos("personagem").filter((p) => !dentro.has(p.id)).map((p) => ["p" + p.id, p.nome]), ...todos("criatura").map((c) => ["c" + c.id, c.nome])], (v) => { if (v) lutar(...(v[0] === "p" ? ["incluir_personagem", { personagem: +v.slice(1) }] : ["incluir", { criatura: +v.slice(1), n: 1 }])); refazer(); }, { "aria-label": "Chamar mais alguém" }),
-      botao("Encerrar", encerrar, { classe: "perigo" })),
+      botao("Encerrar", () => encerrar(k), { classe: "perigo" })),
     k.rodada === 0 && h("p", { classe: "dica" }, "Os jogadores já receberam o pedido de iniciativa. Você também pode digitar os números aqui."),
     h("ol", { classe: "lutadores" }, k.participantes.map((p) => linha(k, p))),
     !k.participantes.length && vazio("Ninguém na luta ainda."),

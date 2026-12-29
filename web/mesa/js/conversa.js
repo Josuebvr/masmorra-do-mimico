@@ -1,7 +1,7 @@
 /* A conversa da mesa: falas, cochichos e rolagens, tudo numa linha do tempo só. */
 
-import { enviar, mesa, ouvir, todos } from "./conexao.js";
-import { $, botaoIcone, confirmar, corDe, escolha, h, hora, markdown, pintar, vazio } from "./base.js";
+import { emitir, enviar, mesa, ouvir, todos } from "./conexao.js";
+import { $, avisar, botaoIcone, confirmar, corDe, escolha, h, hora, markdown, pintar, vazio } from "./base.js";
 import { painelVoz } from "./voz.js";
 
 let para = "", como = "", modo = "normal", pedindo = false, ultimoAviso = 0, ultimoTexto = "";
@@ -35,6 +35,10 @@ function mensagem(m, anterior) {
         h("span", { classe: "rolagem-total" }, d.total),
         h("span", { classe: "rolagem-info" }, h("b", null, m.texto || "Rolagem"), h("small", null, d.detalhe)))
       : h("div", { classe: "msg-texto" }, markdown(m.texto)),
+    mesa.mestre && !minha && botaoIcone("estrela", `Dar XP a ${nome}`, () => {
+      const dele = todos("personagem").filter((p) => p.dono === m.autor), p = dele.find((x) => x.nome === m.como) || dele[0];
+      if (p) emitir("dar_xp", { so: p.id, motivo: d ? m.texto : "Atuação" }); else avisar(`${m.autor} ainda não tem personagem.`);
+    }, { classe: "msg-xp" }),
     mesa.mestre && botaoIcone("lixo", "Apagar mensagem", async () => {
       if (await confirmar("Apagar mensagem", "Ela some para todos e não dá para desfazer.", "Apagar")) enviar({ tipo: "apagar_mensagem", id: m.id });
     }, { classe: "msg-apagar" }));

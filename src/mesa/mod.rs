@@ -26,7 +26,7 @@ use worker::*;
 
 use crate::{interno, regras, seguranca};
 use dados::Modo;
-use nucleo::{AcaoCombate, AcaoPersonagem, Id, Nucleo, Papel};
+use nucleo::{AcaoCombate, AcaoPersonagem, AcaoXp, Ataque, Id, Nucleo, Papel};
 
 const MENSAGENS_POR_PAGINA: i64 = 60;
 const PEDIDO_DO_JOGADOR: usize = 128 * 1024;
@@ -84,9 +84,12 @@ enum Pedido {
     Mover { peca: Id, x: f64, y: f64 },
     Apontar { mapa: Id, x: f64, y: f64 },
     PassarVez,
+    Correr { vezes: u32 },
+    Atacar(Ataque),
     Gravar { docs: Vec<Gravacao> },
     Remover { docs: Vec<Alvo> },
     Combate { #[serde(flatten)] acao: AcaoCombate },
+    Xp { #[serde(flatten)] acao: AcaoXp },
     TocarEfeito { arquivo: Id, volume: f64, inicio: f64, fim: f64 },
     Trazer { x: f64, y: f64, largura: f64 },
     Expulsar { nome: String },
@@ -630,6 +633,21 @@ impl Mesa {
                 feito
             }
             Pedido::PassarVez => self.nucleo.borrow_mut().proximo_turno(papel),
+            Pedido::Correr { vezes } => self.nucleo.borrow_mut().correr(papel, vezes),
+            Pedido::Atacar(ataque) => {
+                if !eu.mestre && !self.pode_falar(&eu.nome) {
+                    return Ok(Err("devagar"));
+                }
+                let golpe = match self.nucleo.borrow_mut().atacar(papel, ataque, &mut dado) {
+                    Ok(g) => g,
+                    Err(e) => return Ok(Err(e)),
+                };
+                for (rotulo, r) in golpe.rolagens {
+                    self.publicar_rolagem(eu, Some(golpe.como.clone()), &rotulo, r, golpe.secreto)?;
+                }
+                ws.send_with_str(json!({ "tipo": "aviso", "texto": golpe.resumo }).to_string())?;
+                Ok(nucleo::Feito { avisos: golpe.avisos, rolagem: None })
+            }
             Pedido::Apontar { mapa, x, y } => {
                 self.anunciar(&json!({ "tipo": "apontar", "mapa": mapa, "x": x, "y": y, "nome": eu.nome }), |_| true);
                 return Ok(Ok(()));
@@ -663,6 +681,7 @@ impl Mesa {
                 return Ok(Ok(()));
             }
             Pedido::Combate { acao } => self.nucleo.borrow_mut().lutar(acao, &mut dado, agora()),
+            Pedido::Xp { acao } => self.nucleo.borrow_mut().mexer_no_xp(acao, agora()),
             Pedido::TocarEfeito { arquivo, volume, inicio, fim } => {
                 self.anunciar(&json!({ "tipo": "efeito", "arquivo": arquivo, "volume": volume, "inicio": inicio, "fim": fim }), |_| true);
                 return Ok(Ok(()));

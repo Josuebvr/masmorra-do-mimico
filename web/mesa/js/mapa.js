@@ -110,6 +110,7 @@ export class Mapa {
     tela.className = "mapa-tela";
     tela.tabIndex = 0;
     tela.setAttribute("aria-label", "Mapa. Arraste para andar, use a roda para aproximar.");
+    this.sobra = null; // metros que a peça da vez ainda pode andar; nulo não limita
     this.el = Object.assign(document.createElement("div"), { className: "mapa" });
     this.el.dataset.k = "mapa";
     this.el._fixo = true;
@@ -327,6 +328,8 @@ export class Mapa {
     for (const a of d.areas || []) this.area(c, a, P, casa);
     (d.marcadores || []).forEach((m) => this.marcador(c, m, P([m.x, m.y])));
     let anima = false;
+    const daVez = this.sobra != null && (d.pecas || []).find((p) => p.ativo && (p.minha || this.mestre));
+    if (daVez) this.alcance(c, daVez, P, casa, this.gesto?.peca?.id === daVez.id ? this.gesto.de : [daVez.x, daVez.y]);
     for (const p of d.pecas || []) anima = this.peca(c, p, P, casa) || anima;
     anima = this.pintarGesto(c, P, casa, larg) || anima;
     this.pings = this.pings.filter((p) => t - p.t < 2600);
@@ -381,6 +384,15 @@ export class Mapa {
     if (a.revelada === false) c.setLineDash([6, 5]);
     c.fill(); c.stroke(); c.restore();
   }
+  /** Até onde a peça da vez ainda chega. Com grade a diagonal vale uma casa, então a área é quadrada. */
+  alcance(c, p, P, casa, de) {
+    const n = this.sobra / CASA_M, [x, y] = P(de);
+    const [x0, y0] = P([0, 0]), [x1, y1] = P([1, 1]);
+    c.save(); c.beginPath(); c.rect(x0, y0, x1 - x0, y1 - y0); c.clip(); c.fillStyle = "#f3d58a1f"; c.strokeStyle = "#f3d58a80"; c.lineWidth = 1.5;
+    c.beginPath();
+    if (this.grade?.ligada) { const l = (Math.floor(n + 0.01) + (p.casas || 1) / 2) * casa; c.rect(x - l, y - l, l * 2, l * 2); } else c.arc(x, y, n * casa, 0, 7);
+    c.fill(); c.stroke(); c.restore();
+  }
   peca(c, p, P, casa) {
     const g = this.gesto?.tipo === "peca" && this.gesto.peca.id === p.id ? this.gesto : null;
     const alvo = g ? g.ate : [p.x, p.y];
@@ -409,9 +421,9 @@ export class Mapa {
     c.restore();
     if (r > 13) this.rotulo(c, p.nome, x, y + r + 12, p.minha ? "#f3d58a" : undefined);
     if (g?.moveu) {
-      const de = P(g.de);
-      c.setLineDash([6, 5]); this.linha(c, [de, [x, y]], "#f3d58a"); c.setLineDash([]);
-      this.rotulo(c, emMetros(metros(g.de, g.ate, this.grade, this.prop)), x, y - r - 14, "#f3d58a");
+      const de = P(g.de), n = metros(g.de, g.ate, this.grade, this.prop), limita = p.ativo && this.sobra != null, tom = limita && n > this.sobra + 0.01 ? "#f87171" : "#f3d58a";
+      c.setLineDash([6, 5]); this.linha(c, [de, [x, y]], tom); c.setLineDash([]);
+      this.rotulo(c, emMetros(n) + (limita ? ` de ${emMetros(this.sobra)}` : ""), x, y - r - 14, tom);
     }
     return anima;
   }

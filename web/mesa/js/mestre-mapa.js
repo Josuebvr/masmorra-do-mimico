@@ -6,6 +6,7 @@ import { escolherArquivos, rosto, subirImagem } from "./arquivos.js";
 import { Mapa, alternarSala, escreverPontos } from "./mapa.js";
 import { mostrarMapa, palco, pecasDoMapa, porPecas, rostoDe, trazerTodos } from "./palco.js";
 import { editarDoc, formulario } from "./form.js";
+import { deslocamentoDaVez } from "./mestre-combate.js";
 
 let atual = null, repintar = () => {};
 export const verMapa = (id) => { atual = id; };
@@ -94,7 +95,8 @@ const entrada = () => {
 const centro = () => [Math.min(0.95, Math.max(0.05, mapa.vista.x)), Math.min(0.95, Math.max(0.05, mapa.vista.y))];
 
 function mostrarDados() {
-  const i = doc("imagem", atual);
+  const i = doc("imagem", atual), d = deslocamentoDaVez();
+  mapa.sobra = d?.limite != null ? Math.max(0, d.limite - d.andou) : null;
   mapa.mostrar(i && { id: atual, arquivo: i.arquivo, largura: i.largura, altura: i.altura, desenho: desenhoDe(atual), marcadores: i.marcadores, pecas: pecasDoMapa(atual), areas: todos("area").filter((a) => a.mapa === atual) });
 }
 

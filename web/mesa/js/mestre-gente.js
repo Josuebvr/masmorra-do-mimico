@@ -7,6 +7,7 @@ import { barraVida, condicoes, ficha, pvDe, pvMax } from "./ficha.js";
 import { mostrarImagem, rostoDe } from "./palco.js";
 import { editarDoc } from "./form.js";
 import { encarnar } from "./conversa.js";
+import { NDS, XP_POR_ND, mil, nivelDe } from "./niveis.js";
 
 let parte = "personagens", aberto = null, busca = "";
 const retratos = () => todos("imagem").filter((i) => i.tipo !== "Mapa");
@@ -24,12 +25,18 @@ const campoRetrato = ["retrato", "Retrato", "livre", (v) => {
   })));
 }];
 
+/** Escolher o ND já põe o XP dele; o número continua editável. */
+const campoNd = ["nd", "", "livre", (v) => {
+  const xp = h("input", { type: "number", min: 0, valor: v.xp || 0, "aria-label": "XP", oninput: (e) => (v.xp = +e.target.value || 0) });
+  return campo("Nível de desafio e XP", h("span", { classe: "linha" }, escolha(v.nd ?? "", [["", "Sem ND"], ...NDS.map((n) => [n, `ND ${n}`])], (n) => { v.nd = n || null; if (n) xp.value = v.xp = XP_POR_ND[n]; }, { "aria-label": "Nível de desafio" }), xp, "XP"));
+}];
 const linhas = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean).map((l) => l.split("|").map((x) => x.trim()));
 /** Ataques no formato das fichas: [nome, bônus com sinal, dano]. */
 export const ataquesDe = (f) => (f.ataques || []).map((a) => (Array.isArray(a) ? a : [a.nome, a.bonus >= 0 ? `+${a.bonus}` : String(a.bonus), a.dano]));
 export const camposCriatura = () => [
   ["nome", "Nome"], ["nome_publico", "Nome que os jogadores leem"], ["lado", "Lado", "escolha", { lista: ["Inimigo", "Aliado", "Neutro"] }],
-  ["pv", "PV (0: sem vida anotada)", "numero"], ["ca", "CA", "numero"], ["iniciativa", "Bônus de iniciativa", "numero"], ["con", "Salvaguarda de Constituição", "numero"], ["xp", "XP", "numero"], ["casas", "Casas no mapa", "numero", { min: 1, max: 4 }],
+  ["pv", "PV (0: sem vida anotada)", "numero"], ["ca", "CA", "numero"], ["iniciativa", "Bônus de iniciativa", "numero"], ["con", "Salvaguarda de Constituição", "numero"], ["desl", "Deslocamento", "texto", { placeholder: "9 m" }], ["casas", "Casas no mapa", "numero", { min: 1, max: 4 }],
+  campoNd,
   ["lendarias", "Ações lendárias", "numero"], ["resistencias", "Resistências lendárias", "numero"],
   ["ataques", "Ataques, um por linha", "area", { dica: "Cimitarra | 4 | 1d6+2 cortante", ler: (v) => ataquesDe({ ataques: v }).map((a) => a.join(" | ")).join("\n"), escrever: (t) => linhas(t).map(([nome, b, dano]) => ({ nome, bonus: parseInt((b || "0").replace("−", "-"), 10) || 0, dano: dano || "" })) }],
   ["fases", "Fases: % de PV, título e o que muda", "area", { dica: "50 | Enfurecido | Ataca duas vezes", ler: (v) => (v || []).map((f) => [f.pv, f.titulo, f.notas].join(" | ")).join("\n"), escrever: (t) => linhas(t).map(([pv, titulo, notas]) => ({ pv: +pv || 50, titulo: titulo || "Nova fase", notas: notas || "" })) }],
@@ -40,7 +47,7 @@ export const editarCriatura = (id) => editarDoc("criatura", id, id != null ? "Cr
 export const editarNpc = (id, padrao = {}) => editarDoc("npc", id, id != null ? "NPC" : "Novo NPC", [["nome", "Nome"], ["nome_publico", "Nome que os jogadores leem"], ["papel", "Papel", "texto", { largo: true }], ["voz", "Voz e jeito", "texto", { largo: true }], ["desejo", "O que quer", "area", { linhas: 2 }], ["segredo", "Segredo", "area", { linhas: 2 }], ["sabe", "O que sabe", "area"], ["notas", "Notas", "area"], campoRetrato, ["vivo", "Está vivo", "sim"], ["conhecido", "Os jogadores já o conhecem", "sim"]], { nome: "", vivo: true, conhecido: false, ...padrao });
 
 async function novoPersonagem() {
-  const id = await editarDoc("personagem", null, "Novo personagem", [["nome", "Nome"], ["epiteto", "Epíteto"], ["dono", "Jogador", "escolha", { lista: donos() }]], { nome: "", dono: null, ficha: { pv: 10, ca: 10, prof: 2, dv: "1d8", desl: "9 m", atributos: { FOR: 10, DES: 10, CON: 10, INT: 10, SAB: 10, CAR: 10 }, salvaguardas: [], pericias: [], ataques: [], recursos: [], caracteristicas: [], equipamento: [] }, ferimento: 0, condicoes: [], gastos: {}, ficha_aberta: true });
+  const id = await editarDoc("personagem", null, "Novo personagem", [["nome", "Nome"], ["epiteto", "Epíteto"], ["dono", "Jogador", "escolha", { lista: donos() }]], { nome: "", dono: null, nivel: doc("config", 0)?.nivel || 1, ficha: { pv: 10, ca: 10, prof: 2, dv: "1d8", desl: "9 m", atributos: { FOR: 10, DES: 10, CON: 10, INT: 10, SAB: 10, CAR: 10 }, salvaguardas: [], pericias: [], ataques: [], recursos: [], caracteristicas: [], equipamento: [] }, ferimento: 0, condicoes: [], gastos: {}, ficha_aberta: true });
   if (id) aberto = id;
 }
 const donos = () => [["", "Sem jogador"], ...mesa.jogadores.map((n) => [n, n])];
@@ -57,7 +64,7 @@ function personagens(refazer) {
   return h("div", { classe: "duas gente" },
     h("section", null,
       h("div", { classe: "pilha linha" }, botao("Novo personagem", novoPersonagem), botao("Descanso curto", () => descansar("descanso_curto")), botao("Descanso longo", () => descansar("descanso_longo"))),
-      h("ul", { classe: "cartoes" }, lista.map((x) => h("li", { chave: "p" + x.id, classe: "cartao" + (x.id === p.id ? " atual" : "") }, h("button", { type: "button", classe: "companheiro", onclick: () => { aberto = x.id; refazer(); } }, rosto(rostoDe(x), x.nome, x.cor), h("div", null, h("b", null, x.nome), h("small", null, x.dono || "sem jogador"), barraVida(pvDe(x) / pvMax(x), `${pvDe(x)}/${pvMax(x)}`), condicoes(x.condicoes)))))),
+      h("ul", { classe: "cartoes" }, lista.map((x) => h("li", { chave: "p" + x.id, classe: "cartao" + (x.id === p.id ? " atual" : "") }, h("button", { type: "button", classe: "companheiro", onclick: () => { aberto = x.id; refazer(); } }, rosto(rostoDe(x), x.nome, x.cor), h("div", null, h("b", null, x.nome), h("small", null, `${x.dono || "sem jogador"} · nível ${nivelDe(x)}`), barraVida(pvDe(x) / pvMax(x), `${pvDe(x)}/${pvMax(x)}`), condicoes(x.condicoes)))))),
       h("section", { classe: "caixa", chave: "c" + p.id }, h("h3", null, `Só o mestre: ${p.nome}`),
         campo("Quem joga", escolha(p.dono, p.dono && !mesa.jogadores.includes(p.dono) ? [...donos(), [p.dono, `${p.dono} (não entrou ainda)`]] : donos(), (x) => gravar("personagem", p.id, { dono: x || null }))),
         p.dono && botao(`Ver a tela de ${p.dono}`, () => open(`/mesa/?ver=${encodeURIComponent(p.dono)}#${mesa.id}`, "_blank")),
@@ -80,7 +87,7 @@ function npcs(refazer) {
 }
 function criaturas() {
   return [botao("Nova criatura", () => editarCriatura(null), { classe: "principal" }),
-    h("ul", { classe: "cartoes grade" }, todos("criatura").map((c) => h("li", { chave: "k" + c.id, classe: "cartao npc" }, h("header", null, rosto(rostoDe(c), c.nome), h("div", null, h("b", null, c.nome), h("small", null, `${c.lado}${c.pv ? ` · ${c.pv} PV · CA ${c.ca}` : ""}${c.xp ? ` · ${c.xp} XP` : ""}`)), botaoIcone("mais", "Fazer uma cópia", () => { const { id, ...resto } = c; gravar("criatura", novoId(), { ...resto, nome: c.nome + " (cópia)" }); }), botaoIcone("engrenagem", "Editar", () => editarCriatura(c.id))),
+    h("ul", { classe: "cartoes grade" }, todos("criatura").map((c) => h("li", { chave: "k" + c.id, classe: "cartao npc" }, h("header", null, rosto(rostoDe(c), c.nome), h("div", null, h("b", null, c.nome), h("small", null, `${c.lado}${c.pv ? ` · ${c.pv} PV · CA ${c.ca}` : ""}${c.nd ? ` · ND ${c.nd}` : ""}${c.xp ? ` · ${mil(c.xp)} XP` : ""}`)), botaoIcone("mais", "Fazer uma cópia", () => { const { id, ...resto } = c; gravar("criatura", novoId(), { ...resto, nome: c.nome + " (cópia)" }); }), botaoIcone("engrenagem", "Editar", () => editarCriatura(c.id))),
       ataquesDe(c).map(([n, b, d]) => h("p", null, h("b", null, n), ` ${b}, ${d}`)), c.notas && h("p", null, c.notas)))),
     !todos("criatura").length && vazio("Crie as criaturas aqui e monte os encontros na aba Combate.")];
 }

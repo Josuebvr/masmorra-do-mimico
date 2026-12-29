@@ -198,7 +198,7 @@ fn encerrar_guarda_no_diario_e_solta_as_pecas() {
     let mut n = lutando();
     n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "nome": "Goblin espião 1", "x": 0.2, "y": 0.2, "revelada": true }))).unwrap();
     n.lutar(AcaoCombate::Dano { id: 3, n: 50, critico: false }, &mut seis, 0).unwrap();
-    n.lutar(AcaoCombate::Encerrar, &mut seis, 1234).unwrap();
+    n.lutar(AcaoCombate::Encerrar { xp: None }, &mut seis, 1234).unwrap();
     assert!(n.combate().is_none());
     assert!(texto(n.doc("nota", 1234).unwrap(), "texto").contains("Derrotados: Goblin espião 1"));
     assert_eq!(n.doc("peca", 52).unwrap()["nome"], "Goblin 1", "fica só o nome que os jogadores conheciam");
@@ -238,4 +238,154 @@ fn gravar_mistura_campos_e_remover_leva_as_pecas() {
     assert!(n.doc("peca", 50).is_none() && n.doc("peca", 51).is_none());
     assert_eq!(n.colher().len(), 3);
     assert_eq!(n.arquivos_em_uso(), HashSet::from([300, 301, 310]));
+}
+
+fn premio(partes: Vec<(Id, i64)>) -> Premio {
+    Premio { partes, motivo: "Atuação".into(), nota: "segredo do mestre".into(), origem: None }
+}
+
+#[test]
+fn xp_soma_aparece_so_para_o_dono_e_se_desfaz() {
+    let mut n = mesa();
+    // Sem nível anotado, vale o do grupo, com o mínimo de XP dele.
+    n.gravar("config", 0, mapa_de(json!({ "nivel": 3 }))).unwrap();
+    assert_eq!((n.visao("ana")["meus"][0]["nivel"].clone(), n.visao("ana")["meus"][0]["xp"].clone()), (json!(3), json!(900)));
+    let f = n.mexer_no_xp(AcaoXp::Dar(premio(vec![(1, 1_800), (2, 50), (99, 10)])), 500).unwrap();
+    assert_eq!(f.avisos, ["Bruna já pode subir para o nível 4"]);
+    assert_eq!((p(&n, 1)["xp"].clone(), p(&n, 2)["xp"].clone()), (json!(2_700), json!(950)));
+    let caio = json!(n.visao("caio")).to_string();
+    assert!(caio.contains("950") && caio.contains("Atuação") && !caio.contains("2700") && !caio.contains("segredo do mestre"));
+    // Tirar mais do que existe para em zero, e desfazer devolve só o que saiu.
+    n.mexer_no_xp(AcaoXp::Dar(premio(vec![(2, -5_000)])), 500).unwrap();
+    assert_eq!(p(&n, 2)["xp"], 0);
+    n.mexer_no_xp(AcaoXp::Desfazer { id: 501 }, 0).unwrap();
+    n.mexer_no_xp(AcaoXp::Desfazer { id: 500 }, 0).unwrap();
+    assert_eq!((p(&n, 1)["xp"].clone(), p(&n, 2)["xp"].clone()), (json!(900), json!(900)));
+    assert!(p(&n, 1)["ganho"].is_null() && n.doc("xp", 500).is_none());
+    assert!(n.mexer_no_xp(AcaoXp::Desfazer { id: 500 }, 0).is_err() && n.mexer_no_xp(AcaoXp::Dar(premio(vec![])), 0).is_err());
+}
+
+#[test]
+fn subir_de_nivel_precisa_de_xp_e_mexe_na_ficha() {
+    let mut n = mesa();
+    let subir = |rolar| AcaoPersonagem::SubirNivel { rolar };
+    let ana = Papel::Jogador("ana");
+    n.gravar("personagem", 1, mapa_de(json!({ "nivel": 4, "xp": 6_499 }))).unwrap();
+    n.mudar("personagem", 1, |p| p["ficha"]["linha"] = json!(["Guerreira 4", "Humana"]));
+    assert_eq!(n.agir(ana, 1, subir(false), &mut seis).unwrap_err(), "sem_recurso");
+    n.mexer_no_xp(AcaoXp::Dar(premio(vec![(1, 1)])), 1).unwrap();
+    assert_eq!(n.agir(Papel::Jogador("caio"), 1, subir(false), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    n.gravar("config", 0, mapa_de(json!({ "subir_sozinho": false }))).unwrap();
+    assert_eq!(n.agir(ana, 1, subir(false), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    n.gravar("config", 0, mapa_de(json!({ "subir_sozinho": true }))).unwrap();
+    n.agir(ana, 1, subir(false), &mut seis).unwrap();
+    // d8 fixo é 5, mais 1 de Constituição.
+    let f = p(&n, 1)["ficha"].clone();
+    assert_eq!((f["pv"].clone(), f["dv"].clone(), f["prof"].clone(), f["linha"][0].clone()), (json!(26), json!("4d8"), json!(3), json!("Guerreira 5")));
+    // O mestre sobe sem XP, e o XP acompanha. Rolando: 6 + 1.
+    let r = n.agir(Papel::Mestre, 1, subir(true), &mut seis).unwrap();
+    assert_eq!((r.rolagem.unwrap().2.total, p(&n, 1)["ficha"]["pv"].clone(), p(&n, 1)["xp"].clone()), (7, json!(33), json!(14_000)));
+    // Duas classes: o nível sobe, e os PV ficam para quem joga acertar.
+    n.mudar("personagem", 1, |p| p["ficha"]["dv"] = "4d8+2d6".into());
+    n.agir(Papel::Mestre, 1, subir(false), &mut seis).unwrap();
+    assert_eq!((p(&n, 1)["nivel"].clone(), p(&n, 1)["ficha"]["pv"].clone()), (json!(7), json!(33)));
+    n.gravar("personagem", 1, mapa_de(json!({ "nivel": 20 }))).unwrap();
+    assert!(n.agir(Papel::Mestre, 1, subir(false), &mut seis).is_err());
+}
+
+#[test]
+fn fim_do_combate_da_o_xp_e_anota() {
+    let mut n = lutando();
+    let xp = Some(premio(vec![(1, 50), (2, 50)]));
+    n.lutar(AcaoCombate::Encerrar { xp }, &mut seis, 1234).unwrap();
+    assert_eq!((p(&n, 1)["xp"].clone(), p(&n, 2)["xp"].clone()), (json!(50), json!(50)));
+    assert!(n.combate().is_none() && texto(n.doc("nota", 1234).unwrap(), "texto").ends_with("XP: Bruna +50, Dario +50."));
+    // O navegador antigo encerra sem falar de XP.
+    assert!(serde_json::from_value::<AcaoCombate>(json!({ "acao": "encerrar" })).is_ok());
+    let dar = json!({ "acao": "dar", "partes": [[1, 25]], "motivo": "x" });
+    assert!(matches!(serde_json::from_value(dar).unwrap(), AcaoXp::Dar(p) if p.partes == [(1, 25)]));
+}
+
+#[test]
+fn combate_lembra_quem_derrubou_e_quem_saiu() {
+    let mut n = lutando();
+    // Bruna abre a rodada; o primeiro goblin cai na vez dela, o segundo na vez do primeiro.
+    n.lutar(AcaoCombate::Dano { id: 3, n: 50, critico: false }, &mut seis, 0).unwrap();
+    assert_eq!(n.combate().unwrap().participantes.iter().find(|p| p.id == 3).unwrap().derrubado_por, Some(1));
+    n.lutar(AcaoCombate::Vez { id: 4 }, &mut seis, 0).unwrap();
+    n.lutar(AcaoCombate::Dano { id: 4, n: 50, critico: false }, &mut seis, 0).unwrap();
+    n.lutar(AcaoCombate::Retirar { id: 3 }, &mut seis, 0).unwrap();
+    let k = n.combate().unwrap();
+    assert_eq!((k.participantes.iter().find(|p| p.id == 4).unwrap().derrubado_por, k.sairam.len(), k.sairam[0].id), (None, 1, 3));
+}
+
+#[test]
+fn ataque_acerta_tira_vida_e_nao_conta_a_ca() {
+    let mut n = lutando();
+    let ana = Papel::Jogador("ana");
+    let golpe = |alvo: Id, bonus: Option<i32>, efeito: &str| Ataque { personagem: Some(1), nome: "Espada".into(), bonus, efeito: efeito.into(), alvos: vec![(alvo, 1.0)], ..Default::default() };
+    let pv = |n: &Nucleo, id: Id| n.combate().unwrap().participantes.iter().find(|p| p.id == id).unwrap().ferimento;
+    // CA 13: 6 + 6 erra, 6 + 7 acerta.
+    let g = n.atacar(ana, golpe(3, Some(6), "1d6"), &mut seis).unwrap();
+    assert_eq!((g.rolagens.len(), g.rolagens[0].0.as_str(), pv(&n, 3)), (1, "Espada em Goblin 1: errou", 0));
+    assert!(!g.resumo.contains("13"));
+    let g = n.atacar(ana, golpe(3, Some(7), "1d4-2 cortante"), &mut seis).unwrap();
+    assert_eq!((g.rolagens[1].0.as_str(), pv(&n, 3), g.secreto), ("Espada: 4 de dano em Goblin 1", 4, false));
+    // 20 natural dobra os dados e derruba; quem atacou fica marcado mesmo fora da vez.
+    n.lutar(AcaoCombate::Vez { id: 4 }, &mut seis, 0).unwrap();
+    let g = n.atacar(ana, golpe(3, Some(0), "1d4"), &mut |l| if l == 20 { 20 } else { 2 }).unwrap();
+    assert!(g.resumo.contains("crítico") && g.avisos.iter().any(|a| a.contains("caiu")));
+    assert_eq!(n.combate().unwrap().participantes.iter().find(|p| p.id == 3).unwrap().derrubado_por, Some(1));
+    // Área: um dado só, metade para quem resistiu, e pega personagem também.
+    let g = n.atacar(ana, Ataque { alvos: vec![(4, 0.5), (2, 1.0)], ..golpe(4, None, "1d6+1") }, &mut seis).unwrap();
+    assert_eq!((g.rolagens.len(), pv(&n, 4), p(&n, 2)["ferimento"].clone()), (1, 3, json!(7)));
+    n.atacar(ana, Ataque { cura: true, ..golpe(2, None, "5 PV") }, &mut seis).unwrap();
+    assert_eq!(p(&n, 2)["ferimento"], 2);
+}
+
+#[test]
+fn ataque_respeita_quem_pode_e_quem_se_ve() {
+    let mut n = lutando();
+    let ataque = |personagem, participante, alvo| Ataque { personagem, participante, nome: "x".into(), efeito: "1d4".into(), alvos: vec![(alvo, 1.0)], ..Default::default() };
+    let ana = Papel::Jogador("ana");
+    assert_eq!(n.atacar(ana, ataque(Some(2), None, 3), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.atacar(ana, ataque(None, Some(3), 4), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.atacar(ana, Ataque { alvos: vec![], ..ataque(Some(1), None, 3) }, &mut seis).unwrap_err(), "pedido_invalido");
+    n.lutar(AcaoCombate::Oculto { id: 3 }, &mut seis, 0).unwrap();
+    assert_eq!(n.atacar(ana, ataque(Some(1), None, 3), &mut seis).unwrap_err(), INEXISTENTE);
+    // O mestre ataca com o oculto, e a rolagem fica só com ele.
+    let g = n.atacar(Papel::Mestre, ataque(None, Some(3), 1), &mut seis).unwrap();
+    assert!(g.secreto && g.como == "Goblin 1");
+    assert_eq!(p(&n, 1)["ferimento"], 6);
+}
+
+#[test]
+fn cada_um_anda_so_o_deslocamento() {
+    let mut n = lutando();
+    let ana = Papel::Jogador("ana");
+    n.mudar("personagem", 1, |p| p["ficha"]["desl"] = "3 m".into());
+    assert_eq!(n.visao("ana")["combate"]["limite"], 3.0);
+    assert_eq!(n.mover(ana, 50, 0.35, 0.05).unwrap_err(), "sem_deslocamento");
+    n.mover(ana, 50, 0.25, 0.05).unwrap();
+    assert_eq!(n.mover(ana, 50, 0.35, 0.05).unwrap_err(), "sem_deslocamento");
+    n.correr(ana, 1).unwrap();
+    n.mover(ana, 50, 0.35, 0.05).unwrap();
+    assert_eq!(n.combate().unwrap().andou, 4.5);
+    n.agir(ana, 1, AcaoPersonagem::Condicao { nome: "Agarrado".into() }, &mut seis).unwrap();
+    assert_eq!(n.mover(ana, 50, 0.25, 0.05).unwrap_err(), "sem_deslocamento");
+    // O mestre também segue o limite na vez de quem se move, a não ser que o solte.
+    assert_eq!(n.mover(Papel::Mestre, 50, 0.9, 0.05).unwrap_err(), "sem_deslocamento");
+    n.lutar(AcaoCombate::SemLimite { ligado: true }, &mut seis, 0).unwrap();
+    n.mover(Papel::Mestre, 50, 0.9, 0.05).unwrap();
+    // A vez seguinte começa do zero, e a criatura tem 9 m se nada estiver escrito.
+    n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "x": 0.05, "y": 0.95 }))).unwrap();
+    n.mover(Papel::Mestre, 52, 0.95, 0.95).unwrap();
+    n.proximo_turno(ana).unwrap();
+    assert_eq!(n.correr(ana, 1).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.mover(Papel::Mestre, 52, 0.25, 0.95).unwrap_err(), "sem_deslocamento");
+    n.mover(Papel::Mestre, 52, 0.35, 0.95).unwrap();
+    n.gravar("config", 0, mapa_de(json!({ "movimento": "livre" }))).unwrap();
+    n.mover(Papel::Mestre, 52, 0.95, 0.95).unwrap();
+    let m = |t: &str| metros_da_ficha(&json!(t));
+    assert_eq!((m("10,5 m, voo 18 m"), m("30 pés"), m("0 m"), m(""), metros_da_ficha(&json!(null))), (10.5, 9.0, 0.0, 9.0, 9.0));
 }

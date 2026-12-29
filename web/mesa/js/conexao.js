@@ -14,6 +14,7 @@ const ERROS = {
   dados_invalidos: "Não entendi os dados. Escreva algo como 2d6+3.",
   na_nevoa: "Ainda não dá para ir até lá: a névoa cobre esse lugar.",
   fora_da_vez: "Em combate, você se move na sua vez.",
+  sem_deslocamento: "Não dá para ir tão longe neste turno. Correr aumenta o quanto dá para andar.",
   movimento_travado: "O mestre está movendo as peças agora.",
   sem_combate: "Não há combate em andamento.",
   sem_recurso: "Não dá para fazer isso agora.",
