@@ -51,10 +51,11 @@ async function telaMesas() {
     h("header", null, h("a", { classe: "botao-icone", href: "/comunidade/", title: "Voltar para a comunidade", "aria-label": "Voltar para a comunidade" }, icone("conversa")), h("h1", null, "Minhas mesas"), h("span", { classe: "dica" }, r.usuario)),
     r.mesas.length ? h("ul", { classe: "mesas-lista" }, r.mesas.map((m) => h("li", null, h("a", { href: "#" + m.id }, h("small", null, m.minha ? "Você é o mestre" : `Mestre: ${m.mestre}`), h("b", null, m.nome)),
       m.minha ? botaoIcone("convite", "Copiar link de convite", () => copiar(linkDoConvite(m.convite))) : botaoIcone("desligar", "Sair desta mesa", async () => { if (await confirmar("Sair da mesa", `Para voltar a “${m.nome}” você vai precisar de um convite.`, "Sair")) { await api("POST", "/api/mesas/sair", { id: m.id }).catch((x) => avisar(x.message)); telaMesas(); } }))))
-      : h("p", { classe: "dica" }, "Você ainda não está em nenhuma mesa. Crie uma para mestrar, ou abra o link que o mestre mandou."),
+      : h("p", { classe: "dica" }, r.pode_criar ? "Você ainda não está em nenhuma mesa. Crie uma para mestrar, ou abra o link que o mestre mandou." : "Você ainda não está em nenhuma mesa. Abra o link que o mestre mandou."),
     h("div", { classe: "mesas-novo" },
-      h("form", { classe: "caixa", onsubmit: tentar(async () => { location.hash = (await api("POST", "/api/mesas", { nome: nome.value })).id; }) }, h("h2", null, "Mestrar"), h("p", { classe: "dica" }, "Você prepara tudo e convida os jogadores."), nome, h("button", { classe: "botao principal" }, "Criar mesa")),
-      h("form", { classe: "caixa", onsubmit: tentar(() => aceitar(codigo.value.trim().split("convite=").pop())) }, h("h2", null, "Jogar"), h("p", { classe: "dica" }, "O mestre manda o convite."), codigo, h("button", { classe: "botao principal" }, "Entrar na mesa")))));
+      r.pode_criar && h("form", { classe: "caixa", onsubmit: tentar(async () => { location.hash = (await api("POST", "/api/mesas", { nome: nome.value })).id; }) }, h("h2", null, "Mestrar"), h("p", { classe: "dica" }, "Você prepara tudo e convida os jogadores."), nome, h("button", { classe: "botao principal" }, "Criar mesa")),
+      h("form", { classe: "caixa", onsubmit: tentar(() => aceitar(codigo.value.trim().split("convite=").pop())) }, h("h2", null, "Jogar"), h("p", { classe: "dica" }, "O mestre manda o convite."), codigo, h("button", { classe: "botao principal" }, "Entrar na mesa"))),
+    !r.pode_criar && h("p", { classe: "dica" }, "Quer mestrar? Só quem tem a tag de mestre cria campanhas. Peça a um admin.")));
 }
 async function aceitar(c) {
   const { id } = await api("POST", "/api/mesas/entrar", { convite: c });

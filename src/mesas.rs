@@ -11,7 +11,7 @@ use crate::{
     seguranca,
 };
 
-/// Qualquer pessoa cria conta, e o espaço da Cloudflare é um só: por isso o limite pequeno.
+/// O espaço da Cloudflare é um só para todos: por isso o limite pequeno.
 const MESAS_POR_PESSOA: i64 = 2;
 const MESAS_DO_ADMIN: i64 = 20;
 const MEGAS: i64 = 100;
@@ -23,6 +23,8 @@ struct Quem {
     chave: String,
     nome: String,
     admin: i64,
+    /// Tem a tag de mestre: pode criar campanhas.
+    mestre: i64,
 }
 #[derive(Serialize, Deserialize)]
 struct LinhaMesa {
@@ -85,7 +87,7 @@ impl Comunidade {
         let v: Vec<Quem> = self
             .sql
             .exec(
-                "SELECT u.chave AS chave, u.nome AS nome, u.admin AS admin
+                "SELECT u.chave AS chave, u.nome AS nome, u.admin AS admin, u.mestre AS mestre
                  FROM sessoes s JOIN usuarios u ON u.chave = s.chave WHERE s.hash_token = ?",
                 vec![sessao.into()],
             )?
@@ -129,10 +131,13 @@ impl Comunidade {
             .into_iter()
             .map(|m| json!({ "id": m.id, "nome": m.nome, "mestre": m.mestre, "minha": m.minha != 0, "convite": (m.minha != 0).then_some(m.convite) }))
             .collect();
-        resposta(200, json!({ "usuario": eu.nome, "mesas": lista }))
+        resposta(200, json!({ "usuario": eu.nome, "pode_criar": eu.mestre != 0, "mesas": lista }))
     }
 
     fn criar_mesa(&self, eu: &Quem, corpo: &str) -> Result<Response> {
+        if eu.mestre == 0 {
+            return falha(403, "Só mestres criam campanhas. Peça a tag de mestre a um admin.");
+        }
         let Some(nome) = serde_json::from_str::<NomeDaMesa>(corpo).ok().and_then(|n| nome_da_mesa(&n.nome)) else {
             return falha(400, "O nome da mesa precisa ter de 2 a 60 caracteres.");
         };

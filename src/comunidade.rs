@@ -73,17 +73,20 @@ struct Participante {
 pub(crate) struct Membro {
     pub(crate) nome: String,
     pub(crate) admin: bool,
+    /// Pode criar campanhas.
+    pub(crate) mestre: bool,
 }
 
 #[derive(Deserialize)]
 struct LinhaMembro {
     nome: String,
     admin: i64,
+    mestre: i64,
 }
 
 impl From<LinhaMembro> for Membro {
     fn from(l: LinhaMembro) -> Self {
-        Membro { nome: l.nome, admin: l.admin != 0 }
+        Membro { nome: l.nome, admin: l.admin != 0, mestre: l.mestre != 0 }
     }
 }
 
@@ -92,6 +95,13 @@ pub(crate) struct LinhaUsuario {
     pub(crate) nome: String,
     pub(crate) hash: String,
     pub(crate) admin: i64,
+    mestre: i64,
+}
+
+impl From<LinhaUsuario> for Membro {
+    fn from(l: LinhaUsuario) -> Self {
+        Membro { nome: l.nome, admin: l.admin != 0, mestre: l.mestre != 0 }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -187,7 +197,8 @@ fn preparar_banco(sql: &SqlStorage) -> Result<()> {
             nome TEXT NOT NULL,
             hash TEXT NOT NULL,
             admin INTEGER NOT NULL DEFAULT 0,
-            criado INTEGER NOT NULL)",
+            criado INTEGER NOT NULL,
+            mestre INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS sessoes (
             hash_token TEXT PRIMARY KEY,
             chave TEXT NOT NULL,
@@ -215,6 +226,14 @@ fn preparar_banco(sql: &SqlStorage) -> Result<()> {
     }
     mesas::preparar(sql)?;
     recuperacao::preparar(sql)?;
+
+    // Bancos de antes da tag de mestre: quem já era admin começa com ela.
+    let Contagem { n } =
+        sql.exec("SELECT COUNT(*) AS n FROM pragma_table_info('usuarios') WHERE name = 'mestre'", None)?.one()?;
+    if n == 0 {
+        sql.exec("ALTER TABLE usuarios ADD COLUMN mestre INTEGER NOT NULL DEFAULT 0", None)?;
+        sql.exec("UPDATE usuarios SET mestre = 1 WHERE admin = 1", None)?;
+    }
 
     let Contagem { n } = sql.exec("SELECT COUNT(*) AS n FROM salas", None)?.one()?;
     if n == 0 {
@@ -262,6 +281,8 @@ impl DurableObject for Comunidade {
             (Method::Post, "/api/recuperacao/codigo") => self.gerar_codigo_guardado(req).await,
             (Method::Post, "/api/recuperacao/link") => self.gerar_link(req).await,
             (Method::Post, "/api/recuperar") => self.recuperar_senha(req).await,
+            (Method::Get, "/api/admin/contas") => self.listar_contas(&req),
+            (Method::Post, "/api/admin/cargo") => self.trocar_cargo(req).await,
             (Method::Get, "/ws") => self.abrir_conexao(&req),
             (_, c) if c == "/api/mesas" || c.starts_with("/api/mesas/") => self.tratar_mesas(req).await,
             (Method::Post, c) if c.starts_with("/interno/") => self.tratar_interno(req).await,
@@ -335,16 +356,24 @@ impl Comunidade {
         // Daqui até o INSERT não há nenhum `await`: o Durable Object processa
         // um evento por vez, então ninguém consegue "furar a fila" e pegar o mesmo nome.
         let Contagem { n } = self.sql.exec("SELECT COUNT(*) AS n FROM usuarios", None)?.one()?;
-        let admin = n == 0; // a primeira conta vira administradora
+        let primeira = n == 0; // a primeira conta vira administradora e mestre
         self.sql.exec(
-            "INSERT INTO usuarios (chave, nome, hash, admin, criado) VALUES (?, ?, ?, ?, ?)",
-            vec![chave.clone().into(), nome.clone().into(), hash.into(), i64::from(admin).into(), agora().into()],
+            "INSERT INTO usuarios (chave, nome, hash, admin, criado, mestre) VALUES (?, ?, ?, ?, ?, ?)",
+            vec![
+                chave.clone().into(),
+                nome.clone().into(),
+                hash.into(),
+                i64::from(primeira).into(),
+                agora().into(),
+                i64::from(primeira).into(),
+            ],
         )?;
 
-        self.anunciar(&json!({ "tipo": "membro", "membro": Membro { nome: nome.clone(), admin } }));
+        let membro = Membro { nome: nome.clone(), admin: primeira, mestre: primeira };
+        self.anunciar(&json!({ "tipo": "membro", "membro": &membro }));
         // Se o envio falhar, a conta já existe: a pessoa entra e pede outra confirmação no perfil.
         let aviso = self.pedir_confirmacao(&chave, &nome, &email, &origem).await?.err().map(|(_, motivo)| motivo);
-        self.abrir_sessao(&chave, Membro { nome, admin }, aviso)
+        self.abrir_sessao(&chave, membro, aviso)
     }
 
     async fn entrar(&self, mut req: Request) -> Result<Response> {
@@ -358,7 +387,7 @@ impl Comunidade {
         if !seguranca::conferir_senha(&c.senha, &usuario.hash) {
             return falha(401, "Nome ou senha incorretos.");
         }
-        self.abrir_sessao(&chave, Membro { nome: usuario.nome, admin: usuario.admin != 0 }, None)
+        self.abrir_sessao(&chave, usuario.into(), None)
     }
 
     fn sair(&self, req: &Request) -> Result<Response> {
@@ -427,7 +456,7 @@ impl Comunidade {
     pub(crate) fn usuario(&self, chave: &str) -> Result<Option<LinhaUsuario>> {
         let linhas: Vec<LinhaUsuario> = self
             .sql
-            .exec("SELECT nome, hash, admin FROM usuarios WHERE chave = ?", vec![chave.into()])?
+            .exec("SELECT nome, hash, admin, mestre FROM usuarios WHERE chave = ?", vec![chave.into()])?
             .to_array()?;
         Ok(linhas.into_iter().next())
     }
@@ -457,7 +486,7 @@ impl Comunidade {
         let linhas: Vec<LinhaMembro> = self
             .sql
             .exec(
-                "SELECT u.nome AS nome, u.admin AS admin
+                "SELECT u.nome AS nome, u.admin AS admin, u.mestre AS mestre
                  FROM sessoes s JOIN usuarios u ON u.chave = s.chave
                  WHERE s.hash_token = ?",
                 vec![sessao.clone().into()],
@@ -539,6 +568,22 @@ impl Comunidade {
         }
     }
 
+    /// O cargo de alguém mudou: vale já nas conexões abertas, e todos veem a tag nova.
+    pub(crate) fn avisar_cargo(&self, chave: &str) -> Result<()> {
+        let Some(membro) = self.usuario(chave)?.map(Membro::from) else {
+            return Ok(());
+        };
+        for ws in self.state.get_websockets() {
+            if let Ok(Some(a)) = ws.deserialize_attachment::<Anexo>()
+                && a.nome == membro.nome
+            {
+                ws.serialize_attachment(Anexo { admin: membro.admin, ..a })?;
+            }
+        }
+        self.anunciar(&json!({ "tipo": "membro", "membro": membro }));
+        Ok(())
+    }
+
     // ---------- voz ----------
 
     /// Quem está na sala de voz (opcionalmente ignorando uma conexão que está saindo).
@@ -612,7 +657,7 @@ impl Comunidade {
     }
 
     fn membros(&self) -> Result<Vec<Membro>> {
-        let linhas: Vec<LinhaMembro> = self.sql.exec("SELECT nome, admin FROM usuarios", None)?.to_array()?;
+        let linhas: Vec<LinhaMembro> = self.sql.exec("SELECT nome, admin, mestre FROM usuarios", None)?.to_array()?;
         Ok(linhas.into_iter().map(Membro::from).collect())
     }
 

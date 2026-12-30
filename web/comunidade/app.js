@@ -16,7 +16,7 @@ const ERROS = {
   sala_de_texto: "Essa é uma sala de texto.",
   conta_removida: "Sua conta foi removida por um admin.",
   membro_inexistente: "Essa conta não existe mais.",
-  nao_remove_admin: "Contas de admin não podem ser removidas.",
+  nao_remove_admin: "Contas de admin não podem ser removidas. Tire o admin antes.",
   sala_cheia: "Essa sala de voz está cheia (máximo de 8 pessoas).",
 };
 const AGRUPAR_MS = 5 * 60 * 1000;
@@ -27,7 +27,7 @@ const estado = {
   token: localStorage.getItem("mdm-token"),
   usuario: null,
   salas: [],
-  membros: new Map(), // nome -> { nome, admin }
+  membros: new Map(), // nome -> { nome, admin, mestre }
   online: new Set(),
   salaAtual: null,
   mensagens: new Map(), // sala -> [mensagem]
@@ -397,8 +397,7 @@ function tratarEvento(ev) {
       break;
 
     case "membro":
-      estado.membros.set(ev.membro.nome, ev.membro);
-      renderMembros();
+      membroMudou(ev.membro);
       break;
 
     case "membro_removido":
@@ -456,7 +455,7 @@ function selecionarSala(id, { focar = true } = {}) {
   $("#titulo-sala").textContent = sala.nome;
   $("#topico-sala").textContent = sala.topico || "";
   $("#campo-mensagem").placeholder = `Conversar em #${sala.nome}`;
-  if (!perfilAberto()) document.title = `#${sala.nome} · Masmorra do Mímico`;
+  if (!paginaAberta) document.title = `#${sala.nome} · Masmorra do Mímico`;
   renderSalas();
   renderDigitando();
 
@@ -514,7 +513,7 @@ function renderSalas() {
       if (ehVoz) botao.title = s.id === voz.sala ? "Você está nesta sala" : "Entrar na sala de voz";
 
       botao.addEventListener("click", () => {
-        if (!ehVoz) fecharPerfil(); // entrar na voz não tira a pessoa do perfil
+        if (!ehVoz) fecharPagina(); // entrar na voz não tira a pessoa do perfil
         selecionarSala(s.id);
       });
       frag.append(botao);
@@ -570,7 +569,7 @@ function elementoMensagem(m, agrupada, nova) {
     const autor = criar("span", "msg-autor", m.autor);
     autor.style.color = corDe(m.autor);
     topo.append(autor);
-    if (estado.membros.get(m.autor)?.admin) topo.append(criar("span", "etiqueta-admin", "Admin"));
+    topo.append(...etiquetas(estado.membros.get(m.autor)));
     const hora = criar("time", null, quando(m.criada));
     hora.dateTime = new Date(m.criada).toISOString();
     topo.append(hora);
@@ -1082,6 +1081,21 @@ function atualizarNiveis() {
 
 /* ---------- Membros e painel do usuário ---------- */
 
+const etiquetas = (m) => [m?.admin && criar("span", "etiqueta", "Admin"), m?.mestre && criar("span", "etiqueta etiqueta-mestre", "Mestre")].filter(Boolean);
+
+/** Conta nova, ou alguém ganhou ou perdeu uma tag. */
+function membroMudou(membro) {
+  const conhecido = estado.membros.has(membro.nome);
+  estado.membros.set(membro.nome, membro);
+  renderMembros();
+  if (membro.nome === estado.usuario?.nome) {
+    estado.usuario = membro;
+    renderEu();
+    aplicarPagina();
+  } else if (paginaAberta === "admin") carregarContas();
+  if (conhecido) renderMensagens("manter");
+}
+
 function renderMembros() {
   const online = [];
   const offline = [];
@@ -1099,8 +1113,8 @@ function renderMembros() {
       const nome = criar("span", "membro-nome", m.nome);
       nome.style.color = ligado ? corDe(m.nome) : "";
       linha.append(avatar(m.nome, true, ligado), nome);
-      if (m.admin) linha.append(criar("span", "etiqueta-admin", "Admin"));
-      else if (estado.usuario?.admin) linha.append(botaoLink(m.nome), botaoRemover(m.nome));
+      linha.append(...etiquetas(m));
+      if (!m.admin && estado.usuario?.admin) linha.append(botaoRemover(m.nome));
       frag.append(linha);
     }
   }
@@ -1152,19 +1166,11 @@ $("#form-codigo").addEventListener("submit", async (e) => {
   }
 });
 
-/** Só admin: link para um membro escolher outra senha. */
-function botaoLink(nome) {
-  const botao = criar("button", "botao-icone membro-remover membro-link");
-  botao.type = "button";
-  botao.title = `Gerar link de senha nova para ${nome}`;
-  botao.setAttribute("aria-label", botao.title);
-  botao.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M7 7a5 5 0 1 0 4.6 7H14v3h3v-3h2v-4h-7.400A5 5 0 0 0 7 7m0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4"/></svg>';
-  botao.addEventListener("click", () => {
-    $("#dialogo-link").dataset.nome = nome;
-    $("#link-nome").textContent = nome;
-    $("#dialogo-link").showModal();
-  });
-  return botao;
+/** Só admin: link para outra pessoa escolher outra senha. */
+function abrirDialogoLink(nome) {
+  $("#dialogo-link").dataset.nome = nome;
+  $("#link-nome").textContent = nome;
+  $("#dialogo-link").showModal();
 }
 
 $("#dialogo-link form").addEventListener("submit", async (e) => {
@@ -1208,6 +1214,7 @@ function membroRemovido(ev) {
   estado.online.delete(ev.nome);
   for (const sala of [...estado.digitando.keys()]) pararDigitando(sala, ev.nome);
   renderMembros();
+  if (paginaAberta === "admin") carregarContas();
   if (ev.apagar_mensagens) {
     // Mensagens sumiram de várias salas: pede o histórico de novo em vez de remendar.
     estado.mensagens.clear();
@@ -1218,19 +1225,25 @@ function membroRemovido(ev) {
   if (estado.usuario?.admin) avisar(`A conta ${ev.nome} foi removida.`);
 }
 
-/* ---------- Página de perfil ----------
-   Abre dentro da comunidade (/comunidade/#perfil) para não derrubar a conexão
+/* ---------- Páginas de perfil e de administração ----------
+   Abrem dentro da comunidade (/comunidade/#perfil e #admin) para não derrubar a conexão
    nem a chamada de voz. O # no endereço faz o botão Voltar do navegador funcionar. */
 
-const perfilAberto = () => $("#app").classList.contains("no-perfil");
+let paginaAberta = null; // "perfil", "admin" ou null (a conversa)
 
-/** Mostra a conversa ou o perfil, conforme o endereço. */
+/** Mostra a conversa, o perfil ou a administração, conforme o endereço. */
 function aplicarPagina() {
-  const abrir = location.hash === "#perfil" && !!estado.token && !!estado.usuario;
-  if (abrir) renderPerfil();
-  if (abrir === perfilAberto()) return;
-  $("#app").classList.toggle("no-perfil", abrir);
-  $("#pagina-perfil").hidden = !abrir;
+  const u = estado.token ? estado.usuario : null;
+  // Quem não é admin, ou acabou de deixar de ser, volta para a conversa.
+  if (u && !u.admin && location.hash === "#admin") history.replaceState(null, "", location.pathname);
+  const pagina = u && location.hash === "#perfil" ? "perfil" : u?.admin && location.hash === "#admin" ? "admin" : null;
+  if (pagina === "perfil") renderPerfil();
+  if (pagina === "admin") carregarContas();
+  if (pagina === paginaAberta) return;
+  paginaAberta = pagina;
+  $("#app").classList.toggle("em-pagina", !!pagina);
+  $("#pagina-perfil").hidden = pagina !== "perfil";
+  $("#pagina-admin").hidden = pagina !== "admin";
   // Entrando ou saindo, não ficam senhas digitadas na página.
   $("#form-senha").reset();
   $("#senha-erro").textContent = "";
@@ -1238,11 +1251,12 @@ function aplicarPagina() {
   $("#email-erro").textContent = "";
   $("#form-codigo").reset();
   $("#codigo-erro").textContent = "";
-  marcarPerfilAtual();
+  if (pagina !== "admin") limparContas();
+  marcarPaginaAtual();
   fecharPaineis();
-  if (abrir) {
-    document.title = "Meu perfil · Masmorra do Mímico";
-    $("#perfil-voltar").focus();
+  if (pagina) {
+    document.title = `${pagina === "admin" ? "Administração" : "Meu perfil"} · Masmorra do Mímico`;
+    $(`#${pagina}-voltar`).focus();
   } else {
     const sala = estado.salas.find((s) => s.id === estado.salaAtual);
     if (sala) document.title = `#${sala.nome} · Masmorra do Mímico`;
@@ -1250,24 +1264,24 @@ function aplicarPagina() {
   }
 }
 
-function fecharPerfil() {
-  if (location.hash !== "#perfil") return;
+function fecharPagina() {
+  if (!paginaAberta) return;
   history.pushState(null, "", location.pathname);
   aplicarPagina();
 }
 
-function marcarPerfilAtual() {
-  const botao = $(".eu-perfil");
-  if (!botao) return;
-  if (perfilAberto()) botao.setAttribute("aria-current", "page");
-  else botao.removeAttribute("aria-current");
+function marcarPaginaAtual() {
+  for (const [botao, pagina] of [[$(".eu-perfil"), "perfil"], [$("#abrir-admin"), "admin"]]) {
+    if (paginaAberta === pagina) botao?.setAttribute("aria-current", "page");
+    else botao?.removeAttribute("aria-current");
+  }
 }
 
 function renderPerfil() {
   const u = estado.usuario;
   $("#perfil-avatar").replaceChildren(avatar(u.nome));
   $("#perfil-nome").textContent = u.nome;
-  $("#perfil-papel").textContent = u.admin ? "Admin da comunidade" : "Membro da comunidade";
+  $("#perfil-papel").textContent = u.admin && u.mestre ? "Admin e mestre" : u.admin ? "Admin da comunidade" : u.mestre ? "Mestre" : "Membro da comunidade";
   $("#senha-usuario").value = $("#email-usuario").value = $("#codigo-usuario").value = u.nome;
   renderEmail();
 }
@@ -1278,7 +1292,153 @@ window.addEventListener("hashchange", () => {
   else aplicarPagina();
 });
 window.addEventListener("popstate", aplicarPagina);
-$("#perfil-voltar").addEventListener("click", fecharPerfil);
+$("#perfil-voltar").addEventListener("click", fecharPagina);
+$("#admin-voltar").addEventListener("click", fecharPagina);
+
+/* ---------- Administração: tags de mestre e admin, e senha nova ---------- */
+
+const linhasDeConta = new Map(); // nome -> { el, atualizar }
+let pedidoDeContas = 0;
+
+function limparContas() {
+  pedidoDeContas++;
+  linhasDeConta.clear();
+  $("#admin-contas").replaceChildren();
+  $("#admin-busca").value = $("#admin-estado").textContent = "";
+}
+
+async function carregarContas() {
+  const pedido = ++pedidoDeContas;
+  const recado = $("#admin-estado");
+  if (!linhasDeConta.size) recado.textContent = "Carregando…";
+  try {
+    const r = await fetch("/api/admin/contas", { headers: { Authorization: `Bearer ${estado.token}` } });
+    const dados = await r.json().catch(() => ({}));
+    if (pedido !== pedidoDeContas) return; // já saiu da página, ou veio um pedido mais novo
+    if (!r.ok) throw new Error(dados.erro);
+    renderContas(dados.contas);
+  } catch (x) {
+    if (pedido === pedidoDeContas) recado.textContent = x.message || "Não consegui ver as contas agora.";
+  }
+}
+
+/** As linhas são reaproveitadas e ficam onde estão: mudar uma tag não faz a linha pular debaixo do dedo. */
+function renderContas(contas) {
+  const peso = (c) => (c.admin ? 2 : 0) + (c.mestre ? 1 : 0);
+  contas.sort((a, b) => peso(b) - peso(a) || a.nome.localeCompare(b.nome, "pt-BR"));
+  const nomes = new Set(contas.map((c) => c.nome));
+  for (const [nome, linha] of linhasDeConta) {
+    if (nomes.has(nome)) continue;
+    linha.el.remove();
+    linhasDeConta.delete(nome);
+  }
+  for (const c of contas) {
+    if (!linhasDeConta.has(c.nome)) {
+      const linha = linhaDeConta(c.nome);
+      linhasDeConta.set(c.nome, linha);
+      $("#admin-contas").append(linha.el);
+    }
+    linhasDeConta.get(c.nome).atualizar(c);
+  }
+  filtrarContas();
+}
+
+function linhaDeConta(nome) {
+  const el = criar("li", "admin-conta");
+  const quem = criar("div", "admin-quem");
+  const info = criar("div");
+  const detalhe = criar("small");
+  info.append(criar("b", null, nome), detalhe);
+  quem.append(avatar(nome, true), info);
+
+  const marca = (cargo, rotulo) => {
+    const caixa = criar("label", "opcao");
+    const campo = criar("input");
+    campo.type = "checkbox";
+    campo.setAttribute("aria-label", `${rotulo}: ${nome}`);
+    caixa.append(campo, criar("span", null, rotulo));
+    campo.addEventListener("change", async () => {
+      const ligado = campo.checked;
+      if (cargo === "admin") {
+        campo.checked = !ligado; // só muda depois de confirmar
+        if (!(await confirmarAdmin(nome, ligado))) return;
+      }
+      campo.disabled = true;
+      try {
+        await pedir("/api/admin/cargo", { nome, cargo, ligado });
+        campo.checked = ligado;
+        avisar(recadoDeCargo(nome, cargo, ligado, atual.mesas), 5000);
+      } catch (x) {
+        campo.checked = !ligado;
+        avisar(x.message, 6000);
+      } finally {
+        campo.disabled = false;
+        if (paginaAberta === "admin") carregarContas();
+      }
+    });
+    return { caixa, campo };
+  };
+  const mestre = marca("mestre", "Mestre");
+  const admin = marca("admin", "Admin");
+  const senha = criar("button", "botao-secundario", "Senha nova");
+  senha.type = "button";
+  senha.setAttribute("aria-label", `Senha nova para ${nome}`);
+  senha.addEventListener("click", () => abrirDialogoLink(nome));
+
+  const acoes = criar("div", "admin-acoes");
+  acoes.append(mestre.caixa, admin.caixa, senha);
+  el.append(quem, acoes);
+
+  let atual = { mesas: 0 };
+  return {
+    el,
+    atualizar(c) {
+      atual = c;
+      const eu = c.nome === estado.usuario?.nome;
+      detalhe.textContent = [c.principal ? "conta principal" : null, eu ? "você" : null, `desde ${fmtData.format(new Date(c.criado))}`, c.mesas ? `${c.mesas} ${c.mesas > 1 ? "campanhas" : "campanha"}` : null].filter(Boolean).join(" · ");
+      mestre.campo.checked = c.mestre;
+      admin.campo.checked = c.admin;
+      admin.campo.disabled = c.principal;
+      admin.caixa.title = c.principal ? "A conta principal do site sempre é admin" : "";
+      // A própria senha se troca no perfil. A da conta principal, só o dono do site recupera.
+      senha.disabled = eu || c.principal;
+      senha.title = eu ? "Troque a sua no perfil" : c.principal ? "Só o dono do site recupera essa senha" : "";
+    },
+  };
+}
+
+function recadoDeCargo(nome, cargo, ligado, mesas) {
+  if (cargo === "admin") return ligado ? `${nome} agora é admin.` : `${nome} não é mais admin.`;
+  if (ligado) return `${nome} agora pode criar campanhas.`;
+  return `${nome} não cria mais campanhas.${mesas ? " As que já tem continuam funcionando." : ""}`;
+}
+
+function confirmarAdmin(nome, ligado) {
+  const dialogo = $("#dialogo-cargo");
+  $("#cargo-titulo").textContent = ligado ? "Tornar admin" : "Tirar admin";
+  $("#cargo-texto").textContent = ligado
+    ? `${nome} vai poder remover contas, apagar mensagens, dar e tirar tags e gerar senha nova para outras pessoas. Faça isso só com quem você confia.`
+    : nome === estado.usuario?.nome
+      ? "Você perde o acesso a esta página na hora. Para voltar, outro admin precisa devolver a tag."
+      : `${nome} perde o acesso à administração na hora. A conta continua normal.`;
+  $("#cargo-trocar").textContent = ligado ? "Tornar admin" : "Tirar admin";
+  $("#cargo-trocar").classList.toggle("botao-perigo", !ligado);
+  dialogo.returnValue = "";
+  dialogo.showModal();
+  return new Promise((r) => dialogo.addEventListener("close", () => r(dialogo.returnValue === "trocar"), { once: true }));
+}
+
+function filtrarContas() {
+  const simples = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const busca = simples($("#admin-busca").value.trim());
+  let n = 0;
+  for (const [nome, linha] of linhasDeConta) {
+    linha.el.hidden = !simples(nome).includes(busca);
+    if (!linha.el.hidden) n++;
+  }
+  $("#admin-estado").textContent = !n ? "Ninguém com esse nome." : `${n} ${n > 1 ? "contas" : "conta"}`;
+}
+$("#admin-busca").addEventListener("input", filtrarContas);
 
 /* ---------- Trocar senha ---------- */
 
@@ -1359,7 +1519,7 @@ async function confirmarEmail(codigo) {
   try {
     await pedir("/api/email/confirmar", { codigo });
     avisar("E-mail confirmado. Se esquecer a senha, o link vai para ele.", 8000);
-    if (perfilAberto()) renderEmail();
+    if (paginaAberta === "perfil") renderEmail();
   } catch (x) {
     avisar(x.message, 8000);
   }
@@ -1385,7 +1545,8 @@ function renderEu() {
   botao.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 17v-3H3v-4h7V7l5 5zm2-14h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7v-2h7V5h-7z"/></svg>';
   botao.addEventListener("click", sair);
   caixa.replaceChildren(perfil, botao);
-  marcarPerfilAtual();
+  $("#abrir-admin").hidden = !u.admin;
+  marcarPaginaAtual();
   renderSalas();
 }
 

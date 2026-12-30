@@ -4,7 +4,7 @@
 //!
 //! - **guardado**: a própria pessoa gera no perfil, confirmando a senha, e guarda. Não vence;
 //! - **email**: a pessoa pede em "Esqueci minha senha" e recebe no e-mail confirmado. Vale 1 hora;
-//! - **admin**: o admin gera para um membro (que não tem e-mail, por exemplo). Vale 24 horas;
+//! - **admin**: um admin gera para outra pessoa (que não tem e-mail, por exemplo). Vale 24 horas;
 //! - **dono do site**: quem publica o site roda `ferramentas/recuperar-admin.mjs`, que põe o hash de
 //!   um código no segredo `RECUPERACAO_DONO`. Serve só para a conta de admin e vale até uma hora.
 //!
@@ -16,7 +16,7 @@ use serde_json::json;
 use worker::*;
 
 use crate::{
-    comunidade::{Comunidade, Contagem, Membro, agora, falha, resposta},
+    comunidade::{Comunidade, Contagem, agora, falha, resposta},
     correio::{Carta, Correio},
     interno::sessao_do_pedido,
     regras, seguranca,
@@ -293,25 +293,28 @@ impl Comunidade {
         resposta(200, json!({ "codigo": self.criar_codigo(&conta.chave, "guardado", SEM_PRAZO_MS)? }))
     }
 
-    /// `POST /api/recuperacao/link {nome}`: o admin gera um código para um membro.
+    /// `POST /api/recuperacao/link {nome}`: um admin gera um código para outra pessoa.
     pub(crate) async fn gerar_link(&self, mut req: Request) -> Result<Response> {
         let sessao = sessao_do_pedido(&req)?.unwrap_or_default();
         let Ok(pedido) = req.json::<PedidoDeLink>().await else {
             return falha(400, PEDIDO_INVALIDO);
         };
-        let Some(conta) = self.conta_da_sessao(&sessao)? else {
-            return falha(401, SESSAO_EXPIRADA);
+        let conta = match self.exigir_admin(&sessao)? {
+            Ok(conta) => conta,
+            Err((status, motivo)) => return falha(status, motivo),
         };
-        if !self.usuario(&conta.chave)?.is_some_and(|u| u.admin != 0) {
-            return falha(403, "Só o admin pode fazer isso.");
-        }
         let chave = pedido.nome.trim().to_lowercase();
-        match self.usuario(&chave)? {
-            None => falha(404, "Essa conta não existe mais."),
-            // Senão, uma sessão de admin roubada viraria a posse da conta.
-            Some(u) if u.admin != 0 => falha(403, "Contas de admin não usam link."),
-            Some(_) => resposta(200, json!({ "codigo": self.criar_codigo(&chave, "admin", DIA_MS)? })),
+        if self.usuario(&chave)?.is_none() {
+            return falha(404, "Essa conta não existe mais.");
         }
+        // Senão, um computador esquecido aberto bastaria para levar a conta.
+        if chave == conta.chave {
+            return falha(403, "Para a sua conta, troque a senha no seu perfil.");
+        }
+        if self.conta_principal()?.as_deref() == Some(chave.as_str()) {
+            return falha(403, "A senha da conta principal só o dono do site recupera.");
+        }
+        resposta(200, json!({ "codigo": self.criar_codigo(&chave, "admin", DIA_MS)? }))
     }
 
     fn criar_codigo(&self, chave: &str, tipo: &str, validade: i64) -> Result<String> {
@@ -364,10 +367,10 @@ impl Comunidade {
         self.sql.exec("DELETE FROM sessoes WHERE chave = ?", vec![chave.clone().into()])?;
         self.desconectar("sessao_invalida", |a| a.nome == usuario.nome);
         self.desligar_das_mesas(&chave, &usuario.nome, None, false).await?;
-        self.abrir_sessao(&chave, Membro { nome: usuario.nome, admin: usuario.admin != 0 }, None)
+        self.abrir_sessao(&chave, usuario.into(), None)
     }
 
-    /// A conta de admin mais antiga, se o código for o que o dono do site acabou de criar.
+    /// A conta principal, se o código for o que o dono do site acabou de criar.
     fn conta_do_dono(&self, hash: &str) -> Result<Option<String>> {
         let Ok(segredo) = self.env.var("RECUPERACAO_DONO") else {
             return Ok(None);
@@ -382,9 +385,7 @@ impl Comunidade {
         if n > 0 {
             return Ok(None);
         }
-        let admins: Vec<Chave> =
-            self.sql.exec("SELECT chave FROM usuarios WHERE admin = 1 ORDER BY criado LIMIT 1", None)?.to_array()?;
-        Ok(admins.into_iter().next().map(|a| a.chave))
+        self.conta_principal()
     }
 
     /// Senha nova: os links antigos deixam de valer.

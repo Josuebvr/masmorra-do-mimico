@@ -94,9 +94,14 @@ npx wrangler deploy
 
 - Clicar no próprio nome abre o perfil (`/comunidade/#perfil`), onde fica a troca de senha.
   Trocar a senha encerra as sessões dos outros aparelhos (`POST /api/senha {atual, nova}`).
+- **Administração** (`/comunidade/#admin`, o escudo na barra da esquerda, só para admins): põe e tira as tags de
+  admin e de mestre e gera o link de senha nova de qualquer conta (`src/admin.rs`). As mudanças valem na hora.
+- **Mestre** é quem pode criar campanhas. Tirar a tag não mexe nas campanhas que a pessoa já tem. Admin não é mestre
+  por tabela: são duas tags. A primeira conta do site nasce com as duas.
+- **Conta principal** é a de admin mais antiga. Ela sempre é admin, e outro admin não gera senha nova para ela.
 - O admin remove contas pela lista de membros, com a opção de apagar as mensagens.
   O nome removido fica bloqueado (tabela `nomes_bloqueados`).
-- Contas de admin não podem ser removidas.
+- Contas de admin não podem ser removidas: tire o admin antes.
 
 ### Senha esquecida
 
@@ -105,9 +110,10 @@ A senha nova sai por um link com código de uso único (só o hash fica no banco
 - **E-mail:** cada conta tem um, pedido ao criar a conta ou posto no perfil, e só vale depois de confirmado.
   "Esqueci minha senha" manda o link, que vale 1 hora. O e-mail não aparece para ninguém, nem para o admin.
 - **Código guardado:** cada pessoa gera o seu no perfil, confirmando a senha. Não vence e não depende de e-mail.
-- **Link do admin:** botão de chave ao lado do nome, na lista de membros. Vale 24 horas. Não serve para contas de admin.
+- **Link do admin:** "Senha nova", na página de administração. Vale 24 horas. Não serve para
+  a própria conta nem para a principal.
 - **Admin sem senha, e-mail ou código:** quem tem acesso à conta da Cloudflare roda o comando abaixo e abre o
-  endereço que aparecer. Vale 30 minutos, só para a conta de admin mais antiga.
+  endereço que aparecer. Vale 30 minutos, só para a conta principal.
 
 ```powershell
 node ferramentas/recuperar-admin.mjs
@@ -130,7 +136,7 @@ por minuto e seis por dia para cada endereço.
 
 ## Mesas de RPG (`/mesa/`)
 
-- Quem cria a mesa é o mestre. Os jogadores entram pelo link de convite (aba Ajustes), com a conta da comunidade.
+- Só quem tem a tag de mestre cria mesas, e quem cria é o mestre dela. Os jogadores entram pelo link de convite (aba Ajustes), com a conta da comunidade.
 - **O que é segredo fica no servidor.** O mestre recebe a campanha inteira; cada jogador recebe só a visão dele,
   montada em `Nucleo::visao` (`src/mesa/nucleo.rs`). Campo novo só chega ao jogador se for posto ali.
   O mapa com névoa que o jogador baixa já vem pintado: o original nunca é enviado.

@@ -90,6 +90,9 @@
       <a class="trilho-icone" href="/mesa/" title="Mesas de RPG" aria-label="Mesas de RPG">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="m12 2 9 5v10l-9 5-9-5V7zm0 2.3L6.500 7.300 12 10.400l5.500-3.100zM5 9v6.800l6 3.300v-6.800zm14 0-6 3.300v6.800l6-3.300z"/></svg>
       </a>
+      <a class="trilho-icone" id="abrir-admin" href="#admin" title="Administração" aria-label="Administração" hidden>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.400 9.700 8 11 4.600-1.300 8-6 8-11V5zm-1.200 13.800-3.600-3.600 1.400-1.400 2.200 2.200 4.700-4.700 1.400 1.400z"/></svg>
+      </a>
       <a class="trilho-icone" href="/" title="Voltar para o site" aria-label="Voltar para o site">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 3 2 11h3v9h6v-6h2v6h6v-9h3z"/></svg>
       </a>
@@ -224,6 +227,27 @@
       </div>
     </main>
 
+    <main class="perfil" id="pagina-admin" aria-labelledby="titulo-admin" hidden>
+      <header class="conversa-topo">
+        <button type="button" class="botao-icone" id="admin-voltar" aria-label="Voltar para a conversa" title="Voltar para a conversa">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg>
+        </button>
+        <h1 id="titulo-admin">Administração</h1>
+      </header>
+
+      <div class="perfil-rolagem">
+        <div class="perfil-corpo admin-corpo">
+          <p class="dica"><b>Mestre</b> cria campanhas de RPG. <b>Admin</b> abre esta página, cria salas e remove contas e mensagens.</p>
+          <label class="campo">
+            <span>Procurar conta</span>
+            <input id="admin-busca" type="search" autocomplete="off" spellcheck="false" maxlength="20" />
+          </label>
+          <p id="admin-estado" class="dica" role="status"></p>
+          <ul id="admin-contas" class="admin-contas"></ul>
+        </div>
+      </div>
+    </main>
+
     <aside class="membros" id="membros" aria-label="Membros">
       <div id="lista-membros"></div>
     </aside>
@@ -284,6 +308,17 @@
       <div class="dialogo-botoes">
         <button value="cancelar" class="botao-secundario">Cancelar</button>
         <button value="gerar" class="botao-principal">Gerar link</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-cargo" class="dialogo">
+    <form method="dialog">
+      <h2 id="cargo-titulo"></h2>
+      <p class="dialogo-texto" id="cargo-texto"></p>
+      <div class="dialogo-botoes">
+        <button value="cancelar" class="botao-secundario" autofocus>Cancelar</button>
+        <button value="trocar" class="botao-principal" id="cargo-trocar"></button>
       </div>
     </form>
   </dialog>

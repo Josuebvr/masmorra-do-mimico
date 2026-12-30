@@ -5,6 +5,7 @@
 //!   - `Comunidade` (um só): contas, salas de conversa e a lista de mesas e convites;
 //!   - `Mesa` (um por campanha): tudo de uma mesa de RPG online.
 
+mod admin;
 mod comunidade;
 mod correio;
 mod interno;
