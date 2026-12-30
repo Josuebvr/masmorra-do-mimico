@@ -58,7 +58,7 @@ export function abaAjustes(refazer) {
             let docs;
             try { docs = JSON.parse(await f.text()).docs.filter((d) => d.doc !== "combate"); } catch { return avisar("Esse arquivo não é uma cópia da mesa."); }
             if (!(await confirmar("Voltar a uma cópia", `${docs.length} itens voltam a ser como estavam na cópia. O que foi criado depois continua.`, "Voltar"))) return;
-            for (let i = 0; i < docs.length; ) { const lote = []; for (let n = 0; i < docs.length && (n += JSON.stringify(docs[i]).length) < 400000 || !lote.length; ) lote.push(docs[i++]); gravarVarios(lote); }
+            for (let i = 0; i < docs.length; ) { const lote = []; for (let n = 0; i < docs.length && (n += JSON.stringify(docs[i]).length) < 400000 || !lote.length; ) lote.push(docs[i++]); if (!gravarVarios(lote)) return avisar("A conexão caiu no meio e parte da cópia não voltou. Tente de novo.", 7000); }
             avisar("Cópia restaurada.");
           }))),
       e && h("div", { classe: "caixa" }, h("h2", null, "Espaço"), h("meter", { min: 0, max: e.total, value: e.usado }), h("p", { classe: "dica" }, `${usado.toLocaleString("pt-BR", { maximumFractionDigits: 0 })} MB de ${(e.total / 1048576).toLocaleString("pt-BR")} MB, contado quando você abriu a mesa.`)),

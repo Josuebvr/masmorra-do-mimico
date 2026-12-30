@@ -147,7 +147,8 @@ async function trazer(m, arq, quer) {
     c.faixas.forEach((f) => enviar(f.arquivo, (r) => { v.push({ nome: f.nome, volume: f.volume, credito: f.credito, ...r }); por("clima", c.id, { nome: c.nome, grupo: c.grupo, aleatorio: c.aleatorio, faixas: [...v] }); }));
   });
 
-  let ok = descarregar(), feitos = 0;
+  let ok = descarregar(), feitos = 0, vieram = 0;
+  const total = fila.length + falhas.length; // os que nem estavam na pasta também contam
   const prontos = new Map(); // o mesmo arquivo pode servir a duas músicas
   for (const { caminho, f, pronto, preparar } of fila) {
     if (parar || !ok) break;
@@ -157,6 +158,7 @@ async function trazer(m, arq, quer) {
       if (!prontos.has(chaveDoArquivo)) prontos.set(chaveDoArquivo, await enviarUm(f, preparar));
       pronto(prontos.get(chaveDoArquivo));
       ok = descarregar();
+      if (ok) vieram++;
     } catch (e) { falhas.push(`${caminho} (${e.message})`); if (e.status === 413) break; }
     barra.value = ++feitos / fila.length;
   }
@@ -164,7 +166,7 @@ async function trazer(m, arq, quer) {
   fechar?.();
   await janela;
   await dialogo(interrompida ? "Importação incompleta" : "Campanha importada", (f) => [
-    h("p", { classe: "dialogo-texto" }, `${feitos} de ${fila.length} arquivos enviados.${todos("personagem").some((p) => !p.dono) ? " Agora escolha quem joga com cada personagem, na aba Gente." : ""}`),
+    h("p", { classe: "dialogo-texto" }, `${vieram} de ${total} arquivos enviados.${todos("personagem").some((p) => !p.dono) ? " Agora escolha quem joga com cada personagem, na aba Gente." : ""}`),
     falhas.length > 0 && h("details", null, h("summary", null, `${falhas.length} não vieram`), h("ul", null, falhas.slice(0, 60).map((x) => h("li", null, x)))),
     h("div", { classe: "dialogo-botoes" }, botao("Pronto", () => f(), { classe: "principal" }))]);
 }

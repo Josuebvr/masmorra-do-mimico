@@ -363,7 +363,7 @@ impl Comunidade {
         self.gravar_senha(&chave, novo_hash)?;
         self.sql.exec("DELETE FROM sessoes WHERE chave = ?", vec![chave.clone().into()])?;
         self.desconectar("sessao_invalida", |a| a.nome == usuario.nome);
-        self.desligar_das_mesas(&chave, &usuario.nome, None).await?;
+        self.desligar_das_mesas(&chave, &usuario.nome, None, false).await?;
         self.abrir_sessao(&chave, Membro { nome: usuario.nome, admin: usuario.admin != 0 }, None)
     }
 

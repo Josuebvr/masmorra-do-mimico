@@ -285,6 +285,14 @@ async function sair() {
   document.querySelectorAll("dialog[open]").forEach((d) => d.close("cancelar"));
   estado.ws?.close();
   estado.ws = null;
+  // Nada desta conta sobra para quem entrar depois nesta aba.
+  estado.naoLidas.clear();
+  estado.mensagens.clear();
+  estado.salaAtual = null;
+  estado.ultimoTexto = "";
+  $("#mensagens").replaceChildren();
+  $("#campo-mensagem").value = "";
+  ajustarAltura();
   if (location.hash) history.replaceState(null, "", location.pathname);
   aplicarPagina();
   if (token) {
@@ -368,7 +376,10 @@ function tratarEvento(ev) {
       const ids = new Set(lista.map((m) => m.id));
       estado.mensagens.set(ev.sala, [...ev.mensagens.filter((m) => !ids.has(m.id)), ...lista]);
       if (ev.fim) estado.completas.add(ev.sala);
-      if (ev.sala === estado.salaAtual) renderMensagens(ev.antes == null ? "fim" : "manter");
+      if (ev.sala === estado.salaAtual) {
+        renderMensagens(ev.antes == null ? "fim" : "manter");
+        pedirAntigas(); // numa tela alta a primeira página pode não encher a lista
+      }
       break;
     }
 
@@ -425,6 +436,7 @@ function tratarEvento(ev) {
         $("#campo-mensagem").value = estado.ultimoTexto;
         ajustarAltura();
       }
+      if (ev.codigo === "sala_cheia") sairVoz(); // sem lugar, o microfone não fica aberto à toa
       avisar(ERROS[ev.codigo] || "Algo deu errado.");
       break;
   }
@@ -630,14 +642,14 @@ function renderMensagens(rolagem = "auto", idNova = null) {
 }
 
 // Ao chegar perto do topo, pede as mensagens mais antigas.
-$("#mensagens").addEventListener("scroll", () => {
+function pedirAntigas() {
   const id = estado.salaAtual;
   if ($("#mensagens").scrollTop > 120 || estado.completas.has(id) || estado.carregando.has(id)) return;
   const lista = estado.mensagens.get(id);
   if (!lista?.length) return;
-  estado.carregando.add(id);
-  enviar({ tipo: "historico", sala: id, antes: lista[0].id });
-});
+  if (enviar({ tipo: "historico", sala: id, antes: lista[0].id })) estado.carregando.add(id);
+}
+$("#mensagens").addEventListener("scroll", pedirAntigas);
 
 /* ---------- "Fulano está digitando…" ---------- */
 
@@ -735,6 +747,7 @@ const voz = {
   sala: null, // sala de voz em que estou
   quererSala: null, // sala para voltar se a conexão cair
   microfone: null, // MediaStream do microfone
+  abrindo: false, // esperando a permissão do microfone
   mudo: false,
   surdo: false,
   semSom: false, // o microfone só entrega silêncio total
@@ -805,13 +818,18 @@ async function entrarVoz(id) {
     avisar("Seu navegador não permite chamadas de voz.");
     return;
   }
+  if (voz.abrindo) return;
   if (!voz.microfone) {
+    voz.abrindo = true;
     try {
       voz.microfone = await abrirMicrofone(localStorage.getItem("mdm-microfone"));
     } catch {
       avisar("Não consegui acessar seu microfone. Libere a permissão no navegador e tente de novo.");
       return;
+    } finally {
+      voz.abrindo = false;
     }
+    if (!estado.token) return encerrarVoz(); // saiu da conta enquanto o navegador pedia a permissão
   }
   fecharPares();
   aplicarMudo();
@@ -842,6 +860,7 @@ function encerrarVoz() {
 function reconectarVoz() {
   const sala = voz.quererSala;
   fecharPares();
+  for (const chave of [...voz.medidores.keys()]) pararMedidor(chave);
   voz.sala = null;
   if (sala != null && voz.microfone) {
     medir(voz.conexao, voz.microfone);
@@ -888,21 +907,20 @@ function criarPar(p, iniciar) {
     audio.play().catch(() => {});
     medir(p.conexao, e.streams[0]);
   });
+  const oferecer = async () => {
+    try {
+      await pc.setLocalDescription(await pc.createOffer({ iceRestart: pc.connectionState === "failed" }));
+      enviar({ tipo: "sinal", para: p.conexao, dados: { descricao: pc.localDescription } });
+    } catch (erro) {
+      console.warn("Não consegui iniciar a chamada", erro);
+    }
+  };
   pc.addEventListener("connectionstatechange", () => {
-    if (pc.connectionState === "failed") pc.restartIce();
+    // Quem ligou é quem tenta de novo: os dois ao mesmo tempo se atrapalhariam.
+    if (pc.connectionState === "failed" && iniciar) oferecer();
     renderPainelVoz();
   });
-
-  if (iniciar) {
-    (async () => {
-      try {
-        await pc.setLocalDescription(await pc.createOffer());
-        enviar({ tipo: "sinal", para: p.conexao, dados: { descricao: pc.localDescription } });
-      } catch (erro) {
-        console.warn("Não consegui iniciar a chamada", erro);
-      }
-    })();
-  }
+  if (iniciar) oferecer();
   return par;
 }
 

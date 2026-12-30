@@ -340,6 +340,7 @@ impl Nucleo {
                 self.passar(&mut k);
             }
             k.participantes.retain(|p| p.personagem != Some(id));
+            self.abrir_se_todos_rolaram(&mut k);
             self.guardar_combate(Some(k));
         }
         Ok(())
@@ -480,12 +481,22 @@ impl Nucleo {
             }
             AcaoPersonagem::Inventario { texto } => self.mudar("personagem", id, |p| p["inventario"] = texto.into()),
             AcaoPersonagem::Anotacoes { texto } => self.mudar("personagem", id, |p| p["anotacoes"] = texto.into()),
-            AcaoPersonagem::Ficha { ficha } => {
+            AcaoPersonagem::Ficha { mut ficha } => {
                 if !mestre && !ligado(&p, "ficha_aberta") {
                     return Err(SEM_PERMISSAO);
                 }
                 if !ficha.is_object() || ficha.to_string().len() > 60_000 {
                     return Err("pedido_invalido");
+                }
+                // O jogador não recebe o item especial antes da entrega: a ficha que ele salva vem sem.
+                if !mestre
+                    && !ligado(&p["carta"], "entregue")
+                    && let Some(f) = ficha.as_object_mut()
+                {
+                    f.remove("artefato");
+                    if let Some(a) = p["ficha"].get("artefato") {
+                        f.insert("artefato".into(), a.clone());
+                    }
                 }
                 self.mudar("personagem", id, |p| p["ficha"] = ficha);
             }
@@ -892,6 +903,8 @@ impl Nucleo {
                         k.sairam.push(p);
                     }
                 }
+                // Pode ser que só faltasse a iniciativa de quem saiu.
+                self.abrir_se_todos_rolaram(&mut k);
                 let pecas: Vec<Id> = self.todos("peca").filter(|(_, p)| id_em(p, "participante") == Some(id)).map(|x| x.0).collect();
                 pecas.into_iter().for_each(|i| self.tirar("peca", i));
             }

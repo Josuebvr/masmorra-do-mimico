@@ -2,7 +2,7 @@
    No alto fica sempre à vista o que os jogadores estão vendo e ouvindo. */
 
 import { doc, mesa, ouvir } from "./conexao.js";
-import { botaoIcone, corDe, h, icone, pintar } from "./base.js";
+import { botaoIcone, corDe, h, icone, pintar, seguirVez } from "./base.js";
 import { montarConversa, naoLidas } from "./conversa.js";
 import { esconder, palco } from "./palco.js";
 import { regular, som } from "./som.js";
@@ -27,7 +27,7 @@ const DENTRO = {
 };
 
 export function telaMestre(raiz, sairDaMesa) {
-  let aba = sessionStorage.getItem("mdm-aba") || "cenas", celular = "aba";
+  let aba = sessionStorage.getItem("mdm-aba-" + mesa.id) || "cenas", celular = "aba";
   if (!ABAS[aba]) aba = DENTRO[aba]?.[0] || "cenas";
   const topo = h("header", { classe: "topo" }), turnos = h("div", { classe: "turnos-caixa" }), trilho = h("nav", { classe: "trilho-mestre", "aria-label": "Abas do mestre" });
   const centro = h("main", { classe: "centro", tabindex: -1 }), conversa = h("aside", { classe: "conversa-lado", "aria-label": "Conversa e voz" });
@@ -39,12 +39,12 @@ export function telaMestre(raiz, sairDaMesa) {
     if (nova === "gente" && alvo) verGente(alvo);
     if (DENTRO[nova]) { DENTRO[nova][1](); nova = DENTRO[nova][0]; }
     [aba, celular] = [nova, "aba"];
-    sessionStorage.setItem("mdm-aba", aba);
+    sessionStorage.setItem("mdm-aba-" + mesa.id, aba);
     pintarTrilho(); pintarAba();
     centro.scrollTop = 0;
   };
   const pintarAba = () => pintar(centro, h("div", { classe: "aba aba-" + aba, chave: "aba-" + aba }, ABAS[aba][2](pintarAba, irPara)));
-  const pintarTurnos = () => pintar(turnos, faixaDoMestre(() => irPara("combate")));
+  const pintarTurnos = () => { pintar(turnos, faixaDoMestre(() => irPara("combate"))); seguirVez(turnos); };
   const pintarTrilho = () => {
     [tela.dataset.celular, tela.dataset.aba] = [celular, aba];
     if (celular === "conversa") naoLidas.n = 0;

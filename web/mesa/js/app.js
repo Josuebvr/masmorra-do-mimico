@@ -1,11 +1,9 @@
 /* Mesas online · Masmorra do Mímico
    Entrada, lista de mesas e a escolha entre a tela do mestre e a do jogador. */
 
-import { api, conectar, desconectar, mesa, ouvir, token } from "./conexao.js";
+import { api, conectar, mesa, ouvir, token } from "./conexao.js";
 import { $, avisar, botao, botaoIcone, campo, confirmar, h, icone } from "./base.js";
 import { copiar, linkDoConvite } from "./ajustes.js";
-import { encerrar as encerrarVoz } from "./voz.js";
-import { calar } from "./som.js";
 import { telaJogador } from "./jogador.js";
 import { telaMestre } from "./mestre.js";
 
@@ -66,18 +64,13 @@ async function aceitar(c) {
 
 /* ---------- Caminho ---------- */
 
-function largar() {
-  desmontar?.();
-  desmontar = null;
-  if (mesa.id) { encerrarVoz(); desconectar(); calar(); }
-  mesa.id = null;
-  faixa.hidden = true;
-  raiz.replaceChildren(h("p", { classe: "abrindo" }, "Abrindo…"));
-}
+// Sair de uma mesa sempre recarrega a página. Os números de imagens, sons e criaturas recomeçam
+// em cada mesa, e nada do que ficou guardado de uma pode aparecer na outra.
+const RECADO = "mdm-recado";
 async function rotear() {
   const id = location.hash.slice(1);
-  if (id && id === mesa.id) return;
-  largar();
+  if (mesa.id) return id !== mesa.id && location.reload();
+  raiz.replaceChildren(h("p", { classe: "abrindo" }, "Abrindo…"));
   if (!token()) return telaEntrada();
   if (convite) {
     const c = convite;
@@ -88,7 +81,7 @@ async function rotear() {
   if (/^[0-9a-f]{16}$/.test(id)) conectar(id, busca.get("ver"));
   else telaMesas();
 }
-const sairDaMesa = () => { if (busca.get("ver")) return close(); location.hash = ""; };
+const sairDaMesa = () => (busca.get("ver") ? close() : location.assign("/mesa/"));
 
 ouvir("pronto", () => {
   desmontar?.();
@@ -97,10 +90,11 @@ ouvir("pronto", () => {
 });
 ouvir("conexao", (sim) => (faixa.hidden = sim));
 ouvir("fora", (motivo) => {
-  largar();
-  avisar(motivo, 7000);
-  if (location.hash) history.replaceState(null, "", "/mesa/");
-  rotear();
+  sessionStorage.setItem(RECADO, motivo);
+  location.replace("/mesa/");
 });
 addEventListener("hashchange", rotear);
+const recado = sessionStorage.getItem(RECADO);
+sessionStorage.removeItem(RECADO);
+if (recado) avisar(recado, 7000);
 rotear();

@@ -67,9 +67,10 @@ export function escolherArquivos(aceita, varios = false) {
   });
 }
 
+const decodificar = (blob) => createImageBitmap(blob).catch(() => { throw new Error("Não consegui abrir essa imagem. Tente em PNG ou JPG."); });
 /** Imagem no máximo com `lado` pixels, em WebP. As grandes demoram a abrir no celular dos jogadores. */
 export async function reduzir(blob, lado = 2400, qualidade = 0.86) {
-  const b = await createImageBitmap(blob);
+  const b = await decodificar(blob);
   const e = Math.min(1, lado / Math.max(b.width, b.height));
   const [largura, altura] = [Math.round(b.width * e), Math.round(b.height * e)];
   const c = new OffscreenCanvas(largura, altura);
@@ -80,7 +81,7 @@ export async function reduzir(blob, lado = 2400, qualidade = 0.86) {
 }
 /** Recorte quadrado do rosto. `r` é [centro x, centro y, lado], em frações da imagem. */
 export async function recortarRosto(blob, r) {
-  const b = await createImageBitmap(blob);
+  const b = await decodificar(blob);
   const menor = Math.min(b.width, b.height);
   const [cx, cy, l] = r?.length === 3 ? [r[0] * b.width, r[1] * b.height, r[2] * b.width] : [b.width / 2, Math.min(b.height / 2, menor / 2), menor];
   const c = new OffscreenCanvas(192, 192);

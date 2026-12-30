@@ -142,8 +142,10 @@ impl Grade {
     pub fn metros(&self, a: P, b: P, prop: f64) -> f64 {
         let em_casas = |p: P| [p[0] * self.casas() - self.x, p[1] * prop * self.casas() - self.y];
         let (a, b) = (em_casas(a), em_casas(b));
+        // Uma peça de tamanho par fica em cima da linha: sem a folga, o arredondamento a põe ora numa casa, ora na outra.
+        let casa = |v: f64| (v + 1e-6).floor();
         let casas = if self.ligada {
-            (a[0].floor() - b[0].floor()).abs().max((a[1].floor() - b[1].floor()).abs())
+            (casa(a[0]) - casa(b[0])).abs().max((casa(a[1]) - casa(b[1])).abs())
         } else {
             (a[0] - b[0]).hypot(a[1] - b[1])
         };

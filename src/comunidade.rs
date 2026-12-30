@@ -398,7 +398,7 @@ impl Comunidade {
             vec![usuario.chave.clone().into(), sessao.clone().into()],
         )?;
         self.desconectar("sessao_invalida", |a| a.nome == usuario.nome && a.sessao != sessao);
-        self.desligar_das_mesas(&usuario.chave, &usuario.nome, Some(&sessao)).await?;
+        self.desligar_das_mesas(&usuario.chave, &usuario.nome, Some(&sessao), false).await?;
         resposta(200, json!({ "ok": true }))
     }
 
@@ -728,7 +728,7 @@ impl Comunidade {
                 self.sql.exec("DELETE FROM usuarios WHERE chave = ?", vec![chave.clone().into()])?;
                 self.esquecer_recuperacao(&chave)?;
                 // Sem a sessão, ninguém novo entra; as conexões abertas nas mesas também caem.
-                self.desligar_das_mesas(&chave, &alvo.nome, None).await?;
+                self.desligar_das_mesas(&chave, &alvo.nome, None, true).await?;
                 self.sql.exec("DELETE FROM mesa_jogadores WHERE chave = ?", vec![chave.clone().into()])?;
                 self.sql.exec(
                     "INSERT OR REPLACE INTO nomes_bloqueados (chave, quando) VALUES (?, ?)",

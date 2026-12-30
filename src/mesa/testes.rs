@@ -484,3 +484,57 @@ fn peca_diz_quem_e_na_luta() {
     let alvos: Vec<Value> = v["mapa"]["pecas"].as_array().unwrap().iter().map(|p| p["alvo"].clone()).collect();
     assert!(alvos.contains(&json!(3)) && alvos.contains(&json!(1)), "{alvos:?}");
 }
+
+#[test]
+fn jogador_que_salva_a_ficha_nao_apaga_o_item_escondido() {
+    let mut n = mesa();
+    n.gravar("personagem", 1, mapa_de(json!({ "ficha_aberta": true }))).unwrap();
+    let salvar = |n: &mut Nucleo, ficha| n.agir(Papel::Jogador("ana"), 1, AcaoPersonagem::Ficha { ficha }, &mut seis).unwrap();
+    salvar(&mut n, json!({ "pv": 25 }));
+    assert_eq!((p(&n, 1)["ficha"]["pv"].clone(), p(&n, 1)["ficha"]["artefato"]["nome"].clone()), (json!(25), json!("Relíquia")));
+    // Depois da entrega, a ficha dele já traz o item e vale como veio.
+    n.gravar("personagem", 1, mapa_de(json!({ "carta": { "entregue": true } }))).unwrap();
+    salvar(&mut n, json!({ "pv": 25, "artefato": { "nome": "Relíquia", "efeito": "brilha" } }));
+    assert_eq!(p(&n, 1)["ficha"]["artefato"]["efeito"], "brilha");
+}
+
+#[test]
+fn luta_abre_quando_sai_quem_faltava_rolar() {
+    let comecar = || {
+        let mut n = mesa();
+        let AcaoCombate::Montar { nome, encontro, personagens, criaturas, arena, clima, .. } = montar(vec![1, 2], vec![(5, 1)]) else { unreachable!() };
+        n.lutar(AcaoCombate::Montar { nome, encontro, personagens, criaturas, sozinho: true, arena, clima }, &mut seis, 0).unwrap();
+        n.agir(Papel::Jogador("ana"), 1, AcaoPersonagem::Iniciativa { modo: Modo::Normal }, &mut seis).unwrap();
+        assert_eq!(n.combate().unwrap().rodada, 0);
+        n
+    };
+    let mut n = comecar();
+    let id = n.combate().unwrap().do_personagem(2).unwrap().id;
+    n.lutar(AcaoCombate::Retirar { id }, &mut seis, 0).unwrap();
+    assert_eq!(n.combate().unwrap().rodada, 1);
+    let mut n = comecar();
+    n.remover("personagem", 2).unwrap();
+    assert_eq!(n.combate().unwrap().rodada, 1);
+}
+
+#[test]
+fn reforco_nao_desfaz_a_ordem_do_mestre() {
+    let mut n = lutando();
+    let mut k = n.combate().unwrap();
+    k.sozinho = true;
+    n.guardar_combate(Some(k));
+    n.lutar(AcaoCombate::Ordem { id: 1, passo: 1 }, &mut seis, 0).unwrap();
+    let ordem = |n: &Nucleo| n.combate().unwrap().participantes.iter().map(|p| p.id).collect::<Vec<_>>();
+    assert_eq!(ordem(&n), [3, 1, 2, 4]);
+    n.lutar(AcaoCombate::Incluir { criatura: 5, n: 1 }, &mut seis, 0).unwrap();
+    assert_eq!(ordem(&n), [3, 1, 2, 5, 4]);
+}
+
+#[test]
+fn peca_grande_conta_casas_inteiras() {
+    let g = Desenho::de(&json!({ "grade": { "ligada": true, "casas": 30, "x": 0, "y": 0 } })).grade;
+    for i in 1..29 {
+        let (a, b) = ([i as f64 / 30.0, 0.5], [(i + 1) as f64 / 30.0, 0.5]);
+        assert_eq!(g.metros(a, b, 1.0), 1.5, "casa {i}");
+    }
+}

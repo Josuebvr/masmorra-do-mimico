@@ -29,7 +29,9 @@ const areaDe = (v) => Math.abs(v.reduce((s, p, i) => s + p[0] * v[(i + 1) % v.le
 export function metros(a, b, grade, prop) {
   const c = casasDa(grade), e = (p) => [p[0] * c - (grade?.x || 0), p[1] * prop * c - (grade?.y || 0)];
   const [p, q] = [e(a), e(b)];
-  const n = grade?.ligada ? Math.max(Math.abs(Math.floor(p[0]) - Math.floor(q[0])), Math.abs(Math.floor(p[1]) - Math.floor(q[1]))) : Math.hypot(p[0] - q[0], p[1] - q[1]);
+  // A folga é a mesma do servidor: peça de tamanho par fica em cima da linha.
+  const casa = (v) => Math.floor(v + 1e-6);
+  const n = grade?.ligada ? Math.max(Math.abs(casa(p[0]) - casa(q[0])), Math.abs(casa(p[1]) - casa(q[1]))) : Math.hypot(p[0] - q[0], p[1] - q[1]);
   return n * CASA_M;
 }
 export const emMetros = (m) => `${m.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} m`;

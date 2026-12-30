@@ -13,7 +13,7 @@ export const voz = {
   pares: new Map(), volumes: JSON.parse(localStorage.getItem("mdm-volumes") || "{}"),
 };
 const medidores = new Map(), falando = new Set();
-let contexto = null, laco = null, painelNivel = null;
+let contexto = null, laco = null, painelNivel = null, abrindo = false;
 
 const abrirMicrofone = (id) =>
   navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(id && { deviceId: { ideal: id } }) } });
@@ -21,12 +21,15 @@ const mudou = () => emitir("voz_estado");
 const trilha = () => voz.microfone?.getAudioTracks()[0] || null;
 
 export async function entrar() {
-  if (voz.dentro) return;
+  if (voz.dentro || abrindo) return;
   if (!navigator.mediaDevices?.getUserMedia) return avisar("Seu navegador não permite chamadas de voz.");
+  abrindo = true;
   try {
     voz.microfone ??= await abrirMicrofone(localStorage.getItem("mdm-microfone"));
   } catch {
     return avisar("Não consegui acessar seu microfone. Libere a permissão no navegador e tente de novo.", 6000);
+  } finally {
+    abrindo = false;
   }
   voz.querer = true;
   aplicar();
@@ -36,7 +39,7 @@ export function sair() {
   if (voz.dentro) enviar({ tipo: "sair_voz" });
   encerrar();
 }
-export function encerrar() {
+function encerrar() {
   [...voz.pares.keys()].forEach(fecharPar);
   voz.microfone?.getTracks().forEach((t) => t.stop());
   [...medidores.keys()].forEach(pararMedidor);
@@ -64,6 +67,8 @@ ouvir("pronto", () => {
   voz.dentro = false;
   if (voz.querer && voz.microfone) enviar({ tipo: "entrar_voz" });
 });
+// Sem lugar, o microfone não fica aberto à toa.
+ouvir("erro", (codigo) => codigo === "sala_cheia" && encerrar());
 ouvir("voz_entrou", (ev) => {
   voz.dentro = true;
   medir(mesa.conexao, voz.microfone);

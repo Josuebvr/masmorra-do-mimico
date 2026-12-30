@@ -2,7 +2,7 @@
    No celular, uma coisa de cada vez, com a barra embaixo. */
 
 import { enviar, mesa, ouvir } from "./conexao.js";
-import { avisar, botao, botaoIcone, corDe, dialogo, h, icone, markdown, pintar, vazio } from "./base.js";
+import { avisar, botao, botaoIcone, corDe, dialogo, h, icone, markdown, pintar, seguirVez, vazio } from "./base.js";
 import { imagem, rosto } from "./arquivos.js";
 import { Mapa, emMetros } from "./mapa.js";
 import { barraVida, condicoes, ficha, marcasMorte } from "./ficha.js";
@@ -82,7 +82,7 @@ export function telaJogador(raiz, sairDaMesa) {
     particulas.usar(p.modo === "nada" ? "nenhuma" : p.particulas);
     if (veMapa) mapa.desenhar();
   }
-  const pintarTurnos = () => pintar(turnos, faixaDeTurnos(V.combate, V.meus || [], (id) => mostrarNoMapa(id)));
+  const pintarTurnos = () => { pintar(turnos, faixaDeTurnos(V.combate, V.meus || [], (id) => mostrarNoMapa(id))); seguirVez(turnos); };
   function mostrarNoMapa(id) {
     const p = V.mapa?.pecas.find((x) => x.personagem === id);
     if (p) mapa.focar(p.x, p.y);

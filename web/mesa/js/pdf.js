@@ -33,8 +33,10 @@ export async function abrirPdf(arquivo, nome, mostrar) {
         const folha = h("section", { "data-pagina": n }, tela, h("footer", null, `Página ${n} de ${pdf.numPages}`, mostrar && botao("Mostrar aos jogadores", async (e) => {
           e.target.disabled = true;
           const c = document.createElement("canvas");
-          await desenhar(pdf, n, c, 1500);
-          await mostrar(await new Promise((r) => c.toBlob(r, "image/webp", 0.88)), n, c.width, c.height);
+          try {
+            await desenhar(pdf, n, c, 1500);
+            await mostrar(await new Promise((r) => c.toBlob(r, "image/webp", 0.88)), n, c.width, c.height);
+          } catch { avisar("Não consegui mostrar esta página. Tente de novo."); }
           e.target.disabled = false;
         }, { classe: "pequeno" })));
         paginas.append(folha);

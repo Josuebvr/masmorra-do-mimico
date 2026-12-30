@@ -177,6 +177,16 @@ export function perguntar(titulo, rotulo, valor = "", acao = "Salvar") {
   });
 }
 
+/** Quando a vez muda, rola a faixa de turnos até quem age. Fora disso, fica onde a pessoa deixou. */
+export function seguirVez(faixa) {
+  const lista = faixa.querySelector("ol"), ativo = lista?.querySelector(".ativo"), vez = ativo?.dataset.k;
+  if (faixa._vez === vez) return;
+  faixa._vez = vez;
+  if (!ativo) return;
+  const [l, a] = [lista.getBoundingClientRect(), ativo.getBoundingClientRect()];
+  lista.scrollLeft += a.left + a.width / 2 - l.left - l.width / 2;
+}
+
 /* ---------- Campos ---------- */
 
 export const campo = (rotulo, entrada, classe = "") => h("label", { classe: "campo " + classe }, h("span", null, rotulo), entrada);

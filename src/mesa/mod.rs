@@ -217,7 +217,14 @@ impl DurableObject for Mesa {
             "/interno/desligar" => {
                 let quem: interno::Desligar = req.json().await?;
                 self.acessos.borrow_mut().clear();
-                self.desconectar("sessao_invalida", |a| a.nome == quem.nome && Some(&a.sessao) != quem.manter.as_ref());
+                self.abrir()?;
+                if quem.saiu {
+                    self.sql.exec("DELETE FROM jogadores WHERE nome = ?", vec![quem.nome.as_str().into()])?;
+                }
+                // Quem só saiu da mesa continua na conta: "sessao_invalida" derrubaria o login das outras abas.
+                let codigo = if quem.saiu { "sem_acesso" } else { "sessao_invalida" };
+                self.desconectar(codigo, |a| a.nome == quem.nome && Some(&a.sessao) != quem.manter.as_ref());
+                self.presenca(None)?;
                 return Response::ok("");
             }
             "/interno/apagar" => {
@@ -321,7 +328,7 @@ impl Mesa {
     /// Prepara o banco e traz a campanha para a memória. Só acontece para quem tem acesso,
     /// e por isso um número de mesa inventado não ocupa espaço.
     fn abrir(&self) -> Result<()> {
-        if self.aberta.replace(true) {
+        if self.aberta.get() {
             return Ok(());
         }
         for comando in [
@@ -346,6 +353,7 @@ impl Mesa {
                 n.carregar(&l.tipo, l.id, corpo);
             }
         }
+        self.aberta.set(true);
         Ok(())
     }
 
@@ -396,7 +404,7 @@ impl Mesa {
             "tipo": "pronto", "agora": agora(), "conexao": conexao, "nome": eu.nome, "mestre": eu.mestre, "ver": eu.ver,
             "mesa": { "nome": acesso.mesa, "mestre": acesso.dono },
             "jogadores": self.jogadores()?, "online": self.online(None), "voz": self.na_voz(None),
-            "mensagens": self.mensagens(eu.tela(), None)?,
+            "mensagens": self.mensagens(&eu, None)?,
         });
         match eu.tela() {
             None => {
@@ -527,11 +535,11 @@ impl Mesa {
 
     // ---------- conversa ----------
 
-    fn mensagens(&self, tela: Option<&str>, antes: Option<i64>) -> Result<Value> {
-        // Um cochicho só existe para as duas pontas. O mestre não lê o que os jogadores cochicham entre si.
+    fn mensagens(&self, eu: &Anexo, antes: Option<i64>) -> Result<Value> {
+        // Um cochicho só existe para as duas pontas. O mestre não lê o que os jogadores cochicham entre si,
+        // nem quando abre a tela de um deles: aí vem só o que é de todos.
         let campos = "SELECT id, especie, autor, como, para, texto, dados, criada FROM mensagens";
-        let dono = self.fato("mestre")?;
-        let nome = tela.unwrap_or(&dono);
+        let nome = if eu.ver.is_some() { "" } else { eu.nome.as_str() };
         let linhas: Vec<Mensagem> = self
             .sql
             .exec(
@@ -588,7 +596,7 @@ impl Mesa {
                 return Ok(Ok(()));
             }
             Pedido::Historico { antes } => {
-                let mut v = self.mensagens(eu.tela(), antes)?;
+                let mut v = self.mensagens(eu, antes)?;
                 v["tipo"] = "historico".into();
                 ws.send_with_str(v.to_string())?;
                 return Ok(Ok(()));
@@ -652,8 +660,11 @@ impl Mesa {
                 Ok(nucleo::Feito { avisos: golpe.avisos, rolagem: None })
             }
             Pedido::CriarPersonagem(novo) => {
-                if eu.mestre || !self.pode_falar(&eu.nome) {
+                if eu.mestre {
                     return Ok(Err("sem_permissao"));
+                }
+                if !self.pode_falar(&eu.nome) {
+                    return Ok(Err("devagar"));
                 }
                 self.nucleo.borrow_mut().criar_personagem(&eu.nome, novo, agora())
             }

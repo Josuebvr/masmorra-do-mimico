@@ -84,9 +84,3 @@ ouvir("efeito", async (ev) => {
   if (ev.fim > (ev.inicio || 0)) audio.ontimeupdate = () => audio.currentTime >= ev.fim && audio.pause();
   tocar(audio);
 });
-export function calar() {
-  if (musica) largar(musica);
-  musica = null;
-  ambientes.forEach(largar);
-  ambientes.clear();
-}

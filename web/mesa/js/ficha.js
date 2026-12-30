@@ -1,7 +1,7 @@
 /* A ficha de um personagem. A mesma para o jogador e para o mestre: clicar num número rola os dados. */
 
-import { enviar, mesa } from "./conexao.js";
-import { ATRIBUTOS, CONDICOES, PERICIAS, avisar, botao, botaoIcone, campo, chave, depois, dialogo, h, opcoes, sinal } from "./base.js";
+import { enviar, mesa, ouvir } from "./conexao.js";
+import { ATRIBUTOS, CONDICOES, PERICIAS, avisar, botao, botaoIcone, campo, chave, dialogo, h, opcoes, sinal } from "./base.js";
 import { imagem, reduzir, rosto, subir, escolherArquivos } from "./arquivos.js";
 import { rolar } from "./conversa.js";
 import { atacar, bonusDe, linhaDeAtaque, dadosDaMagia, temLuta } from "./alvo.js";
@@ -46,7 +46,7 @@ export function menuCondicoes(tem, aplicar, extra = "") {
 export function ficha(p, repintar, { mestre = false } = {}) {
   const f = p.ficha || {}, eu = mestre ? null : p.nome;
   const pode = !mesa.ver;
-  const d20 = (rotulo, bonus) => { rolar(rotulo, `1d20${bonus >= 0 ? "+" : ""}${bonus}`, { modo, personagem: p.id }); modo = "normal"; repintar(); };
+  const d20 = (rotulo, bonus) => { if (!pode) return; rolar(rotulo, `1d20${bonus >= 0 ? "+" : ""}${bonus}`, { modo, personagem: p.id }); modo = "normal"; repintar(); };
   const teste = (rotulo, bonus, classe, treinado) => h("button", { type: "button", classe, "data-treinado": treinado, title: `Rolar ${rotulo}`, onclick: () => d20(rotulo, bonus) }, h("span", null, rotulo), h("b", null, sinal(bonus)));
   /** Na luta, escolhe o alvo e já tira a vida. Fora dela, rola o ataque e o dano. */
   const golpear = async (g) => { await atacar({ personagem: p.id, modo, ...g }); if (modo !== "normal") { modo = "normal"; repintar(); } };
@@ -57,13 +57,13 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   const cabeca = h("header", { classe: "ficha-topo", estilo: { "--cor": p.cor || "var(--ouro)" } },
     h("button", { type: "button", classe: "ficha-foto", title: pode ? "Trocar a foto" : "", onclick: () => pode && trocarFoto(p) }, rosto(p.mini, p.nome, p.cor)),
     h("div", null, h("h2", null, p.nome), h("p", null, [p.epiteto || f.epiteto, ...(f.linha || [])].filter(Boolean).join(" · "))),
-    (mestre || p.ficha_aberta) && botaoIcone("engrenagem", "Editar a ficha", () => editarFicha(p)));
+    pode && (mestre || p.ficha_aberta) && botaoIcone("engrenagem", "Editar a ficha", () => editarFicha(p)));
 
   const vida = h("section", { classe: "ficha-vida" },
     barraVida(pv / max, `${pv} / ${max} PV${p.temporarios ? ` +${p.temporarios}` : ""}`),
     h("div", { classe: "ficha-numeros" },
       h("span", { title: f.caNota || "" }, h("small", null, "CA"), h("b", null, f.ca ?? "—")),
-      h("button", { type: "button", title: "Rolar iniciativa", onclick: () => { agir(p, "iniciativa", { modo }); modo = "normal"; repintar(); } }, h("small", null, "Iniciativa"), h("b", null, sinal(mod(p, "DES")))),
+      h("button", { type: "button", title: "Rolar iniciativa", onclick: () => { if (!pode) return; agir(p, "iniciativa", { modo }); modo = "normal"; repintar(); } }, h("small", null, "Iniciativa"), h("b", null, sinal(mod(p, "DES")))),
       h("span", null, h("small", null, "Desloc."), h("b", null, f.desl || "9 m")),
       h("span", null, h("small", null, "Profic."), h("b", null, sinal(f.prof || 2)))),
     pode && campoDeVida((acao, n, critico) => agir(p, acao, { n, critico })),
@@ -75,7 +75,7 @@ export function ficha(p, repintar, { mestre = false } = {}) {
       cond.map((c) => h("button", { type: "button", classe: "condicao", title: "Clique para tirar", onclick: () => pode && agir(p, "condicao", { nome: c }) }, c, " ×")),
       pode && menuCondicoes(cond, (nome) => agir(p, "condicao", { nome }))));
 
-  const modos = h("div", { classe: "segmentos", role: "group", "aria-label": "Próximo d20" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) =>
+  const modos = pode && h("div", { classe: "segmentos", role: "group", "aria-label": "Próximo d20" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) =>
     h("button", { type: "button", "aria-pressed": String(modo === m), onclick: () => { modo = m; repintar(); } }, t)));
 
   const ataque = (a) => linhaDeAtaque(a, pode && golpear);
@@ -144,9 +144,25 @@ export function ficha(p, repintar, { mestre = false } = {}) {
     h("div", { classe: "ficha-pagina", chave: "pag" + aba }, paginas[aba][1]()));
 }
 
-const salvarTexto = depois(900, (p, c, t) => agir(p, c, { texto: t }));
+/* Cada texto espera a própria pausa: escrever no inventário e logo depois nas anotações salva os dois.
+   Sair do campo, voltar a conexão ou fechar a página salva na hora. */
+const porSalvar = new Map(); // "personagem/campo" -> { p, c, valor, t }
+function salvarTexto(k) {
+  const x = porSalvar.get(k);
+  if (!x) return;
+  clearTimeout(x.t);
+  if (agir(x.p, x.c, { texto: x.valor })) porSalvar.delete(k);
+}
+const salvarTudo = () => [...porSalvar.keys()].forEach(salvarTexto);
+ouvir("pronto", salvarTudo);
+addEventListener("pagehide", salvarTudo);
 function texto(p, c, rotulo, dica) {
-  return campo(rotulo, h("textarea", { rows: 6, valor: p[c] || "", placeholder: dica, maxlength: 12000, readonly: !!mesa.ver, oninput: (e) => salvarTexto(p, c, e.target.value) }));
+  const k = `${p.id}/${c}`;
+  const mudou = (e) => {
+    clearTimeout(porSalvar.get(k)?.t);
+    porSalvar.set(k, { p, c, valor: e.target.value, t: setTimeout(salvarTexto, 900, k) });
+  };
+  return campo(rotulo, h("textarea", { rows: 6, valor: porSalvar.get(k)?.valor ?? p[c] ?? "", placeholder: dica, maxlength: 12000, readonly: !!mesa.ver, oninput: mudou, onchange: () => salvarTexto(k) }));
 }
 
 async function trocarFoto(p) {

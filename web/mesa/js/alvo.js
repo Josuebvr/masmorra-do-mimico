@@ -35,7 +35,8 @@ export function golpeDe([nome, bonus, dano]) {
 /** O texto da magia diz se é cura e se pede ataque; quem joga pode trocar na hora. */
 export function dadosDaMagia([, nome, texto = ""], ataque) {
   const efeito = texto.match(/\d+d\d+(?:\s*\+\s*\d+)?/)?.[0];
-  if (!efeito) return null;
+  // "Soma 1d4 a ataques" é um bônus em outra rolagem, e não algo que se lança em alguém.
+  if (!efeito || (/\bsomam?\s+\d+d/i.test(texto) && !/causa|cura|recupera|dano/i.test(texto))) return null;
   const cura = /\b(cura|recupera)/i.test(texto) && !/dano/i.test(texto);
   return { nome, efeito, magia: true, cura, bonus: ataque, teste: ataque != null && /ataque m[áa]gico/i.test(texto) && !cura };
 }
@@ -89,12 +90,12 @@ export async function atacar(golpe) {
         h("div", { classe: "gente-xp alvos", role: "group", "aria-label": "Alvos" }, ordem.map((p) => h("button", { type: "button", chave: "a" + p.id, classe: p.lado === "Inimigo" ? "inimigo" : "", "aria-pressed": String(st.alvos.has(p.id)), onclick: () => { st.alvos.has(p.id) ? st.alvos.delete(p.id) : st.alvos.set(p.id, 1); repintar(); } },
           rosto(p.mini, p.nome, p.cor || (p.lado === "Inimigo" ? "#f87171" : "")), h("span", null, p.nome, p === eu && (mesa.mestre ? " (quem ataca)" : " (você)"), p.nota && h("small", null, p.nota))))),
         st.teste && modos(st.modo, (m) => { st.modo = m; repintar(); }),
-        golpe.efeito && !st.cura && escolhidos.length > 0 && h("details", { classe: "mais-opcoes", chave: "mais", open: !st.teste }, h("summary", null, "Mais opções"), h("div", { classe: "secoes" },
+        golpe.efeito && !st.cura && h("details", { classe: "mais-opcoes", chave: "mais", open: !st.teste }, h("summary", null, "Mais opções"), h("div", { classe: "secoes" },
           golpe.bonus != null && golpe.magia && chave(`Com teste de ataque (${sinal(golpe.bonus)})`, st.teste, (v) => { st.teste = v; repintar(); }),
           golpe.magia && chave("É cura", st.cura, (v) => { st.cura = v; if (v) st.teste = false; repintar(); }),
           !st.teste && chave("Acerto crítico, dobra os dados", st.critico, (v) => { st.critico = v; }),
-          h("ul", { classe: "simples partes-alvo" }, escolhidos.map((p) => h("li", { chave: "f" + p.id, classe: "linha" }, h("span", { classe: "cresce" }, p.nome), escolha(st.alvos.get(p.id), partes, (v) => { st.alvos.set(p.id, +v); }, { "aria-label": `Quanto do dano ${p.nome} leva` })))),
-          h("p", { classe: "dica" }, "Metade: passou no teste ou é resistente. Dobro: vulnerável."))),
+          escolhidos.length > 0 && h("ul", { classe: "simples partes-alvo" }, escolhidos.map((p) => h("li", { chave: "f" + p.id, classe: "linha" }, h("span", { classe: "cresce" }, p.nome), escolha(st.alvos.get(p.id), partes, (v) => { st.alvos.set(p.id, +v); }, { "aria-label": `Quanto do dano ${p.nome} leva` })))),
+          escolhidos.length > 0 && h("p", { classe: "dica" }, "Metade: passou no teste ou é resistente. Dobro: vulnerável."))),
         h("div", { classe: "dialogo-botoes" }, botao("Rolar sem alvo", () => fechar("solto"), { classe: "esquerda" }),
           botao(st.teste ? "Atacar" : st.cura ? "Curar" : "Rolar o dano", () => {
             if (!escolhidos.length) return avisar(st.cura ? "Escolha quem recebe." : "Escolha o alvo.");

@@ -57,10 +57,18 @@ impl Nucleo {
     }
     /// Quem chega com a luta em andamento já rola e entra no lugar certo.
     pub(super) fn entrar_na_ordem(&self, k: &mut Combate, dado: Dado) {
-        if k.sozinho {
-            self.rolar_iniciativas(k, k.rodada > 0, dado);
-            if k.rodada > 0 {
-                k.ordenar();
+        if !k.sozinho {
+            return;
+        }
+        let novos: HashSet<Id> = k.participantes.iter().filter(|p| p.iniciativa.is_none()).map(|p| p.id).collect();
+        self.rolar_iniciativas(k, k.rodada > 0, dado);
+        if k.rodada > 0 {
+            // Só quem chegou procura lugar: a ordem que o mestre arrumou à mão continua.
+            let (chegaram, ficaram): (Vec<_>, Vec<_>) = std::mem::take(&mut k.participantes).into_iter().partition(|p| novos.contains(&p.id));
+            k.participantes = ficaram;
+            for p in chegaram {
+                let i = k.participantes.iter().position(|x| x.iniciativa < p.iniciativa).unwrap_or(k.participantes.len());
+                k.participantes.insert(i, p);
             }
         }
     }

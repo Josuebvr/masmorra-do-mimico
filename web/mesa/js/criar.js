@@ -48,7 +48,7 @@ export function criarPersonagem({ nivel = 1, donos } = {}) {
         h("div", { classe: "secoes", chave: "passo" + passo }, paginas[passo]()),
         h("div", { classe: "dialogo-botoes rodape", chave: "rodape" }, passo > 0 && botao("Voltar", () => { if (branco) { branco = false; ir(0); } else ir(passo - 1); }, { classe: "esquerda" }),
           passo === 3 ? h("button", { classe: "botao principal", form: "criar-nome" }, "Criar personagem")
-            : s && [passo < 2 && botao("Pular para o nome", () => ir(3)), botao(falta > 0 ? `Continuar (faltam ${falta} perícias)` : "Continuar", () => ir(passo + 1), { classe: "principal" })]));
+            : s && [passo < 2 && botao("Pular para o nome", () => ir(3)), botao(falta > 0 ? `Continuar (${falta > 1 ? `faltam ${falta} perícias` : "falta 1 perícia"})` : "Continuar", () => ir(passo + 1), { classe: "principal" })]));
     };
     repintar();
     return caixa;

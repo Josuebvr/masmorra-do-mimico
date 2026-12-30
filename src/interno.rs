@@ -36,10 +36,13 @@ pub struct Expulsao {
     pub nome: String,
 }
 /// Fecha as conexões de alguém numa mesa, menos as da sessão `manter`.
+/// Com `saiu`, a pessoa deixou a mesa e também sai da lista de jogadores.
 #[derive(Serialize, Deserialize)]
 pub struct Desligar {
     pub nome: String,
     pub manter: Option<String>,
+    #[serde(default)]
+    pub saiu: bool,
 }
 
 /// Hash do token enviado em `Authorization: Bearer ...`, se houver.

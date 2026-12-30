@@ -150,7 +150,10 @@ function tratar(ev) {
         desconectar();
         if (ev.codigo === "sessao_invalida") localStorage.removeItem("mdm-token");
         emitir("fora", ERROS[ev.codigo]);
-      } else avisar(ERROS[ev.codigo] || "Algo deu errado.");
+      } else {
+        avisar(ERROS[ev.codigo] || "Algo deu errado.");
+        emitir("erro", ev.codigo);
+      }
       break;
     default:
       emitir(ev.tipo, ev);

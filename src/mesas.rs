@@ -178,7 +178,7 @@ impl Comunidade {
             return falha(404, "Você não está nessa mesa.");
         };
         self.tirar_da_mesa(&a.id, &eu.chave)?;
-        interno::avisar_mesa(&self.env, &a.id, "/interno/desligar", json!({ "nome": eu.nome, "manter": null })).await;
+        interno::avisar_mesa(&self.env, &a.id, "/interno/desligar", json!({ "nome": eu.nome, "manter": null, "saiu": true })).await;
         resposta(200, json!({ "ok": true }))
     }
 
@@ -262,13 +262,14 @@ impl Comunidade {
     }
 
     /// Fecha as conexões da pessoa em todas as mesas dela, menos as da sessão `manter`.
-    pub async fn desligar_das_mesas(&self, chave: &str, nome: &str, manter: Option<&str>) -> Result<()> {
+    /// `saiu`: a conta acabou, e o nome sai das listas de jogadores.
+    pub async fn desligar_das_mesas(&self, chave: &str, nome: &str, manter: Option<&str>, saiu: bool) -> Result<()> {
         let mesas: Vec<LinhaId> = self
             .sql
             .exec("SELECT id FROM mesas WHERE dono = ? UNION SELECT mesa AS id FROM mesa_jogadores WHERE chave = ?", vec![chave.into(), chave.into()])?
             .to_array()?;
         for m in mesas {
-            interno::avisar_mesa(&self.env, &m.id, "/interno/desligar", json!({ "nome": nome, "manter": manter })).await;
+            interno::avisar_mesa(&self.env, &m.id, "/interno/desligar", json!({ "nome": nome, "manter": manter, "saiu": saiu })).await;
         }
         Ok(())
     }

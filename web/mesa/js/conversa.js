@@ -4,7 +4,7 @@ import { emitir, enviar, mesa, ouvir, todos } from "./conexao.js";
 import { avisar, botaoIcone, campo, chave, confirmar, corDe, escolha, h, hora, icone, markdown, pintar, vazio } from "./base.js";
 import { painelVoz } from "./voz.js";
 
-let para = "", como = "", modo = "normal", secreta = false, aberto = false, pedindo = false, ultimoAviso = 0, ultimoTexto = "";
+let para = "", como = "", modo = "normal", secreta = false, aberto = false, pedindo = false, ultimoAviso = 0, ultimoTexto = "", rascunho = "";
 const digitando = new Map();
 export const naoLidas = { n: 0 };
 
@@ -81,7 +81,13 @@ export function montarConversa(caixa) {
   };
   const altura = () => { texto.style.height = "auto"; texto.style.height = Math.min(160, texto.scrollHeight + 2) + "px"; };
 
+  // A coluna é montada de novo quando a conexão volta: o que estava sendo escrito continua no campo.
+  texto.value = rascunho;
+  pedindo = false;
+  digitando.forEach((t) => clearTimeout(t));
+  digitando.clear();
   texto.oninput = () => {
+    rascunho = texto.value;
     altura();
     if (texto.value.trim() && !para && !texto.value.startsWith("/") && Date.now() - ultimoAviso > 3000) { ultimoAviso = Date.now(); enviar({ tipo: "digitando" }); }
   };
@@ -94,24 +100,40 @@ export function montarConversa(caixa) {
     const foi = r ? rolar(r[1].slice(0, 100), r[1], { modo, secreta }) : enviar({ tipo: "conversar", texto: t, para: para || null, como: como || null });
     if (!foi) return;
     if (r && modo !== "normal") { modo = "normal"; pintarOpcoes(); }
-    [ultimoTexto, ultimoAviso, texto.value] = [t, 0, ""];
+    [ultimoTexto, ultimoAviso, texto.value, rascunho] = [t, 0, "", ""];
     altura();
   };
-  lista.onscroll = () => {
-    if (lista.scrollTop > 100 || pedindo || mesa.fim || !mesa.mensagens.length) return;
-    pedindo = true;
-    enviar({ tipo: "historico", antes: mesa.mensagens[0].id });
+  const pedirAntigas = () => {
+    if (!lista.clientHeight || lista.scrollTop > 100 || pedindo || mesa.fim || !mesa.mensagens.length) return;
+    pedindo = enviar({ tipo: "historico", antes: mesa.mensagens[0].id });
   };
+  // Quem estava no fim continua no fim quando a coluna aparece no celular, o teclado abre ou a voz cresce.
+  let noFim = true;
+  lista.onscroll = () => {
+    if (lista.clientHeight) noFim = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 120;
+    pedirAntigas();
+  };
+  const descer = () => { lista.scrollTop = lista.scrollHeight; };
+  // Duas vezes: ao reaparecer, o navegador ainda devolve a lista à rolagem antiga depois da primeira.
+  const medidor = new ResizeObserver(() => { if (lista.clientHeight && noFim) { descer(); requestAnimationFrame(descer); } });
+  medidor.observe(lista);
   const pintarDigitando = () => (aviso.textContent = digitando.size ? `${[...digitando.keys()].join(", ")} ${digitando.size > 1 ? "estão" : "está"} digitando…` : "");
   const parar = (nome) => { clearTimeout(digitando.get(nome)); digitando.delete(nome); pintarDigitando(); };
 
   const fins = [
     ouvir("mensagem", (m) => {
       parar(m.autor);
+      if (m.autor === mesa.eu) ultimoTexto = "";
       if (!caixa.offsetParent && m.autor !== mesa.eu) { naoLidas.n++; caixa.dispatchEvent(new CustomEvent("naolida", { bubbles: true })); }
       pintarLista(m.autor === mesa.eu);
     }),
-    ouvir("historico", () => { pintarLista(); pedindo = false; }),
+    // Numa tela alta a primeira página pode não encher a lista, e sem rolagem ninguém pediria o resto.
+    ouvir("historico", () => { pintarLista(); pedindo = false; pedirAntigas(); }),
+    ouvir("erro", (codigo) => {
+      if (!["devagar", "mensagem_invalida"].includes(codigo) || !ultimoTexto || texto.value) return;
+      [texto.value, rascunho, ultimoTexto] = [ultimoTexto, ultimoTexto, ""];
+      altura();
+    }),
     ouvir("digitando", (e) => { clearTimeout(digitando.get(e.nome)); digitando.set(e.nome, setTimeout(parar, 4500, e.nome)); pintarDigitando(); }),
     ouvir("voz_estado", () => pintar(vozes_, painelVoz())),
     ouvir("presenca", pintarOpcoes),
@@ -121,6 +143,6 @@ export function montarConversa(caixa) {
   pedirEncarnar = (nome) => { como = nome; pintarOpcoes(); texto.focus(); };
   pintar(vozes_, painelVoz());
   pintarOpcoes(); pintarLista(true);
-  requestAnimationFrame(() => (lista.scrollTop = lista.scrollHeight));
-  return () => fins.forEach((f) => f());
+  requestAnimationFrame(() => { if (rascunho) altura(); lista.scrollTop = lista.scrollHeight; pedirAntigas(); });
+  return () => { medidor.disconnect(); fins.forEach((f) => f()); };
 }
