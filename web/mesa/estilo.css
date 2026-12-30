@@ -309,11 +309,26 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 
 .bestiario { display: grid; gap: .5rem; }
 .bestiario ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: .3rem; margin: 0; padding: 0; list-style: none; }
-.bestiario li button { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 48px; padding: .3rem .7rem .3rem .4rem; border: 1px solid var(--linha); border-radius: 10px; background: var(--fundo-3); text-align: left; }
-.bestiario li button:hover, .bestiario li button.marcada { border-color: var(--ouro); }
-.bestiario li button > span:nth-child(2) { flex: 1; display: grid; min-width: 0; line-height: 1.25; }
+.bestiario li { display: flex; align-items: center; gap: .15rem; }
+.busca-bestiario { flex-wrap: wrap; }
+.busca-bestiario input { flex: 1 1 12rem; }
+.bestiario li > button:first-child { display: flex; align-items: center; gap: .6rem; flex: 1; min-width: 0; min-height: 48px; padding: .3rem .7rem .3rem .4rem; border: 1px solid var(--linha); border-radius: 10px; background: var(--fundo-3); text-align: left; }
+.bestiario li > button:first-child:hover, .bestiario li > button.marcada { border-color: var(--ouro); }
+.bestiario li > button:first-child > span:nth-child(2) { flex: 1; display: grid; min-width: 0; line-height: 1.25; }
 .bestiario strong { color: var(--ouro-claro); }
 .credito { margin-top: .6rem; }
+.ficha-criatura { line-height: 1.5; }
+.ficha-criatura p { margin: 0; }
+.ficha-criatura section { display: grid; gap: .5rem; }
+.ficha-criatura .junto { gap: .15rem; }
+.atributos-criatura { display: grid; grid-template-columns: repeat(6, 1fr); gap: .3rem; margin: 0; padding: 0; list-style: none; text-align: center; }
+.atributos-criatura li { display: grid; padding: .35rem .1rem; border-radius: 9px; background: var(--fundo-3); line-height: 1.3; }
+.dado { padding: 0 .35rem; border: 1px solid var(--linha); border-radius: 6px; background: var(--fundo-3); color: var(--ouro-claro); font: inherit; font-variant-numeric: tabular-nums; }
+.dado:hover { border-color: var(--ouro); }
+.ideia { padding: .8rem .9rem; border: 1px solid var(--linha); border-radius: 12px; background: var(--fundo-3); }
+.ideia h3 { margin: 0; }
+.ideia li .cresce { display: grid; line-height: 1.3; }
+@media (max-width: 480px) { .atributos-criatura { grid-template-columns: repeat(3, 1fr); } }
 .escolhas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: .5rem; }
 .escolhas button { display: grid; align-content: start; gap: .2rem; padding: .7rem .85rem; border: 1px solid var(--linha); border-radius: 11px; background: var(--fundo-3); text-align: left; }
 .escolhas button:hover { background: var(--fundo-4); }

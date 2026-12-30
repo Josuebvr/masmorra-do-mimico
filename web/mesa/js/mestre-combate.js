@@ -13,7 +13,8 @@ import { atacar, golpeDe, golpesDaFicha, linhaDeAtaque } from "./alvo.js";
 import { dificuldade, fecharCombate } from "./mestre-nivel.js";
 import { emMetros } from "./mapa.js";
 import { arenaEm, mapaDaLuta, mapas, verMapa } from "./mestre-mapa.js";
-import { abrirBestiario } from "./bestiario.js";
+import { abrirBestiario, fichaDaPronta } from "./bestiario.js";
+import { encontroRapido } from "./encontro-rapido.js";
 
 export const lutar = (acao, extra = {}) => enviar({ tipo: "combate", acao, ...extra });
 const fichaDe = (p) => (p.personagem != null ? doc("personagem", p.personagem) || {} : null);
@@ -81,7 +82,11 @@ function montar(refazer) {
       botaoIcone("engrenagem", `Ajustar ${e.nome}`, () => { usarEncontro(e); refazer(); }), botao("Começar", () => comecarLuta({ nome: e.nome, encontro: e.id, criaturas: e.criaturas || [], clima: e.clima ?? null }), { classe: "principal", "aria-label": `Começar ${e.nome}` }))))),
     h("section", { classe: "secoes", chave: "montar" }, h("h3", null, montagem.encontro != null ? `Ajustar: ${montagem.nome}` : "Montar uma luta"),
       lista.length > 0 && h("ul", { classe: "simples" }, lista.map(([id, n]) => { const c = doc("criatura", id); return h("li", { chave: "c" + id, classe: "linha" }, rosto(rostoDe(c), c.nome), h("span", { classe: "cresce" }, c.nome), h("span", { classe: "contador" }, botao("−", () => mudar(id, -1), { "aria-label": `Menos ${c.nome}` }), h("b", null, n), botao("+", () => mudar(id, 1), { "aria-label": `Mais ${c.nome}` }))); })),
-      botao(lista.length ? "Pôr mais inimigos" : "Escolher inimigos", () => abrirBestiario("Escolher inimigos", { escolher: (id) => mudar(id, 1), quantos: (id) => montagem.criaturas.get(id) || 0 }), { classe: lista.length ? "" : "principal" }),
+      !lista.length && botao("Encontro rápido", () => encontroRapido(dentro, {
+        comecar: (nome, criaturas) => comecarLuta({ nome, criaturas, personagens: dentro.map((p) => p.id), clima: montagem.clima, mapa }),
+        ajustar: (nome, criaturas) => { Object.assign(montagem, { nome, encontro: null, criaturas: new Map(criaturas) }); refazer(); },
+      }), { classe: "principal", title: "O site sorteia inimigos na medida do grupo" }),
+      botao(lista.length ? "Pôr mais inimigos" : "Escolher inimigos", () => abrirBestiario("Escolher inimigos", { escolher: (id) => mudar(id, 1), quantos: (id) => montagem.criaturas.get(id) || 0 })),
       lista.length > 0 && dentro.length > 0 && h("p", { classe: "dica" }, dificuldade(lista.reduce((s, [id, n]) => s + (doc("criatura", id).lado === "Aliado" ? 0 : (doc("criatura", id).xp || 0) * n), 0), dentro)),
       (lista.length > 0 || gente.length > 0) && h("details", { classe: "mais-opcoes", chave: "mais" }, h("summary", null, "Quem luta, onde e a música"), h("div", { classe: "secoes" },
         gente.map((p) => h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !montagem.fora.has(p.id) && !morto(p), disabled: morto(p), onchange: (e) => { montagem.fora[e.target.checked ? "delete" : "add"](p.id); refazer(); } }), h("span", null, p.nome, morto(p) && h("small", null, " morreu")))),
@@ -154,6 +159,7 @@ function detalhes(k, p, { x, f, pv, max, cond, ativo, fase, testes }) {
     !x && (f.lendarias > 0 || f.resistencias > 0) && h("div", { classe: "linha" }, bolinhas("Lendárias", f.lendarias, p.lendarias_gastas, "lendaria"), bolinhas("Resistências", f.resistencias, p.resistencias_gastas, "resistencia")),
     (f.membros || []).length > 0 && h("ul", { classe: "simples" }, f.membros.map((m, i) => h("li", null, h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !m.fora, onchange: (e) => editar({ membros: f.membros.map((y, j) => (j === i ? { ...y, fora: !e.target.checked } : y)) }) }), h("span", null, h("b", null, m.nome), m.notas && `: ${m.notas}`))))),
     f.notas && h("p", { classe: "notas" }, f.notas),
+    !x && f.pronta && botao("Ver a ficha completa", () => fichaDaPronta(f.pronta), { classe: "pequeno" }),
     h("details", { classe: "mais-opcoes", chave: "mais" }, h("summary", null, "Mais opções"), h("div", { classe: "linha" },
       botao(p.oculto ? "Revelar aos jogadores" : "Esconder dos jogadores", () => lutar("oculto", { id }), { classe: "pequeno" }), k.rodada > 0 && !ativo && botao("Passar a vez para este", () => lutar("vez", { id }), { classe: "pequeno" }),
       botao("Condição com prazo", () => comPrazo(id, nomeDe(p)), { classe: "pequeno" }), k.rodada > 0 && [botao("Subir na ordem", () => lutar("ordem", { id, passo: -1 }), { classe: "pequeno" }), botao("Descer na ordem", () => lutar("ordem", { id, passo: 1 }), { classe: "pequeno" })],

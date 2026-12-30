@@ -9,7 +9,7 @@ import { editarDoc } from "./form.js";
 import { encarnar } from "./conversa.js";
 import { NDS, XP_POR_ND, mil, nivelDe } from "./niveis.js";
 import { abaNivel } from "./mestre-nivel.js";
-import { abrirBestiario } from "./bestiario.js";
+import { abrirBestiario, fichaDaPronta } from "./bestiario.js";
 import { criarPersonagem } from "./criar.js";
 
 export const verParte = (p) => { parte = p; };
@@ -34,8 +34,8 @@ const campoNd = ["nd", "", "livre", (v) => {
   const xp = h("input", { type: "number", min: 0, valor: v.xp || 0, "aria-label": "XP", oninput: (e) => (v.xp = +e.target.value || 0) });
   return campo("Nível de desafio e XP", h("span", { classe: "linha" }, escolha(v.nd ?? "", [["", "Sem ND"], ...NDS.map((n) => [n, `ND ${n}`])], (n) => { v.nd = n || null; if (n) xp.value = v.xp = XP_POR_ND[n]; }, { "aria-label": "Nível de desafio" }), xp, "XP"));
 }];
-/** Ataques no formato das fichas: [nome, bônus com sinal, dano]. */
-export const ataquesDe = (f) => (f.ataques || []).map((a) => (Array.isArray(a) ? a : [a.nome, a.bonus == null ? "" : a.bonus >= 0 ? `+${a.bonus}` : String(a.bonus), a.dano]));
+/** Ataques no formato das fichas: [nome, bônus com sinal, dano, nota]. Sem bônus, o dano vale direto. */
+export const ataquesDe = (f) => (f.ataques || []).map((a) => (Array.isArray(a) ? a : [a.nome, a.bonus == null ? "" : a.bonus >= 0 ? `+${a.bonus}` : String(a.bonus), a.dano, a.nota]));
 /** Só o básico à vista; o resto quase nunca se usa. `retrato` fica de fora quando a criatura já está na luta. */
 export const camposCriatura = (retrato = null) => [
   ["nome", "Nome"], ["lado", "Lado", "escolha", { lista: ["Inimigo", "Aliado", "Neutro"] }], ["pv", "PV", "numero"], ["ca", "CA", "numero"],
@@ -98,8 +98,8 @@ function npcs(refazer) {
 }
 function criaturas() {
   return [botao("Nova criatura", novaCriatura, { classe: "principal" }),
-    h("ul", { classe: "cartoes grade" }, todos("criatura").map((c) => h("li", { chave: "k" + c.id, classe: "cartao npc" }, h("header", null, rosto(rostoDe(c), c.nome), h("div", null, h("b", null, c.nome), h("small", null, `${c.lado}${c.pv ? ` · ${c.pv} PV · CA ${c.ca}` : ""}${c.nd ? ` · ND ${c.nd}` : ""}${c.xp ? ` · ${mil(c.xp)} XP` : ""}`)), botaoIcone("mais", "Fazer uma cópia", () => { const { id, ...resto } = c; gravar("criatura", novoId(), { ...resto, nome: c.nome + " (cópia)" }); }), botaoIcone("engrenagem", "Editar", () => editarCriatura(c.id))),
-      ataquesDe(c).map(([n, b, d]) => h("p", null, h("b", null, n), ` ${b}, ${d}`)), c.notas && h("p", null, c.notas)))),
+    h("ul", { classe: "cartoes grade" }, todos("criatura").map((c) => h("li", { chave: "k" + c.id, classe: "cartao npc" }, h("header", null, rosto(rostoDe(c), c.nome), h("div", null, h("b", null, c.nome), h("small", null, `${c.lado}${c.pv ? ` · ${c.pv} PV · CA ${c.ca}` : ""}${c.nd ? ` · ND ${c.nd}` : ""}${c.xp ? ` · ${mil(c.xp)} XP` : ""}`)), c.pronta && botaoIcone("olho", "Ver a ficha completa", () => fichaDaPronta(c.pronta)), botaoIcone("mais", "Fazer uma cópia", () => { const { id, ...resto } = c; gravar("criatura", novoId(), { ...resto, nome: c.nome + " (cópia)" }); }), botaoIcone("engrenagem", "Editar", () => editarCriatura(c.id))),
+      ataquesDe(c).map(([n, b, d]) => h("p", null, h("b", null, n), " ", [b, d].filter(Boolean).join(", "))), c.notas && h("p", null, c.notas)))),
     !todos("criatura").length && vazio("Escolha uma criatura pronta, como goblin ou lobo, ou crie do zero. Na luta elas também aparecem na lista.")];
 }
 export function abaGente(refazer) {

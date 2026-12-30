@@ -149,8 +149,14 @@ por minuto e seis por dia para cada endereço.
 - Jogador sem personagem cria o próprio em quatro passos (`js/criar.js`). O mestre pode desligar isso em Ajustes.
 - "Começar a luta" põe as peças no mapa, rola pelos inimigos e pelos personagens sem jogador e troca a música.
   A luta fica ao lado do mapa. No fim, a música volta e os derrotados saem do mapa.
-- As criaturas prontas (`js/prontos.js`) e as classes, espécies e antecedentes (`js/classes.js`) vêm do System Reference
-  Document 5.2.1, da Wizards of the Coast LLC, licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode).
+- O bestiário (`web/mesa/bestiario.json`) tem 329 criaturas com a ficha inteira, das regras de 2024. Ele é gerado por
+  `node ferramentas/montar-bestiario.mjs`: mude o gerador, e não o arquivo. Os nomes já publicados não podem mudar, porque
+  as campanhas reconhecem a criatura pelo nome (campo `pronta`).
+- Encontro rápido (`js/encontro-rapido.js`): sorteia inimigos de um tema até perto do XP que o grupo aguenta
+  (`js/encontros.js`). Os temas e os lugares ficam no gerador do bestiário.
+- As criaturas e as classes, espécies e antecedentes (`js/classes.js`) vêm do System Reference Document 5.2.1, da
+  Wizards of the Coast LLC, licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode). Só entra o que
+  está nele: o resto dos livros oficiais não pode ser publicado. Licenças em `web/mesa/bestiario-licenca.txt`.
 - Em combate, tocar num inimigo no mapa, ou em "Atacar" numa arma, escolhe o golpe e o alvo, e o servidor já tira a vida. No turno, cada um anda até
   o deslocamento da ficha (sem nada escrito, 9 m). O mestre pode soltar o limite no painel da luta.
 - Limites (`src/mesas.rs` e `src/mesa/mod.rs`): 2 mesas e 100 MB por pessoa; 20 mesas e 1500 MB para o admin;
