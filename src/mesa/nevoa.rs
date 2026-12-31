@@ -6,9 +6,11 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::parede::Paredes;
+
 pub type P = [f64; 2];
 /// Lado de uma casa, em metros.
-const CASA_M: f64 = 1.5;
+pub const CASA_M: f64 = 1.5;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -22,6 +24,7 @@ pub struct Desenho {
     pub segue: Option<bool>,
     /// Até onde ela some, em casas.
     pub visao: Option<f64>,
+    pub paredes: Paredes,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -129,6 +132,11 @@ impl Desenho {
         }
     }
 
+    /// O mesmo que `aberto`, para perguntar por muitos pontos lendo o desenho uma vez só.
+    pub fn olhar(&self, prop: f64) -> impl Fn(P) -> bool + use<> {
+        let lido = self.ler();
+        move |p| lido.aberto(p, prop)
+    }
     /// Os jogadores enxergam este ponto?
     pub fn aberto(&self, p: P, prop: f64) -> bool {
         !self.nevoa || self.ler().aberto(p, prop)

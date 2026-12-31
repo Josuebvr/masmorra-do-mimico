@@ -23,6 +23,8 @@ pub struct Ataque {
     pub alvos: Vec<(Id, f64)>,
     /// Cura fora da luta: o personagem que recebe.
     pub recebe: Option<Id>,
+    /// O golpe é uma magia da ficha: gasta o espaço, se sair.
+    pub conjuro: Option<Conjuro>,
 }
 
 #[derive(Default, Debug)]
@@ -44,7 +46,7 @@ fn rolar_efeito(texto: &str, critico: bool, dado: Dado) -> Option<dados::Rolagem
 }
 
 fn nome_do_golpe(nome: &str) -> String {
-    nome.chars().filter(|c| !c.is_control()).take(80).collect()
+    nome.chars().filter(|c| !c.is_control()).take(120).collect()
 }
 
 impl Nucleo {
@@ -81,7 +83,23 @@ impl Nucleo {
         if golpe.rolagens.is_empty() { Err("dados_invalidos") } else { Ok(golpe) }
     }
 
-    pub fn atacar(&mut self, quem: Papel, ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
+    pub fn atacar(&mut self, quem: Papel, mut ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
+        let conjurada = match (ataque.conjuro.take(), ataque.personagem) {
+            (Some(c), Some(id)) => Some(self.conferir_conjuro(quem, id, &c)?),
+            _ => None,
+        };
+        if let Some(c) = conjurada.as_ref().filter(|c| !c.dizer.is_empty()) {
+            ataque.nome = format!("{} ({})", nome_do_golpe(&ataque.nome), c.dizer);
+        }
+        let mut golpe = self.golpear(quem, ataque, dado)?;
+        // Errar também gasta: o espaço vai embora ao conjurar.
+        if let Some(m) = conjurada.and_then(|c| self.conjurar(&c)) {
+            golpe.resumo += &format!(". A concentração em {m} acabou");
+        }
+        Ok(golpe)
+    }
+
+    fn golpear(&mut self, quem: Papel, ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
         if ataque.alvos.is_empty() {
             let Some(id) = ataque.recebe.filter(|_| ataque.cura) else {
                 // Jogador sem alvo não ataca: nada é rolado. O mestre pode rolar solto.

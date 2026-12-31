@@ -171,7 +171,8 @@ img.quebrada { visibility: hidden; }
 .leitura > .caixa > .linha:first-child > h2 { flex: 1 1 11rem; overflow-wrap: anywhere; }
 .subabas { display: flex; gap: .2rem; border-bottom: 1px solid var(--linha); overflow-x: auto; scrollbar-width: none; }
 .subabas button { padding: .5rem .8rem; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--texto-2); font-weight: 600; font-size: .88rem; white-space: nowrap; }
-.ficha .subabas button { flex: 1; padding: .5rem .3rem; }
+.ficha .subabas { gap: 0; }
+.ficha .subabas button { flex: 1 0 auto; padding: .5rem .12rem; font-size: .8rem; }
 .subabas button[aria-selected="true"] { border-color: var(--ouro); color: var(--ouro-claro); }
 
 .simples, .estante, .linhas, .cartoes, .galeria, .lutadores, .notas-sessao, .conhecidos, .teia-lacos { margin: 0; padding: 0; list-style: none; display: grid; gap: .3rem; }
@@ -305,6 +306,28 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .alerta-morte { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem .8rem; border-radius: 9px; background: #f8717126; }
 .ataque > div > span { color: var(--texto-2); font-size: .86rem; }
 .ataque .botao { flex: none; }
+
+/* ---------- Magias ---------- */
+
+.espacos { display: grid; gap: .55rem; padding: .75rem .9rem; border: 1px solid #d4a85766; border-radius: 12px; background: #d4a85712; }
+.espacos .linha { flex-wrap: wrap; gap: .1rem .6rem; }
+.espacos h3 { flex: 1 0 auto; margin: 0; }
+.espacos small { color: var(--texto-2); }
+.espacos ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: .3rem 1.2rem; margin: 0; padding: 0; list-style: none; }
+.espacos li { display: flex; align-items: center; gap: .6rem; min-height: 30px; }
+.espacos li > b { min-width: 2ch; font: 700 1.05rem var(--titulo); color: var(--ouro-claro); }
+.espacos li > small { margin-left: auto; white-space: nowrap; }
+.espacos .vazio > b, .espacos .vazio .bolas { opacity: .5; }
+.espacos .bolas button { width: 24px; height: 24px; }
+.concentrando { display: flex; align-items: center; gap: .6rem; padding: .5rem .9rem; border-radius: 10px; background: #c4b5fd26; }
+.magia > button:first-child { flex: 1; display: grid; gap: .1rem; min-width: 0; padding: .15rem 0; border: 0; background: none; text-align: left; line-height: 1.35; }
+.magia > button:first-child:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.secoes section > h4 { margin: .4rem 0 0; }
+.magia i { font-style: normal; font-weight: 600; font-size: .8rem; color: var(--ouro); }
+.magia small { color: var(--texto-2); }
+.magia > button:first-child small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.magia .botao, .magia .sem-espaco { flex: none; }
+.magia.apagada > button:first-child { opacity: .55; }
 
 /* ---------- Escolher de uma lista: criaturas, classes, primeiros passos ---------- */
 

@@ -148,6 +148,7 @@ impl Nucleo {
                 f["linha"][0] = classe.into();
             }
             novidades = entregar(f, novo);
+            novidades.extend(magia::crescer(p, proficiencia(novo) - proficiencia(nivel), novo));
         });
         if !novidades.is_empty() {
             feito.avisos[0] += &format!(". Chegou: {}", novidades.join(", "));

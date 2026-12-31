@@ -8,6 +8,8 @@ const CD_COMUM: i32 = 15;
 const NO_BRACO: i32 = 5;
 /// Desta CD em diante não há teste: só o mestre abre.
 const NAO_CEDE: i32 = 40;
+/// Quantas casas a mais que a linha reta dá para andar por onde ainda não se vê.
+const FOLGA_NO_ESCURO: u32 = 2;
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -134,8 +136,41 @@ impl Nucleo {
         Ok(Feito::default())
     }
 
+    /// As portas fechadas do mapa. As secretas, só com `secretas`.
+    fn fechar_portas(&self, muro: &mut Muro, mapa: Id, secretas: bool) {
+        for (_, b) in self.todos("bau").filter(|(_, b)| e_porta(b) && id_em(b, "mapa") == Some(mapa) && !ligado(b, "aberto") && ligado(b, "oculto") == secretas) {
+            muro.fechar([numero(b, "x"), numero(b, "y")], numero(b, "larg"), numero(b, "alt"));
+        }
+    }
+    /// Por onde o jogador anda para chegar lá. Nada, se o mapa não tem paredes e o caminho reto está livre.
+    /// Pelo que já conhece, pode dar quantas voltas quiser; névoa adentro, só quase em linha reta.
+    pub(super) fn a_pe(&self, mapa: Id, desenho: &Desenho, prop: f64, de: [f64; 2], ate: [f64; 2]) -> Result<Option<Rota>, &'static str> {
+        let Some(mut muro) = Muro::de(&desenho.paredes, prop) else {
+            return if self.porta_no_caminho(mapa, desenho, prop, de, ate) { Err("porta_fechada") } else { Ok(None) };
+        };
+        let aberto = desenho.olhar(prop);
+        let rota = |m: &Muro| {
+            let conhecida = if aberto(ate) { m.rota(de, ate, |c| aberto(m.meio(c))) } else { None };
+            conhecida.or_else(|| m.rota(de, ate, |_| true).filter(|r| r.passos <= r.direto + FOLGA_NO_ESCURO))
+        };
+        // A porta secreta segura como parede, e o aviso é o mesmo: dizer mais entregaria o segredo.
+        self.fechar_portas(&mut muro, mapa, true);
+        let mut com_portas = muro.clone();
+        self.fechar_portas(&mut com_portas, mapa, false);
+        match rota(&com_portas) {
+            Some(r) => Ok(Some(r)),
+            None if rota(&muro).is_some() => Err("porta_fechada"),
+            None => Err("parede"),
+        }
+    }
+    pub(super) fn paredes_a_vista(&self, mapa: Id, desenho: &Desenho, prop: f64) -> Value {
+        let Some(mut muro) = Muro::de(&desenho.paredes, prop).filter(|_| self.config("movimento") != "livre") else { return Value::Null };
+        self.fechar_portas(&mut muro, mapa, true);
+        muro.a_vista(desenho.olhar(prop))
+    }
+
     /// Alguma porta fechada, que o jogador conhece, no caminho reto entre os dois pontos?
-    pub(super) fn porta_no_caminho(&self, mapa: Id, desenho: &Desenho, prop: f64, de: [f64; 2], ate: [f64; 2]) -> bool {
+    fn porta_no_caminho(&self, mapa: Id, desenho: &Desenho, prop: f64, de: [f64; 2], ate: [f64; 2]) -> bool {
         let c = desenho.grade.casas();
         let casa = |p: [f64; 2]| [p[0] * c, p[1] * prop * c];
         let (a, z) = (casa(de), casa(ate));

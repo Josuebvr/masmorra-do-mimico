@@ -14,6 +14,7 @@
 mod dados;
 mod nevoa;
 mod nucleo;
+mod parede;
 
 use std::{
     cell::{Cell, RefCell},

@@ -13,7 +13,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     dados::{self, Dado, Modo, Rolagem},
-    nevoa::Desenho,
+    nevoa::{CASA_M, Desenho},
+    parede::{Muro, Rota},
 };
 
 #[path = "ataque.rs"]
@@ -37,6 +38,9 @@ use descanso::EXAUSTO;
 #[path = "fechadura.rs"]
 mod fechadura;
 pub use fechadura::Jeito;
+#[path = "magia.rs"]
+mod magia;
+pub use magia::Conjuro;
 pub use progresso::{AcaoXp, Premio};
 
 pub type Id = i64;
@@ -139,6 +143,8 @@ pub enum AcaoPersonagem {
     Abrir { bau: Id },
     /// Testa para abrir o que está trancado: com ferramentas de ladrão ou na força.
     Destrancar { bau: Id, jeito: Jeito, #[serde(default)] modo: Modo },
+    /// Uma magia sem alvo a ferir ou curar. Com alvo, o conjuro vai junto do ataque.
+    Conjurar(Conjuro),
     DescansoCurto,
     DescansoLongo(Diaria),
     /// Níveis de exaustão, de 0 a 6.
@@ -259,6 +265,8 @@ pub struct Combate {
     pub sem_limite: bool,
     /// Já usou a ação deste turno tentando abrir algo trancado.
     pub tentou: bool,
+    /// Personagens que já gastaram um espaço de magia neste turno.
+    pub gastaram: Vec<Id>,
     /// Abre a rodada 1 assim que todos tiverem iniciativa.
     pub sozinho: bool,
     pub arena: Option<Arena>,
@@ -278,6 +286,7 @@ impl Combate {
     }
     fn abrir_vez(&mut self, id: Id) {
         (self.vez, self.andou, self.corridas, self.sem_limite, self.tentou) = (id, 0.0, 0, false, false);
+        self.gastaram.clear();
     }
     fn personagem_da_vez(&self) -> Option<Id> {
         (self.rodada > 0).then(|| self.participantes.iter().find(|p| p.id == self.vez)?.personagem).flatten()
@@ -552,6 +561,7 @@ impl Nucleo {
                 self.mudar("personagem", id, |p| p["ferimento"] = (Self::pv_max(p) - 1).into());
                 self.acordar(id);
             }
+            AcaoPersonagem::Conjurar(c) => return self.conjurar_sem_alvo(quem, id, c),
             AcaoPersonagem::SubirNivel { rolar } => return self.subir_de_nivel(quem, id, rolar, dado),
         }
         Ok(feito)
@@ -650,6 +660,9 @@ impl Nucleo {
             p["condicoes"] = json!(textos(p, "condicoes").into_iter().filter(|c| c != condicao).collect::<Vec<_>>());
             if condicao == EXAUSTO {
                 p["exaustao"] = 0.into();
+            }
+            if condicao == CONCENTRANDO {
+                p["concentra"] = Value::Null;
             }
         });
         if let Some(mut k) = self.combate() {
@@ -1061,6 +1074,7 @@ impl Nucleo {
         let mapa = id_em(p, "mapa").and_then(|m| self.doc("imagem", m)).ok_or(INEXISTENTE)?;
         let (desenho, prop) = (Desenho::de(&mapa["desenho"]), Self::prop(mapa));
         let mut k = self.combate().filter(|k| k.rodada > 0);
+        let mut rota = None;
         let participante = id_em(p, "participante");
         let na_vez = k.as_ref().is_some_and(|k| if personagem.is_some() { k.personagem_da_vez() == personagem } else { participante == Some(k.vez) });
         let regra = self.config("movimento").as_str().unwrap_or("vez");
@@ -1077,15 +1091,18 @@ impl Nucleo {
             if (self.sem_mestre || !desenho.segue()) && !desenho.aberto([x, y], prop) {
                 return Err("na_nevoa");
             }
-            if regra != "livre" && id_em(p, "mapa").is_some_and(|m| self.porta_no_caminho(m, &desenho, prop, de, [x, y])) {
-                return Err("porta_fechada");
+            if regra != "livre" && let Some(m) = id_em(p, "mapa") {
+                rota = self.a_pe(m, &desenho, prop, de, [x, y])?;
             }
         }
+        let pontos = rota.as_ref().map_or_else(|| vec![de, [x, y]], |r| r.pontos.clone());
         // A névoa some em volta de quem é do grupo, no mapa que está na tela.
         let abre = personagem.is_some() && !self.sem_mestre && desenho.segue();
-        let caminho = id_em(p, "mapa").filter(|m| abre && self.mapa_ativo().is_some_and(|a| a.0 == *m)).and_then(|m| Some((m, desenho.abrir_caminho(de, [x, y], prop)?)));
+        let caminho = id_em(p, "mapa").filter(|m| abre && self.mapa_ativo().is_some_and(|a| a.0 == *m)).and_then(|m| Some((m, pontos.windows(2).find_map(|t| desenho.abrir_caminho(t[0], t[1], prop))?)));
         if na_vez && let Some(k) = &mut k {
-            let andou = k.andou + desenho.grade.metros(de, [x, y], prop);
+            // Quem dá a volta numa parede gasta o caminho que fez, e não a linha reta.
+            let volta = rota.as_ref().filter(|r| r.passos > r.direto).map_or(0.0, |r| f64::from(r.passos) * CASA_M);
+            let andou = k.andou + desenho.grade.metros(de, [x, y], prop).max(volta);
             // A folga é para a conta com vírgula, não para andar mais.
             if regra != "livre" && !k.sem_limite && andou > self.limite(k) + 0.01 {
                 return Err("sem_deslocamento");
@@ -1095,7 +1112,7 @@ impl Nucleo {
         }
         self.mudar("peca", peca, |p| (p["x"], p["y"]) = (x.into(), y.into()));
         if let Some((m, raio)) = caminho {
-            self.mudar("imagem", m, |v| andar_na_nevoa(&mut v["desenho"], peca, raio, de, [x, y]));
+            self.mudar("imagem", m, |v| pontos.windows(2).for_each(|t| andar_na_nevoa(&mut v["desenho"], peca, raio, t[0], t[1])));
         }
         Ok(Feito::default())
     }
@@ -1183,7 +1200,7 @@ impl Nucleo {
         for campo in [
             "nome", "epiteto", "ganho", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
             "inventario", "dinheiro", "achado", "anotacoes", "sucessos", "falhas", "ficha_aberta",
-            "curtos", "exaustao", "fome",
+            "curtos", "exaustao", "fome", "concentra", "conjurou",
         ] {
             v[campo] = p[campo].clone();
         }
@@ -1260,6 +1277,7 @@ impl Nucleo {
         json!({
             "id": id, "nome": m["nome"], "arquivo": arquivo, "largura": m["largura"], "altura": m["altura"],
             "grade": m["desenho"]["grade"], "pecas": pecas, "areas": areas, "marcadores": marcadores, "baus": self.visao_baus(id, aberto),
+            "paredes": self.paredes_a_vista(id, &desenho, prop),
         })
     }
     /// Ocultos não entram nem deixam rastro: na vez de um deles, a marca continua em quem agiu antes.

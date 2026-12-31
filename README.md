@@ -181,9 +181,18 @@ por minuto e seis por dia para cada endereço.
 - Baús, caixotes, barris, sarcófagos, estantes, suportes de armas e carroças são documentos `bau`, um por objeto do mapa
   (`js/baus.js` os cria, `js/achados.js` sorteia o que há dentro pelo nível do grupo). O jogador só recebe a posição; o que há
   dentro fica com o mestre até alguém abrir de perto (`src/mesa/achados.rs`). Mapas antigos do gerador ganham os seus pelo código.
-- Portas e grades também são documentos `bau`. Fechada, a porta segura a peça do jogador que cruza por ela em linha reta; as
-  paredes não seguram ninguém. O que está trancado pede um teste (`src/mesa/fechadura.rs`, `js/fechadura.js`): ferramentas de
+- Portas e grades também são documentos `bau`. Fechada, a porta segura a peça do jogador. O que está trancado pede um teste (`src/mesa/fechadura.rs`, `js/fechadura.js`): ferramentas de
   ladrão contra a CD, ou força contra a CD + 5. O jogador só descobre que está trancado ao tentar, e nunca recebe a CD.
+- Paredes ficam em `desenho.paredes`, nas linhas da grade. `src/mesa/parede.rs` acha o caminho a pé do jogador, dando a volta
+  pelas passagens, e é essa volta que gasta deslocamento; `js/paredes.js` faz a mesma conta para a prévia do arrasto: mudou um,
+  mude o outro. Mapas fechados do gerador já vêm com elas (`paredesDe`); em imagens próprias o mestre desenha, em Mais, Paredes.
+  Ao ar livre não há paredes automáticas. O mestre move as peças por cima de tudo.
+- Magias em uso: `js/conjurar.js` tem a aba Magias da ficha e pergunta com que espaço conjurar; `src/mesa/magia.rs` confere e gasta.
+  Vale o SRD 5.2: um espaço por turno, ritual só fora da luta, uma concentração por vez, magias dadas por talento uma vez de graça.
+  O espaço só é gasto se o golpe sair. O dano no círculo maior vem do campo `mais` de cada magia. `usosDoDom` (JS) e
+  `usos_do_dom` (Rust) são a mesma regra.
+- Escolher magias (`escolhaFacil`, em `js/magias.js`): as da ficha já vêm prontas, e Trocar mostra três ideias por finalidade
+  (`serveParaQue`), as mais úteis primeiro (`BOAS`). A lista inteira fica em Procurar em todas.
 - Descansos (`src/mesa/descanso.rs`, `js/mestre-descanso.js`): dois curtos por longo. No curto, quem está ferido
   rola os dados de vida sozinho, até encher a vida ou acabarem os dados. O longo gasta comida e bebida da bolsa
   (`js/comida.js`) ou o preço de uma estalagem; quem fica sem comer ou beber ganha exaustão.

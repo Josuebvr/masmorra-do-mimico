@@ -5,12 +5,13 @@
 import { soltar, url } from "./arquivos.js";
 import { ePorta } from "./fechadura.js";
 import { corDe } from "./base.js";
+import { Muro, entreCantos, lerLinhas } from "./paredes.js";
 
 const CASA_M = 1.5;
 export const FERRAMENTAS = {
   mover: "Mover", regua: "Medir", apontar: "Apontar",
   sala: "Abrir ou fechar sala", poligono: "Desenhar sala", abrir: "Abrir a névoa", cobrir: "Cobrir de névoa",
-  area: "Área de efeito", grade: "Acertar a grade", marcador: "Marcador", bau: "Pôr um baú",
+  area: "Área de efeito", grade: "Acertar a grade", marcador: "Marcador", bau: "Pôr um baú", parede: "Desenhar paredes",
 };
 
 const lerPontos = (t = "") => t.trim().split(/\s+/).filter(Boolean).map((p) => p.split(",").map(Number));
@@ -120,7 +121,7 @@ function imagemPronta(id, avisar) {
 export class Mapa {
   /** `acoes`: mover(peca,x,y), apontar(x,y), clicarPeca(peca), tocarSala(id), novaSala(pontos),
       pincel(abre,raio,pontos), novaArea(a), medirGrade(casas,x,y), novoMarcador(x,y), clicarMarcador(i), moverArea(id,x,y),
-      clicarBau(bau), moverBau(bau,x,y), novoBau(x,y) */
+      clicarBau(bau), moverBau(bau,x,y), novoBau(x,y), novaParede(linhas) */
   constructor(acoes, { mestre = false } = {}) {
     Object.assign(this, { acoes, mestre, dados: null, ferramenta: "mover", raio: 0.04, forma: "esfera", tamanho: 6, vista: { x: 0.5, y: 0.5, z: 1 }, toques: new Map(), gesto: null, pings: [], animadas: new Map(), fundo: null });
     const tela = (this.tela = document.createElement("canvas"));
@@ -147,6 +148,7 @@ export class Mapa {
     const mudouMapa = dados?.id !== this.dados?.id;
     if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.fundo = this.antes = null; this.selecionada = null; }
     this.dados = dados;
+    this.muro = null;
     if (dados?.arquivo != null) {
       // A cópia nova só entra depois de baixada: a névoa abre sem piscar.
       const pedido = (this.pedido = dados.arquivo);
@@ -166,6 +168,26 @@ export class Mapa {
   usar(f) { this.ferramenta = f; this.gesto = null; this.poligono = null; this.desenhar(); }
   get prop() { return this.dados?.largura > 0 ? this.dados.altura / this.dados.largura : 1; }
   get grade() { return this.dados?.desenho?.grade; }
+
+  /** O caminho a pé de quem arrasta a própria peça. O mestre passa por cima de tudo. */
+  caminho(g) {
+    const p = this.dados?.paredes;
+    if (this.mestre || !p?.linhas) return null;
+    if (g.rota?.ate !== g.ate) {
+      this.muro ??= new Muro(p, this.prop, (this.dados.baus || []).filter((b) => ePorta(b) && !b.aberto));
+      g.rota = { ate: g.ate, r: this.muro.rota(g.de, g.ate) };
+    }
+    return g.rota.r || { barrado: true };
+  }
+  /** A grade das paredes: a delas, se já há alguma, ou a do mapa. */
+  get gradeDasParedes() { const p = this.dados?.desenho?.paredes, g = this.grade; return p?.linhas ? p : { casas: casasDa(g), x: g?.x || 0, y: g?.y || 0 }; }
+  /** O traço que o gesto desenha: de canto a canto ou, num clique, a linha mais perto. */
+  traco(g) {
+    const { casas: c, x: ox = 0, y: oy = 0 } = this.gradeDasParedes, em = ([x, y]) => [x * c - ox, y * this.prop * c - oy];
+    if (g.moveu) return entreCantos(em(g.de).map(Math.round), em(g.ate).map(Math.round));
+    const [u, v] = em(g.de), falta = (n) => Math.abs(n - Math.round(n));
+    return [falta(u) <= falta(v) ? `v${Math.round(u)},${Math.floor(v)}` : `h${Math.floor(u)},${Math.round(v)}`];
+  }
 
   /* ---------- posições ---------- */
   medidas() {
@@ -320,6 +342,7 @@ export class Mapa {
         }
       } break;
       case "marcadorNovo": a.novoMarcador?.(...p); break;
+      case "parede": { const t = this.traco(g); if (t.length) a.novaParede?.(t, this.gradeDasParedes); break; }
       case "bauNovo": if (!g.moveu) a.novoBau?.(...encaixar(p, 1, this.grade, this.prop), naBorda(p, this.grade, this.prop)); break;
     }
     this.desenhar();
@@ -336,6 +359,7 @@ export class Mapa {
     if (!p) return;
     const c = casasDa(this.grade);
     const [x, y] = encaixar([p.x + passos[0] / c, p.y + passos[1] / c / this.prop], p.casas || 1, this.grade, this.prop);
+    if (this.caminho({ de: [p.x, p.y], ate: [x, y] })?.barrado) return; // de encontro à parede não há o que perguntar ao servidor
     [p.x, p.y] = [x, y];
     this.acoes.mover?.(p, x, y);
     this.desenhar();
@@ -515,9 +539,9 @@ export class Mapa {
     c.restore();
     if (r > 13) this.rotulo(c, p.nome, x, y + r + 12, p.minha ? "#f3d58a" : undefined);
     if (g?.moveu) {
-      const de = P(g.de), n = metros(g.de, g.ate, this.grade, this.prop), limita = p.ativo && this.sobra != null, tom = limita && n > this.sobra + 0.01 ? "#f87171" : "#f3d58a";
-      c.setLineDash([6, 5]); this.linha(c, [de, [x, y]], tom); c.setLineDash([]);
-      this.rotulo(c, emMetros(n) + (limita ? ` de ${emMetros(this.sobra)}` : ""), x, y - r - 14, tom);
+      const r = this.caminho(g), n = Math.max(metros(g.de, g.ate, this.grade, this.prop), r?.passos > r?.direto ? r.passos * CASA_M : 0), limita = p.ativo && this.sobra != null, tom = r?.barrado || (limita && n > this.sobra + 0.01) ? "#f87171" : "#f3d58a";
+      c.setLineDash([6, 5]); this.linha(c, r?.pontos ? [...r.pontos.slice(0, -1).map(P), [x, y]] : [P(g.de), [x, y]], tom); c.setLineDash([]);
+      this.rotulo(c, r?.barrado ? "Não há passagem" : emMetros(n) + (limita ? ` de ${emMetros(this.sobra)}` : ""), x, y - r - 14, tom);
     }
     return anima;
   }
@@ -531,6 +555,12 @@ export class Mapa {
     if (["abrir", "cobrir"].includes(this.ferramenta) && this.cursor) {
       const [x, y] = P(this.cursor);
       c.strokeStyle = this.ferramenta === "abrir" ? "#f3d58a" : "#c4b5fd"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, this.raio * larg, 0, 7); c.stroke();
+    }
+    if (this.ferramenta === "parede") {
+      const q = this.gradeDasParedes, em = (x, y) => P([(x + (q.x || 0)) / q.casas, (y + (q.y || 0)) / q.casas / this.prop]);
+      const riscar = (linhas, cor, esp) => { c.beginPath(); for (const t of linhas) { const [x, y] = t.slice(1).split(",").map(Number); c.moveTo(...em(x, y)); c.lineTo(...(t[0] === "v" ? em(x, y + 1) : em(x + 1, y))); } c.lineCap = "round"; c.lineWidth = esp; c.strokeStyle = cor; c.stroke(); };
+      riscar(lerLinhas(this.dados?.desenho?.paredes?.linhas), "#f87171", 3);
+      if (g?.tipo === "parede" && g.moveu) riscar(this.traco(g), "#f3d58a", 5);
     }
     if (!g) return false;
     if (g.tipo === "laco") this.linha(c, g.pontos.map(P), "#f3d58a");

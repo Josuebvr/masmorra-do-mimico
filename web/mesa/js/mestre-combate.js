@@ -157,7 +157,7 @@ export const participanteDaPeca = (d) => doc("combate", 0)?.participantes.find((
 export function quemEstaNaVez() {
   const k = doc("combate", 0), p = k?.rodada > 0 && k.participantes.find((x) => x.id === k.vez), x = p && fichaDe(p);
   if (!p) return null;
-  return { id: p.id, nome: nomeDe(p), ...(x ? { personagem: p.personagem, golpes: golpesDaFicha(x.ficha) } : { participante: p.id, golpes: ataquesDe(p.ficha).map(golpeDe).filter(Boolean) }) };
+  return { id: p.id, nome: nomeDe(p), ...(x ? { personagem: p.personagem, golpes: golpesDaFicha(x.ficha, { ...x, id: p.personagem }) } : { participante: p.id, golpes: ataquesDe(p.ficha).map(golpeDe).filter(Boolean) }) };
 }
 export const vidaDoParticipante = (p) => campoDeVida((acao, n, critico) => lutar(acao, { id: p.id, n, ...(acao === "dano" && { critico }) }));
 

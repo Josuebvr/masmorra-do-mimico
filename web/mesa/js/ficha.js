@@ -4,15 +4,17 @@ import { enviar, mesa, ouvir } from "./conexao.js";
 import { ATRIBUTOS, CONDICOES, PERICIAS, avisar, botao, botaoIcone, campo, chave, dialogo, h, opcoes, sinal } from "./base.js";
 import { imagem, reduzir, rosto, subir, escolherArquivos } from "./arquivos.js";
 import { rolar } from "./conversa.js";
-import { atacar, bonusDe, linhaDeAtaque, dadosDaMagia, temLuta } from "./alvo.js";
+import { atacar, bonusDe, linhaDeAtaque, temLuta } from "./alvo.js";
 import { linhasDe } from "./form.js";
 import { nivelDe, progresso } from "./niveis.js";
-import { CONJURA, contagem, escolherMagias, verMagia } from "./magias.js";
+import { CONJURA, contagem, escolherMagias } from "./magias.js";
+import { eEspaco, painelDeMagias } from "./conjurar.js";
 import { classeDe } from "./equipamento.js";
 import { bolsa } from "./itens.js";
 
 let modo = "normal";
 const abas = new Map(); // personagem -> aba aberta
+export const abrirAba = (id, aba) => abas.set(id, aba);
 const agir = (p, acao, extra = {}) => enviar({ tipo: "personagem", id: p.id, acao, ...extra });
 const mod = (p, a) => Math.floor(((p.ficha?.atributos?.[a] ?? 10) - 10) / 2);
 export const pvMax = (p) => Math.max(1, p.ficha?.pv || 1);
@@ -101,10 +103,6 @@ export function ficha(p, repintar, { mestre = false } = {}) {
 
   const ataqueMagico = bonusDe(f.magia?.ataque), classe = classeDe(f), editar = pode && (mestre || p.ficha_aberta), magias = f.magia && contagem(f.magia.lista, classe, nivelDe(p));
   const porMagias = () => { let agora = f; return escolherMagias({ nome: p.nome, classe, nivel: nivelDe(p), livre: mestre, ler: () => agora, gravar: (nova) => { if (agir(p, "ficha", { ficha: nova })) agora = nova; } }); };
-  const magiaComDados = (magia) => {
-    const g = pode && dadosDaMagia(magia, ataqueMagico);
-    return g && botao(g.cura ? `Curar ${g.efeito}` : `Lançar: ${g.efeito}`, () => golpear(g));
-  };
   const dvTotal = dadosDeVida(f);
   const art = f.artefato;
   const paginas = {
@@ -113,17 +111,15 @@ export function ficha(p, repintar, { mestre = false } = {}) {
       !temLuta() && modos,
       (f.ataques || []).length > 0 && [h("h3", null, "Ataques"), h("ul", { classe: "linhas" }, f.ataques.map((a) => ataque(a)))],
       h("h3", null, "Recursos"),
-      h("ul", { classe: "linhas" }, (f.recursos || []).map(recurso),
+      h("ul", { classe: "linhas" }, (f.recursos || []).filter((r) => !f.magia || !eEspaco(r[0])).map(recurso),
         dvTotal > 0 && h("li", { classe: "recurso" }, h("div", null, h("b", null, `Dados de vida, ${f.dv}`), h("small", null, `rolam sozinhos no descanso curto · feitos ${p.curtos || 0} de 2`)),
           h("span", { classe: "contador" }, h("b", null, `${Math.max(0, dvTotal - (p.dados_gastos || 0))}/${dvTotal}`), mestre && p.ferimento > 0 && (p.dados_gastos || 0) < dvTotal && botao("Rolar", () => agir(p, "dado_de_vida"))))),
       !f.magia && editar && CONJURA[classe] && h("div", null, botao("Escolher magias", porMagias)),
-      f.magia && [
-        h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, `Magias, ${f.magia.atributo}`), editar && botao("Escolher magias", porMagias, { classe: magias?.faltam ? "pequeno ouro" : "pequeno" })),
-        magias && h("p", { classe: "dica" }, `${magias.texto}.${magias.faltam && editar ? " Ainda dá para escolher mais." : ""}`), h("p", { classe: "dica" }, `CD ${f.magia.cd} · ataque ${f.magia.ataque}`),
-        ataqueMagico != null && pode && botao(`Atacar com magia ${f.magia.ataque}`, () => golpear({ nome: "Ataque mágico", bonus: ataqueMagico, efeito: "" })),
-        (f.magia.lista || []).map((magia) => h("details", { chave: "m" + magia[1] }, h("summary", null, magia[1], h("small", null, magia[0])), h("p", null, magia[2]), h("div", { classe: "linha" }, magiaComDados(magia), botao("Ler a magia", () => verMagia(magia[1]), { classe: "pequeno" })))),
-      ],
     ]],
+    ...(f.magia && { magias: ["Magias", () => painelDeMagias(p, { pode, golpear, topo: [
+      editar && h("div", { classe: "linha" }, h("p", { classe: "dica cresce" }, magias ? `${magias.texto}.` : ""), botao(magias?.faltam ? "Escolher mais magias" : "Trocar magias", porMagias, { classe: magias?.faltam ? "pequeno ouro" : "pequeno" })),
+      !(f.magia.lista || []).length && ataqueMagico != null && pode && h("div", null, botao(`Atacar com magia ${f.magia.ataque}`, () => golpear({ nome: "Ataque mágico", bonus: ataqueMagico, efeito: "" }))),
+    ] })] }),
     testes: ["Testes", () => [
       modos,
       h("div", { classe: "atributos" }, ATRIBUTOS.map(([a, nome]) => h("div", { classe: "atributo" },
@@ -151,9 +147,10 @@ export function ficha(p, repintar, { mestre = false } = {}) {
     ]],
     passado: ["História", () => (f.cena || []).length || p.arte ? [p.arte != null && imagem(p.arte, p.nome, "arte"), h("h3", null, (f.cena || [])[0]), (f.cena || []).slice(1).map((t) => h("p", null, t))] : h("p", { classe: "dica" }, "A ficha ainda não conta a história deste personagem.")],
   };
+  const vista = paginas[aba] ? aba : "acoes";
   return h("article", { classe: "ficha", chave: "ficha" + p.id }, cabeca, vida, progresso(p, mestre),
-    h("nav", { classe: "subabas", role: "tablist" }, Object.entries(paginas).map(([k, [t]]) => h("button", { type: "button", role: "tab", "aria-selected": String(aba === k), onclick: () => trocar(k) }, t))),
-    h("div", { classe: "ficha-pagina", chave: "pag" + aba }, paginas[aba][1]()));
+    h("nav", { classe: "subabas", role: "tablist" }, Object.entries(paginas).map(([k, [t]]) => h("button", { type: "button", role: "tab", "aria-selected": String(vista === k), onclick: () => trocar(k) }, t))),
+    h("div", { classe: "ficha-pagina", chave: "pag" + vista }, paginas[vista][1]()));
 }
 
 /* Cada texto espera a própria pausa: escrever no inventário e logo depois nas anotações salva os dois.

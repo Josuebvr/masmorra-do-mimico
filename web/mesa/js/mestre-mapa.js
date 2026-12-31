@@ -9,6 +9,7 @@ import { editarDoc, formulario } from "./form.js";
 import { deslocamentoDaVez, painelLuta, participanteDaPeca, quemEstaNaVez, vidaDoParticipante } from "./mestre-combate.js";
 import { atacarAlvo, naLutaPorId } from "./alvo.js";
 import { bausDo, porBaus, prepararBaus } from "./baus.js";
+import { alternarLinhas } from "./paredes.js";
 import { novoBau, painelBaus, verBau } from "./mestre-baus.js";
 
 let atual = null, painel = "luta", todasFerramentas = false, repintar = () => {};
@@ -38,6 +39,7 @@ const mapa = new Mapa({
   clicarMarcador: (i) => editarMarcador(i, doc("imagem", atual).marcadores[i]),
   clicarBau: (b) => verBau(b.id),
   moverBau: (b, x, y, medida) => gravar("bau", b.id, { x, y, solto: true, ...medida }),
+  novaParede: (linhas, { casas, x, y }) => { const p = desenhoDe(atual).paredes; mudar({ paredes: { ...p, casas, x: x || 0, y: y || 0, linhas: alternarLinhas(p?.linhas, linhas) } }); },
   novoBau: (x, y, borda) => { usar("mover"); novoBau(atual, x, y, borda); },
 }, { mestre: true });
 ouvir("apontar", (e) => e.mapa === atual && mapa.ping(e.x, e.y, e.nome));
@@ -186,11 +188,12 @@ export function abaMapa(refazer) {
   const d = desenhoDe(atual), f = mapa.ferramenta;
   mostrarDados();
   const bt = ([id, ic, nome, t]) => h("button", { type: "button", chave: "f" + id, title: t, "aria-pressed": String(f === id), onclick: () => usar(f === id ? "mover" : id) }, icone(ic), h("span", null, nome));
-  const extras = [["cobrir", "semOlho", "Cobrir", "Cobrir de névoa com o pincel"], ["poligono", "poligono", "Nova sala", "Desenhar uma sala"], ["area", "chama", "Área", "Área de efeito"], ["bau", "bolsa", "Baú ou porta", "Pôr um baú, caixote, barril, porta ou grade"], ["marcador", "marca", "Marcador", "Pôr um marcador"], ["grade", "grade", "Grade", "Acertar a grade pelo desenho do mapa"]];
+  const extras = [["cobrir", "semOlho", "Cobrir", "Cobrir de névoa com o pincel"], ["poligono", "poligono", "Nova sala", "Desenhar uma sala"], ["area", "chama", "Área", "Área de efeito"], ["bau", "bolsa", "Baú ou porta", "Pôr um baú, caixote, barril, porta ou grade"], ["parede", "parede", "Paredes", "Desenhar paredes, que seguram os jogadores"], ["marcador", "marca", "Marcador", "Pôr um marcador"], ["grade", "grade", "Grade", "Acertar a grade pelo desenho do mapa"]];
   const abertas = todasFerramentas || extras.some(([id]) => id === f);
   const dicas = {
     sala: d.salas.length ? "Clique numa sala para abrir ou cobrir." : "Este mapa não tem salas. Desenhe uma em Mais, Nova sala.", poligono: "Clique nos cantos e feche no primeiro, ou arraste à mão livre.",
     abrir: "Pinte por onde o grupo passou.", cobrir: "Pinte o que deve voltar a ficar coberto.", regua: "Arraste para medir.", apontar: "Clique: todos veem o ponto piscar.",
+    parede: "Arraste de canto a canto: em linha reta faz um muro, na diagonal faz uma sala. Repetir o mesmo traço apaga. As portas se põem em Baú ou porta.",
     marcador: "Clique onde fica o marcador.", bau: "Clique onde fica o baú, o caixote ou a porta. A porta vai para a linha mais perto.", area: "Clique na origem e arraste na direção.",
   };
   return h("div", { classe: "aba-mapa", chave: "aba-mapa" },
@@ -226,6 +229,10 @@ function painelMapa() {
       p.personagem == null && p.participante == null && botaoIcone(p.revelada === false ? "semOlho" : "olho", p.revelada === false ? "Escondida. Revelar aos jogadores" : "Os jogadores veem. Esconder", () => gravar("peca", p.id, { revelada: p.revelada === false })),
       botaoIcone("engrenagem", `Opções de ${p.nome || "peça"}`, () => opcoesDaPeca(p, doc("peca", p.id)))))),
     painelBaus(atual, (x, y) => mapa.focar(x, y), () => usar("bau")),
+    h("h3", null, "Paredes"),
+    d.paredes?.linhas ? chave("Seguram os jogadores", !d.paredes.soltas, (v) => mudar({ paredes: { ...d.paredes, soltas: !v } })) : h("p", { classe: "dica" }, "Este mapa não tem paredes marcadas: os jogadores passam por qualquer lugar."),
+    h("div", { classe: "pilha" }, botao(d.paredes?.linhas ? "Mudar as paredes" : "Desenhar paredes", () => usar("parede")),
+      d.paredes?.linhas && botao("Tirar todas", async () => { if (await confirmar("Tirar as paredes", "Os jogadores passam a andar por qualquer lugar deste mapa.", "Tirar")) mudar({ paredes: { ...d.paredes, linhas: "" } }); })),
     h("h3", null, "Névoa"),
     chave("Cobrir este mapa de névoa", d.nevoa, (v) => mudar({ nevoa: v })),
     d.nevoa && chave("Some em volta de quem anda", d.segue !== false, (v) => mudar({ segue: v })),

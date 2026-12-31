@@ -5,6 +5,7 @@ import { doc, enviar, mesa, todos } from "./conexao.js";
 import { avisar, botao, chave, dialogo, escolha, h, pintar, sinal } from "./base.js";
 import { rosto } from "./arquivos.js";
 import { rostoDe } from "./palco.js";
+import { preparar, sobra } from "./conjurar.js";
 
 /** Quem está na luta e aparece para quem olha. Vazio fora de combate. */
 function naLuta() {
@@ -34,7 +35,7 @@ export function golpeDe([nome, bonus, dano]) {
 }
 /** O texto da magia diz se é cura e se pede ataque; quem joga pode trocar na hora. */
 export function dadosDaMagia([, nome, texto = ""], ataque) {
-  const efeito = texto.match(/\d+d\d+(?:\s*\+\s*\d+)?/)?.[0];
+  const efeito = /três dardos, cada um/i.test(texto) ? "3d4+3" : texto.match(/\d+d\d+(?:\s*\+\s*\d+)?/)?.[0];
   // "Soma 1d4 a ataques" é um bônus em outra rolagem, e não algo que se lança em alguém.
   if (!efeito || (/\bsomam?\s+\d+d/i.test(texto) && !/causa|cura|recupera|dano/i.test(texto))) return null;
   const cura = /\b(cura|recupera)/i.test(texto) && !/dano/i.test(texto);
@@ -42,9 +43,10 @@ export function dadosDaMagia([, nome, texto = ""], ataque) {
 }
 /** Os dados de uma poção de cura, ou nada se o item não devolve PV ao ser bebido. */
 export const golpesDeCura = (item) => (/^potion-of-healing/.test(item?.id || "") ? item.texto.join(" ").match(/(\d+d\d+(?: \+ \d+)?) PV/)?.[1].replaceAll(" ", "") : null);
-export function golpesDaFicha(f = {}) {
+/** Os golpes de um personagem, com as magias que ferem ou curam. As que só somam a outros ataques aparecem enquanto duram. */
+export function golpesDaFicha(f = {}, p = {}) {
   const magico = bonusDe(f.magia?.ataque);
-  return [...(f.ataques || []).map(golpeDe), ...(f.magia?.lista || []).filter((m) => /causa|cura|recupera|dano/i.test(m[2] || "")).map((m) => dadosDaMagia(m, magico))].filter(Boolean);
+  return [...(f.ataques || []).map(golpeDe), ...(f.magia?.lista || []).filter((m) => /causa|cura|recupera|dano/i.test(m[2] || "") && (!/ataques causam mais/i.test(m[2]) || p.concentra?.nome === m[1]) && !(f.ataques || []).some((a) => a[0] === m[1]) && (p.id == null || sobra(p, m))).map((m) => { const g = dadosDaMagia(m, magico); return g && { ...g, linha: m, dono: p }; })].filter(Boolean);
 }
 const testa = (g) => g.bonus != null && g.teste !== false;
 export const oQueRola = (g) => [testa(g) && `${sinal(g.bonus)} para acertar`, g.efeito].filter(Boolean).join(" · ");
@@ -59,7 +61,7 @@ export function linhaDeAtaque(a, golpear) {
 
 const mandar = (g, alvos, st = {}) => {
   const teste = st.teste ?? testa(g);
-  return enviar({ tipo: "atacar", personagem: g.personagem ?? null, participante: g.participante ?? null, nome: g.nome, bonus: teste ? g.bonus : null, efeito: g.efeito || "", cura: !!(st.cura ?? g.cura), recebe: st.recebe ?? null, critico: !teste && !!st.critico, modo: st.modo || g.modo || "normal", alvos });
+  return enviar({ tipo: "atacar", personagem: g.personagem ?? null, participante: g.participante ?? null, nome: g.nome, bonus: teste ? g.bonus : null, efeito: g.efeito || "", cura: !!(st.cura ?? g.cura), recebe: st.recebe ?? null, critico: !teste && !!st.critico, modo: st.modo || g.modo || "normal", alvos, conjuro: g.conjuro ?? null });
 };
 const modos = (atual, mudar) => h("div", { classe: "segmentos", role: "group", "aria-label": "Teste de ataque" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) => h("button", { type: "button", "aria-pressed": String(atual === m), onclick: () => mudar(m) }, t)));
 
@@ -139,7 +141,13 @@ export function atacarAlvo(alvo, quem, { aviso, resto } = {}) {
       algum && quem.some((q) => q.golpes.some((g) => testa(g) && !(amigo && !g.cura))) && modos(modo, (m) => { modo = m; repintar(); }),
       quem.map((q) => {
         const dono = { personagem: q.personagem, participante: q.participante };
-        const lista = (gs) => h("ul", { classe: "linhas armas" }, gs.map((g) => h("li", null, h("button", { type: "button", onclick: () => { ultimos.set(q.personagem != null ? `p${q.personagem}` : `c${q.participante}`, [[alvo.id, alvo.nome]]); mandar({ ...g, ...dono }, [[alvo.id, 1]], { modo }); fechar(); } }, h("b", null, g.nome), h("span", null, g.cura ? `cura ${g.efeito}` : oQueRola(g)))))) ;
+        const lista = (gs) => h("ul", { classe: "linhas armas" }, gs.map((g) => h("li", null, h("button", { type: "button", onclick: async () => {
+          fechar();
+          // Magia da ficha: antes, com que espaço. Quem desiste não gasta.
+          const x = g.linha && g.dono?.id != null ? await preparar(g.dono, g.linha) : { golpe: g };
+          if (!x?.golpe) return;
+          ultimos.set(q.personagem != null ? `p${q.personagem}` : `c${q.participante}`, [[alvo.id, alvo.nome]]); mandar({ ...x.golpe, conjuro: x.conjuro, ...dono }, [[alvo.id, 1]], { modo });
+        } }, h("b", null, g.nome), h("span", null, g.cura ? `cura ${g.efeito}` : oQueRola(g)))))) ;
         const curas = q.golpes.filter((g) => g.cura), ataques = q.golpes.filter((g) => !g.cura);
         return h("section", { classe: "secoes", chave: "q" + (q.personagem ?? "c" + q.participante) }, (quem.length > 1 || mesa.mestre) && h("h3", null, `Com ${q.nome}`),
           amigo ? [curas.length > 0 && lista(curas), ataques.length > 0 && h("details", { classe: "mais-opcoes" }, h("summary", null, "Atacar mesmo assim"), lista(ataques))] : ataques.length ? lista(ataques) : h("p", { classe: "dica" }, "A ficha ainda não tem ataques."));

@@ -1,7 +1,7 @@
 /* As magias do livro aberto: quem usa cada uma, a partir de que nível, e a lista de escolher.
    Os dados vêm de magias.json (ferramentas/montar-magias.mjs); as tabelas de quantas cada classe sabe, do SRD 5.2.1. */
 
-import { avisar, botao, chave, dialogo, escolha, h, markdown, normal, temTudo, pintar } from "./base.js";
+import { avisar, botao, dialogo, escolha, h, markdown, normal, temTudo, pintar } from "./base.js";
 import { CREDITO, grimorio } from "./prontos.js";
 import { CLASSES, MAGIAS_PRONTAS } from "./classes.js";
 
@@ -81,14 +81,13 @@ export const mostrarMagia = (m, acoes) => dialogo(m.nome, (fechar) => h("div", {
   h("p", { classe: "dica" }, [m.circulo ? nomeDoCirculo(m.circulo) : "Truque", m.escola, m.ritual && "dá para fazer como ritual", m.conc && "pede concentração"].filter(Boolean).join(" · ")),
   h("dl", { classe: "da" }, [["Tempo", m.tempo], ["Alcance", [m.alcance, m.area].filter(Boolean).join(", ")], ["Duração", m.duracao], ["Pede", m.partes.replace(/\bV\b/, "voz").replace(/\bS\b/, "gesto").replace(/\bM \(/, "material (")]].map(([k, v]) => [h("dt", null, k), h("dd", null, v)])),
   h("div", { classe: "texto-item" }, markdown(m.texto.join("\n\n"))), m.mais && h("p", null, h("b", null, "Num espaço maior: "), m.mais),
-  h("h3", null, "Quem pode usar"), h("ul", { classe: "simples" }, m.classes.map((c) => h("li", null, h("b", null, c), `, a partir do nível ${nivelDoCirculo(c, m.circulo)}`))),
   acoes?.(fechar), h("small", { classe: "credito" }, "SRD 5.2.1, Wizards of the Coast LLC, CC BY 4.0.")), { classe: "medio" });
 /** Pelo nome escrito na ficha. */
-export async function verMagia(nome) {
+export async function verMagia(nome, escrito) {
   const g = await grimorio();
   if (!g) return;
   const m = g.achar(nome);
-  if (m) mostrarMagia(m); else avisar(`${nome} não está no livro aberto. Vale o que está escrito na ficha.`);
+  if (m) mostrarMagia(m); else if (escrito) dialogo(nome, () => h("p", { classe: "dialogo-texto" }, escrito)); else avisar(`${nome} não está no livro aberto. Vale o que está escrito na ficha.`);
 }
 
 /* ---------- A lista ---------- */
@@ -96,19 +95,19 @@ export async function verMagia(nome) {
 /** `st` guarda a busca. `escolher`: { tem(m), por(m), tirar(m), livre }, para pôr na ficha; sem ele, é só leitura. */
 export function listaDeMagias(g, st, repintar, { nivel = 0, escolher } = {}) {
   const q = normal(st.busca || ""), mudar = (campos) => { Object.assign(st, campos); repintar(); }, ate = st.classe && nivel && st.so ? maiorCirculo(st.classe, nivel) : 9;
-  const acham = g.lista.filter((m) => (!q || temTudo(m.busca, q)) && (!st.classe || m.classes.includes(st.classe)) && (st.circulo === "" || m.circulo === +st.circulo) && m.circulo <= ate);
+  const acham = g.lista.filter((m) => (!q || temTudo(m.busca, q)) && (!st.classe || m.classes.includes(st.classe)) && (st.circulo === "" || m.circulo === +st.circulo) && m.circulo <= ate && (!st.fixo || (st.fixo === "truques") === !m.circulo));
+  const depois = q && !acham.length && st.classe && g.lista.find((m) => m.circulo > ate && m.classes.includes(st.classe) && temTudo(m.busca, q));
   const alcanca = (m) => escolher?.livre || !st.classe || nivelDoCirculo(st.classe, m.circulo) <= nivel;
   return [
     h("div", { classe: "linha busca-bestiario", chave: "busca" }, h("input", { type: "search", classe: "cresce", placeholder: "Procurar: fogo, cura, fireball…", "aria-label": "Procurar magia", valor: st.busca || "", oninput: (e) => mudar({ busca: e.target.value }) }),
       !st.presa && escolha(st.classe, [["", "Todas as classes"], ...Object.keys(CONJURA)], (v) => mudar({ classe: v }), { "aria-label": "Classe" }),
-      escolha(st.circulo, [["", "Todos os círculos"], ...Array.from({ length: 10 }, (_, c) => [c, nomeDoCirculo(c)])], (v) => mudar({ circulo: v }), { "aria-label": "Círculo" })),
-    nivel > 0 && st.classe && h("div", { chave: "so" }, chave(`Só as que dá para usar no nível ${nivel}`, st.so, (v) => mudar({ so: v }))),
+      !st.fixo && escolha(st.circulo, [["", "Todos os círculos"], ...Array.from({ length: 10 }, (_, c) => [c, nomeDoCirculo(c)])], (v) => mudar({ circulo: v }), { "aria-label": "Círculo" })),
     h("div", { classe: "bestiario itens", chave: "lista" },
-      [...Map.groupBy(acham, (m) => m.circulo)].map(([c, v]) => { const em = st.classe && nivelDoCirculo(st.classe, c); return [h("h3", { chave: "h" + c }, nomeDoCirculo(c), em && h("small", null, ` ${st.classe}, a partir do nível ${em}`)),
+      [...Map.groupBy(acham, (m) => m.circulo)].map(([c, v]) => { const em = st.classe && nivelDoCirculo(st.classe, c); return [h("h3", { chave: "h" + c }, nomeDoCirculo(c), em && !st.fixo && h("small", null, ` ${st.classe}, a partir do nível ${em}`)),
         h("ul", { chave: "u" + c }, v.map((m) => { const tem = escolher?.tem(m); return h("li", { chave: m.id },
-          h("button", { type: "button", onclick: () => mostrarMagia(m) }, h("span", null, h("b", null, m.nome), h("small", null, [m.escola, st.classe ? "" : m.classes.map((k) => `${k} ${nivelDoCirculo(k, m.circulo)}`).join(", "), m.conc && "concentração", m.ritual && "ritual"].filter(Boolean).join(" · ")))),
+          h("button", { type: "button", onclick: () => mostrarMagia(m) }, h("span", null, h("b", null, m.nome), h("small", null, [m.escola, m.conc && "concentração", m.ritual && "ritual"].filter(Boolean).join(" · ")))),
           escolher && (tem || alcanca(m) ? botao(tem ? "Tirar" : "Pôr", () => { (tem ? escolher.tirar : escolher.por)(m); repintar(); }, { classe: tem ? "pequeno" : "pequeno ouro", "aria-label": `${tem ? "Tirar" : "Pôr"} ${m.nome}` }) : h("small", { classe: "preco" }, `nível ${nivelDoCirculo(st.classe, m.circulo)}`))); }))]; }),
-      !acham.length && h("p", { classe: "dica" }, "Nenhuma magia assim."),
+      !acham.length && h("p", { classe: "dica" }, depois ? `${depois.nome}: só a partir do nível ${nivelDoCirculo(st.classe, depois.circulo)}.` : "Nenhuma magia assim."),
       h("small", { classe: "credito" }, CREDITO)),
   ];
 }
@@ -121,7 +120,7 @@ export function contagem(lista, classe, nivel) {
   return q && { texto: ([q.truques > 0 && falta(n.truques, q.truques, "truque", "truques"), falta(n.magias, q.magias, "magia preparada", "magias preparadas")].filter(Boolean)).join(" e "), faltam: Math.max(0, q.truques - n.truques) + Math.max(0, q.magias - n.magias) };
 }
 
-export const COMO_LER = "As 339 magias do livro aberto. O número ao lado da classe é o nível em que ela chega na magia.";
+export const COMO_LER = "As 339 magias do livro aberto. Escolha uma classe para ver só as dela.";
 /** Só para ler e procurar. */
 export async function abrirMagias(classe) {
   const g = await grimorio(), st = buscaNova(classe);
@@ -133,32 +132,81 @@ export async function abrirMagias(classe) {
   }, { classe: "medio" });
 }
 
+/* ---------- Escolher ----------
+   Ninguém lê 339 magias para começar. As da ficha já vêm prontas; quem quer mudar toca em Trocar e vê poucas ideias,
+   separadas pelo que se quer fazer. A lista inteira fica a um toque dali. */
+
+const ids = (t) => new Set(t.split(" "));
+const CURAM = ids("goodberry prayer-of-healing lesser-restoration greater-restoration heal mass-heal power-word-heal revivify raise-dead resurrection true-resurrection regenerate reincarnate spare-the-dying beacon-of-hope remove-curse aura-of-life");
+const FEREM = ids("hunters-mark hex divine-favor true-strike shillelagh delayed-blast-fireball prismatic-spray power-word-kill conjure-celestial earthquake divine-word magic-weapon guardian-of-faith");
+const AJUDAM = ids("bless heroism barkskin blur mirror-image false-life stoneskin fire-shield invisibility greater-invisibility haste enhance-ability guidance blink foresight wall-of-force heroes-feast expeditious-retreat longstrider fly misty-step time-stop shapechange tiny-hut");
+const ATRAPALHAM = ids("banishment darkness fog-cloud silence maze plant-growth planar-binding imprisonment symbol");
+const RESOLVEM = ids("detect-thoughts animal-messenger levitate zone-of-truth scrying contact-other-plane dream seeming telekinesis control-water glibness animal-friendship pass-without-trace private-sanctum alarm arcane-lock nondetection hallow forbiddance guards-and-wards contingency");
+const PARA_QUE = [["ferir", "Para ferir"], ["curar", "Para curar"], ["ajudar", "Para proteger e ajudar"], ["atrapalhar", "Para atrapalhar o inimigo"], ["resolver", "Para explorar e resolver problemas"]];
+/** Para que serve a magia, em uma palavra. */
+export const serveParaQue = (m) => (m.cura || CURAM.has(m.id) ? "curar" : FEREM.has(m.id) ? "ferir" : AJUDAM.has(m.id) ? "ajudar" : ATRAPALHAM.has(m.id) ? "atrapalhar" : RESOLVEM.has(m.id) ? "resolver"
+  : m.dano || m.ataque ? "ferir" : m.escola === "Abjuração" ? "ajudar" : m.escola === "Encantamento" || m.salva ? "atrapalhar" : "resolver");
+const IDEIAS = 3;
+
+/** As da ficha, com Trocar em cada uma, e embaixo as ideias para pôr no lugar. `mudar(lista)` guarda a lista nova. */
+function escolhaFacil(g, st, { lista, classe, nivel, mod, livre, mudar, repintar }) {
+  const q = quantasMagias(classe, nivel), n = contar(lista), ir = (campos) => { Object.assign(st, campos); repintar(); };
+  st.parte ??= q?.truques ? "truques" : "magias";
+  const truques = st.parte === "truques", minhas = lista.filter((l) => eTruque(l) === truques), cabem = q ? q[st.parte] - n[st.parte] : 0, um = truques ? "um truque" : "uma magia";
+  const tem = (m) => lista.some((l) => g.achar(l[1]) === m), tirar = (nome) => mudar(lista.filter((l) => l[1] !== nome));
+  const por = (m) => {
+    mudar(poeEmOrdem([...lista.filter((l) => l[1] !== st.sai), paraFicha(g, m, nivel, mod)]));
+    // Trocou uma: acabou. Pondo as que faltam, a lista segue aberta até encher.
+    ir({ sai: null, todas: st.sai ? false : st.todas, aberta: !st.sai && cabem > 1 });
+  };
+  const ideias = () => {
+    const circulo = parseInt(st.sai && lista.find((l) => l[1] === st.sai)?.[0], 10) || 0, ordem = (m) => { const i = BOAS.indexOf(m.id); return (i < 0 ? 999 : i) + (circulo && m.circulo !== circulo ? 2000 : 0); };
+    const cabe = g.lista.filter((m) => !m.circulo === truques && m.circulo <= maiorCirculo(classe, nivel) && m.classes.includes(classe) && !tem(m)).sort((a, b) => ordem(a) - ordem(b)), grupos = Map.groupBy(cabe, serveParaQue);
+    return PARA_QUE.filter(([k]) => grupos.has(k)).map(([k, nome]) => {
+      const v = grupos.get(k), vista = st.mais === k ? v : v.slice(0, IDEIAS);
+      return h("section", { chave: "g" + k }, h("h4", null, nome), h("ul", { classe: "linhas" }, vista.map((m) => { const l = paraFicha(g, m, nivel, mod); return h("li", { classe: "magia", chave: m.id },
+        h("button", { type: "button", title: "Ler a magia inteira", onclick: () => mostrarMagia(m, (fechar) => h("div", { classe: "dialogo-botoes" }, botao("Escolher", () => { fechar(); por(m); }, { classe: "principal" }))) }, h("b", null, m.nome, !truques && h("i", null, ` ${m.circulo}º círculo`)), h("small", null, l[2])),
+        botao("Escolher", () => por(m), { classe: "ouro", "aria-label": `Escolher ${m.nome}` })); })),
+        v.length > vista.length && botao(`Mais ${v.length - vista.length}`, () => ir({ mais: k }), { classe: "pequeno", "aria-label": `${nome}: ver mais ${v.length - vista.length}` }));
+    });
+  };
+  const parte = (k, nome) => h("button", { type: "button", "aria-pressed": String(st.parte === k), onclick: () => ir({ parte: k, sai: null, aberta: false, todas: false, mais: null }) }, nome, q && h("small", null, ` ${n[k]} de ${q[k]}`));
+  const aberta = st.aberta || st.sai;
+  return [
+    q?.truques > 0 && h("div", { classe: "segmentos", chave: "partes", role: "group", "aria-label": "O que escolher" }, parte("truques", "Truques"), parte("magias", "Magias")),
+    h("p", { classe: "dica", chave: "oque" }, truques ? "Truques não gastam nada: use quantas vezes quiser." : `Cada magia gasta um espaço ao ser usada.${CONJURA[classe] ? ` ${CONJURA[classe].troca}` : ""}`),
+    aberta ? h("section", { classe: "secoes", chave: "ideias" },
+      h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, st.sai ? `No lugar de ${st.sai}` : cabem > 0 ? `Falta${cabem > 1 ? "m" : ""} ${cabem}` : `Pôr mais ${um}`), botao(st.sai ? "Deixar como está" : "Voltar", () => ir({ sai: null, aberta: false, todas: false, mais: null }), { classe: "pequeno" })),
+      st.todas || !q ? listaDeMagias(g, Object.assign(st, { fixo: st.parte }), repintar, { nivel, escolher: { livre, tem, por, tirar: (m) => tirar(lista.find((l) => g.achar(l[1]) === m)?.[1]) } })
+        : [ideias(), h("div", null, botao("Procurar em todas", () => ir({ todas: true })))])
+      : h("section", { classe: "secoes", chave: "minhas" },
+        h("ul", { classe: "linhas" }, minhas.map((l) => { const m = g.achar(l[1]), fora = deFora(l); return h("li", { classe: "magia", chave: l[1] },
+          h("button", { type: "button", title: "Ler a magia inteira", onclick: () => verMagia(l[1], l[2]) }, h("b", null, l[1], !truques && h("i", null, ` ${l[0]} círculo`)), h("small", null, l[2])),
+          fora ? h("small", null, "fixa") : m || livre ? [botao("Trocar", () => ir({ sai: l[1], mais: null }), { "aria-label": `Trocar ${l[1]}` }), (livre || cabem < 0) && botao("Tirar", () => { tirar(l[1]); repintar(); }, { "aria-label": `Tirar ${l[1]}` })] : null); })),
+        !minhas.length && h("p", { classe: "dica" }, truques ? "Nenhum truque ainda." : "Nenhuma magia ainda."),
+        cabem < 0 && h("p", { classe: "dica" }, `Passou ${-cabem} do que o livro dá no nível ${nivel}.`),
+        h("div", { classe: "linha" }, cabem > 0 && botao("Completar por mim", () => { mudar(completar(g, lista, classe, nivel, mod)); repintar(); }, { classe: "ouro" }),
+          (cabem > 0 || livre || !q) && botao(cabem > 0 ? `Escolher ${cabem > 1 ? `as ${cabem} que faltam` : "a que falta"}`.replace("as", truques ? "os" : "as").replace("a que", truques ? "o que" : "a que") : `Pôr mais ${um}`, () => ir({ aberta: true, sai: null }))))];
+}
+
 /** Escolhe as magias de uma ficha. `ler()` devolve a ficha de agora e `gravar(ficha)` guarda. */
 export async function escolherMagias({ nome, classe, nivel, livre, ler, gravar }) {
-  const g = await grimorio(), st = buscaNova(classe, !livre);
+  const g = await grimorio(), st = buscaNova(classe, !livre), [a] = CLASSES[classe]?.magia || ["INT"];
   if (!g) return;
-  const lista = () => ler().magia?.lista || [];
-  const mexer = (f) => {
-    const ficha = structuredClone(ler()), [a] = CLASSES[classe]?.magia || ["INT"], mod = Math.floor(((ficha.atributos?.[a] ?? 10) - 10) / 2);
+  const lista = () => ler().magia?.lista || [], mod = Math.floor(((ler().atributos?.[a] ?? 10) - 10) / 2);
+  const mudar = (nova) => {
+    const ficha = structuredClone(ler());
     ficha.magia ??= { atributo: { INT: "Inteligência", SAB: "Sabedoria", CAR: "Carisma" }[a], cd: 8 + (ficha.prof || 2) + mod, ataque: `+${(ficha.prof || 2) + mod}`, lista: [] };
-    ficha.magia.lista = poeEmOrdem(f(ficha.magia.lista || [], mod));
+    ficha.magia.lista = nova;
     gravar(ficha);
-  };
-  const escolher = {
-    livre, tem: (m) => lista().some((l) => g.achar(l[1]) === m),
-    tirar: (m) => mexer((l) => l.filter((x) => g.achar(x[1]) !== m)),
-    por: (m) => {
-      const q = quantasMagias(classe, nivel), n = contar(lista());
-      mexer((l, mod) => [...l, paraFicha(g, m, nivel, mod)]);
-      if (q && (m.circulo ? n.magias >= q.magias : n.truques >= q.truques)) avisar(`${m.nome} entrou, mas passou do que o livro dá no nível ${nivel}. Tire outra, ou combine com o mestre.`, 6000);
-    },
   };
   return dialogo(`Magias de ${nome}`, (fechar) => {
     const caixa = h("div", { classe: "secoes" });
     const repintar = () => {
-      const n = contagem(lista(), classe, nivel), novos = emDia(g, lista(), nivel);
-      pintar(caixa, h("p", { chave: "conta" }, n ? [h("b", null, n.texto), `. ${CONJURA[classe].troca}`] : "Esta classe não prepara magias pelo livro. O mestre pode dar uma por item, talento ou história."),
-        novos && h("div", { chave: "fortes" }, botao(`Atualizar os truques para o nível ${nivel}`, () => { mexer(() => novos); repintar(); }, { classe: "pequeno" })), listaDeMagias(g, st, repintar, { nivel, escolher }), h("div", { classe: "dialogo-botoes" }, botao("Pronto", () => fechar(), { classe: "principal" })));
+      const novos = emDia(g, lista(), nivel);
+      pintar(caixa, !CONJURA[classe] && h("p", { chave: "sem" }, "Esta classe não prepara magias pelo livro. O mestre pode dar uma por item, talento ou história."),
+        novos && h("div", { chave: "fortes" }, botao(`Atualizar os truques para o nível ${nivel}`, () => { mudar(novos); repintar(); }, { classe: "pequeno" })),
+        escolhaFacil(g, st, { lista: lista(), classe, nivel, mod, livre, mudar, repintar }), h("div", { classe: "dialogo-botoes" }, botao("Pronto", () => fechar(), { classe: "principal" })));
     };
     repintar();
     return caixa;
@@ -166,14 +214,7 @@ export async function escolherMagias({ nome, classe, nivel, livre, ler, gravar }
 }
 
 /** O passo das magias ao criar um personagem. `s.magias` é a lista da ficha. */
-export function passoMagias(g, st, s, nivel, mod, repintar) {
-  const n = contagem(s.magias, s.classe, nivel);
-  const escolher = { tem: (m) => s.magias.some((l) => g.achar(l[1]) === m), tirar: (m) => (s.magias = s.magias.filter((l) => g.achar(l[1]) !== m)),
-    por: (m) => { const q = quantasMagias(s.classe, nivel), c = contar(s.magias); if (m.circulo ? c.magias >= q.magias : c.truques >= q.truques) return avisar(`Já são ${m.circulo ? `${q.magias} magias` : `${q.truques} truques`}. Tire uma para pôr outra.`); s.magias = poeEmOrdem([...s.magias, paraFicha(g, m, nivel, mod)]); } };
-  return [
-    h("p", { classe: "dica" }, `Já vem com as mais úteis para um ${s.classe.toLowerCase()} de nível ${nivel}. Pode seguir, ou trocar. ${CONJURA[s.classe].troca}`),
-    h("section", { classe: "secoes ideia", chave: "minhas" }, h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, n.texto), n.faltam > 0 && botao("Completar por mim", () => { s.magias = completar(g, s.magias, s.classe, nivel, mod); repintar(); }, { classe: "pequeno" })),
-      h("div", { classe: "pecas" }, s.magias.map((l) => { const m = g.achar(l[1]); return h("button", { type: "button", classe: "peca", chave: l[1], title: "Ver o que faz", onclick: () => m && mostrarMagia(m, (fechar) => h("div", { classe: "dialogo-botoes" }, botao("Tirar", () => { escolher.tirar(m); fechar(); repintar(); }, { classe: "perigo" }))) }, l[1], h("small", null, ` ${l[0].toLowerCase()}`)); }))),
-    listaDeMagias(g, st, repintar, { nivel, escolher }),
-  ];
-}
+export const passoMagias = (g, st, s, nivel, mod, repintar) => [
+  h("p", { classe: "dica" }, `Já escolhemos as mais úteis para um ${s.classe.toLowerCase()} de nível ${nivel}. É só seguir, ou trocar a que não gostar.`),
+  escolhaFacil(g, st, { lista: s.magias, classe: s.classe, nivel, mod, mudar: (nova) => (s.magias = nova), repintar }),
+];

@@ -91,6 +91,11 @@ impl Nucleo {
                 _ => soltas.push((id, p.clone())),
             }
         }
+        // Com paredes, só serve onde se chega andando a partir do grupo: assim ninguém nasce dentro da rocha.
+        let muro = Muro::de(&desenho.paredes, prop);
+        let grupo = self.todos("peca").find(|(_, p)| id_em(p, "mapa") == Some(arena.mapa) && id_em(p, "personagem").is_some());
+        let chao = muro.as_ref().map(|m| m.alcance(grupo.map_or(arena.grupo, |(_, p)| [numero(p, "x"), numero(p, "y")])));
+        let no_chao = |v: [f64; 2]| muro.as_ref().zip(chao.as_ref()).is_none_or(|(m, c)| c.contains(&m.casa(v)));
         let mut proxima = self.todos("peca").map(|(id, _)| id).max().unwrap_or(0) + 1;
         for p in &k.participantes {
             let (tipo, id) = p.personagem.map_or(("participante", p.id), |x| ("personagem", x));
@@ -108,7 +113,7 @@ impl Nucleo {
             let do_grupo = p.personagem.is_some() || texto(&p.ficha, "lado") == "Aliado";
             let perto_de = if do_grupo { arena.grupo } else { arena.inimigos };
             // Ninguém nasce dentro da névoa: o jogador não conseguiria sair de lá, nem ver quem ataca.
-            let vaga = |na_nevoa: bool| desenho.grade.vaga(perto_de, f64::from(casas), prop, &ocupadas, |v| na_nevoa || desenho.aberto(v, prop));
+            let vaga = |na_nevoa: bool| desenho.grade.vaga(perto_de, f64::from(casas), prop, &ocupadas, |v| no_chao(v) && (na_nevoa || desenho.aberto(v, prop)));
             let [x, y] = vaga(false).or_else(|| vaga(true)).unwrap_or(perto_de);
             ocupadas.push(([x, y], f64::from(casas)));
             let mut nova = json!({ "mapa": arena.mapa, "x": x, "y": y, "casas": casas, "revelada": true });

@@ -2,6 +2,7 @@
    Tudo sai do código do mapa, então o mesmo código dá sempre o mesmo mapa.
    Medidas em casas: x para a direita, y para baixo. Uma casa vale 1,5 m, como na mesa. */
 
+import { escreverLinhas } from "../../mesa/js/paredes.js";
 import { OBJETOS } from "./objetos.js";
 import { mobiliar } from "./lugares.js";
 import { acampamento, caverna, estrada, floresta } from "./natureza.js";
@@ -249,11 +250,21 @@ export function contornoDaSala(m, n) {
   return saida.map(([x, y]) => [x / L, y / A]);
 }
 /** O campo `desenho` da imagem na mesa: grade certa, salas prontas e, com névoa, só a entrada aberta. */
+/** As paredes: toda linha entre o chão e a rocha. Entre dois lugares com chão, quem segura é a porta. Ao ar livre não há. */
+export function paredesDe(m) {
+  const s = new Set(), chao = (x, y) => regiaoEm(m, x, y) >= 0;
+  if (!aoArLivre(m.tipo)) for (let y = 0; y <= m.A; y++) for (let x = 0; x <= m.L; x++) {
+    if (chao(x, y) !== chao(x - 1, y)) s.add(`v${x},${y}`);
+    if (chao(x, y) !== chao(x, y - 1)) s.add(`h${x},${y}`);
+  }
+  return { casas: m.L, x: 0, y: 0, linhas: escreverLinhas(s) };
+}
 export function paraMesa(m, nevoa) {
   const n4 = (n) => +n.toFixed(5);
   return {
     nevoa, grade: { ligada: true, casas: m.L, x: 0, y: 0 },
     salas: m.salas.map((s, n) => ({ id: s.id, nome: s.nome, pontos: contornoDaSala(m, n).map((p) => p.map(n4).join(",")).join(" ") })),
     passos: nevoa ? [{ sala: m.salas[0].id, abre: true }] : [],
+    paredes: paredesDe(m),
   };
 }

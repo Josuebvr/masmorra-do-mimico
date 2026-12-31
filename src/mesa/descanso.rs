@@ -142,6 +142,7 @@ impl Nucleo {
             p["fome"] = fome.into();
         });
         self.acordar(id);
+        self.tirar_condicao(id, CONCENTRANDO);
         let piorou = i32::from(!d.bebeu) + i32::from(fome >= DIAS_SEM_COMER);
         let agora = if d.comeu && d.bebeu { antes - 1 } else { antes + piorou };
         let mut avisos = self.por_exaustao(id, agora);

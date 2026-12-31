@@ -893,3 +893,177 @@ fn porta_fechada_segura_quem_anda() {
     n.mudar("bau", 90, |b| (b["aberto"], b["oculto"]) = (false.into(), true.into()));
     n.mover(ana, 50, 0.25, 0.05).unwrap();
 }
+
+/// O mapa de sempre, com uma parede em pé entre a segunda casa e a terceira, menos na linha 5.
+fn com_paredes() -> Nucleo {
+    let mut n = mesa();
+    n.mudar("imagem", 40, |m| m["desenho"]["paredes"] = json!({ "casas": 10, "x": 0, "y": 0, "linhas": "v2,0,5 v2,6,4" }));
+    n.colher();
+    n
+}
+
+#[test]
+fn parede_segura_o_jogador_e_ele_da_a_volta() {
+    let mut n = com_paredes();
+    let ana = Papel::Jogador("ana");
+    // Dando a volta pela abertura, que ele já conhece, chega.
+    n.mover(ana, 50, 0.25, 0.05).unwrap();
+    // Sem abertura não passa, e a peça fica onde estava. O mestre move quem quiser.
+    n.mudar("imagem", 40, |m| m["desenho"]["paredes"]["linhas"] = "v2,0,10".into());
+    assert_eq!(n.mover(ana, 50, 0.05, 0.05).unwrap_err(), "parede");
+    assert_eq!(n.doc("peca", 50).unwrap()["x"], 0.25);
+    n.mover(Papel::Mestre, 50, 0.05, 0.05).unwrap();
+    // Desligadas, ou com o movimento livre, não seguram.
+    n.mudar("imagem", 40, |m| m["desenho"]["paredes"]["soltas"] = true.into());
+    n.mover(ana, 50, 0.25, 0.05).unwrap();
+    n.mudar("imagem", 40, |m| m["desenho"]["paredes"]["soltas"] = false.into());
+    n.gravar("config", 0, mapa_de(json!({ "movimento": "livre" }))).unwrap();
+    n.mover(ana, 50, 0.05, 0.05).unwrap();
+    assert!(n.visao("ana")["mapa"]["paredes"].is_null());
+}
+
+#[test]
+fn na_luta_a_volta_conta_inteira() {
+    let mut n = com_paredes();
+    let k = lutando().combate();
+    n.guardar_combate(k);
+    let vez = n.combate().unwrap().participantes.iter().find(|x| x.personagem == Some(1)).unwrap().id;
+    n.lutar(AcaoCombate::Vez { id: vez }, &mut seis, 0).unwrap();
+    // Em linha reta seriam 3 m; pela abertura são dez casas, 15 m: não cabe em 9 m.
+    let ana = Papel::Jogador("ana");
+    assert_eq!(n.mover(ana, 50, 0.25, 0.05).unwrap_err(), "sem_deslocamento");
+    n.mover(ana, 50, 0.15, 0.45).unwrap();
+    assert_eq!(n.combate().unwrap().andou, 6.0);
+}
+
+#[test]
+fn porta_secreta_parece_parede() {
+    let mut n = com_paredes();
+    let ana = Papel::Jogador("ana");
+    bau(&mut n, 90, json!({ "tipo": "porta", "x": 0.2, "y": 0.55, "larg": 0.5, "alt": 1, "oculto": true }));
+    assert_eq!(n.mover(ana, 50, 0.25, 0.55).unwrap_err(), "parede");
+    // O que chega ao jogador é uma parede inteira, sem sinal da porta.
+    assert_eq!(n.visao("ana")["mapa"]["paredes"]["linhas"], "v2,0,10");
+    n.mudar("bau", 90, |b| b["oculto"] = false.into());
+    assert_eq!(n.mover(ana, 50, 0.25, 0.55).unwrap_err(), "porta_fechada");
+    n.mudar("bau", 90, |b| b["aberto"] = true.into());
+    n.mover(ana, 50, 0.25, 0.55).unwrap();
+}
+
+#[test]
+fn paredes_na_nevoa_nao_vazam_nem_deixam_adivinhar() {
+    let mut n = com_paredes();
+    let ana = Papel::Jogador("ana");
+    // A metade da direita está coberta: o que há lá não sai daqui.
+    n.mudar("imagem", 40, |m| m["desenho"]["paredes"]["linhas"] = "v2,0,2 v8,0,10".into());
+    assert_eq!(n.visao("ana")["mapa"]["paredes"]["linhas"], "v2,0,2");
+    // Por dentro da névoa só vale quase em linha reta: a volta por onde ninguém viu não é oferecida.
+    n.mudar("imagem", 40, |m| m["desenho"]["paredes"]["linhas"] = "v6,0,8".into());
+    assert_eq!(n.mover(ana, 50, 0.75, 0.05).unwrap_err(), "parede");
+    n.mover(ana, 50, 0.55, 0.05).unwrap();
+}
+
+/// Dario, mago do Caio, com dois espaços de 1º círculo e um de 2º, na luta e fora dela.
+fn mago(mut n: Nucleo) -> Nucleo {
+    n.mudar("personagem", 2, |p| {
+        p["ficha"] = json!({ "pv": 10, "prof": 2, "dv": "3d6", "linha": ["Mago 3"], "atributos": { "INT": 16 },
+            "recursos": [["Recuperação Arcana", 1, "descanso longo"], ["Magias de 1º círculo", 2, "descanso longo"], ["Magias de 2º círculo", 1, "descanso longo"]],
+            "magia": { "atributo": "Inteligência", "cd": 13, "ataque": "+5", "lista": [["Truque", "Raio de Fogo", "Causa 1d10."], ["1º", "Mísseis Mágicos", "Causa 3d4+3."],
+                ["1º", "Detectar Magia", "Concentração."], ["2º", "Teia", "Concentração."], ["2º", "Passo Nebuloso", "Ação bônus. Uma vez por descanso longo, não gasta espaço.", "extra"]] } });
+        p["nivel"] = 3.into();
+    });
+    n
+}
+fn conjuro(nome: &str, como: &str, espaco: i32) -> Conjuro {
+    let concentra = ["Detectar Magia", "Teia"].contains(&nome);
+    serde_json::from_value(json!({ "nome": nome, "como": como, "espaco": espaco, "concentra": concentra })).unwrap()
+}
+fn conjurar(n: &mut Nucleo, c: Conjuro) -> Result<String, &'static str> {
+    Ok(n.agir(Papel::Jogador("caio"), 2, AcaoPersonagem::Conjurar(c), &mut seis)?.noticia.unwrap())
+}
+
+#[test]
+fn magia_gasta_espaco_ate_acabar() {
+    let mut n = mago(mesa());
+    assert_eq!(conjurar(&mut n, conjuro("Mísseis Mágicos", "espaco", 1)).unwrap(), "Dario conjura Mísseis Mágicos com um espaço de 1º círculo");
+    conjurar(&mut n, conjuro("Mísseis Mágicos", "espaco", 1)).unwrap();
+    assert_eq!(conjurar(&mut n, conjuro("Mísseis Mágicos", "espaco", 1)).unwrap_err(), "sem_espaco");
+    // Num espaço maior pode; num menor que a magia, ou que a ficha não tem, não.
+    assert_eq!(conjurar(&mut n, conjuro("Teia", "espaco", 1)).unwrap_err(), "sem_espaco");
+    assert_eq!(conjurar(&mut n, conjuro("Teia", "espaco", 3)).unwrap_err(), "sem_espaco");
+    conjurar(&mut n, conjuro("Mísseis Mágicos", "espaco", 2)).unwrap();
+    assert_eq!(p(&n, 2)["gastos"], json!({ "Magias de 1º círculo": 2, "Magias de 2º círculo": 1 }));
+    // Truque e ritual não gastam, e magia de círculo não passa por truque.
+    assert_eq!(conjurar(&mut n, conjuro("Raio de Fogo", "truque", 0)).unwrap(), "Dario conjura Raio de Fogo");
+    assert_eq!(conjurar(&mut n, conjuro("Teia", "truque", 0)).unwrap_err(), "sem_espaco");
+    conjurar(&mut n, conjuro("Detectar Magia", "ritual", 0)).unwrap();
+    // O dom vale uma vez, e o descanso longo devolve tudo.
+    conjurar(&mut n, conjuro("Passo Nebuloso", "dom", 0)).unwrap();
+    assert_eq!(conjurar(&mut n, conjuro("Passo Nebuloso", "dom", 0)).unwrap_err(), "sem_espaco");
+    assert_eq!(conjurar(&mut n, conjuro("Teia", "dom", 0)).unwrap_err(), "sem_espaco");
+    assert_eq!(conjurar(&mut n, conjuro("Desejo", "espaco", 1)).unwrap_err(), "sem_magia");
+    assert_eq!(n.agir(Papel::Jogador("ana"), 2, AcaoPersonagem::Conjurar(conjuro("Teia", "ritual", 0)), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    n.agir(Papel::Mestre, 2, AcaoPersonagem::DescansoLongo(Diaria::default()), &mut seis).unwrap();
+    assert_eq!((&p(&n, 2)["gastos"], &p(&n, 2)["concentra"]), (&json!({}), &Value::Null));
+}
+
+#[test]
+fn concentracao_e_uma_so() {
+    let mut n = mago(mesa());
+    conjurar(&mut n, conjuro("Detectar Magia", "espaco", 1)).unwrap();
+    assert_eq!(p(&n, 2)["concentra"]["nome"], "Detectar Magia");
+    assert_eq!(conjurar(&mut n, conjuro("Teia", "espaco", 2)).unwrap(), "Dario conjura Teia com um espaço de 2º círculo. A concentração em Detectar Magia acabou");
+    assert_eq!((&p(&n, 2)["concentra"]["nome"], &p(&n, 2)["condicoes"]), (&json!("Teia"), &json!([CONCENTRANDO])));
+    // Enquanto dura, dá para rolar de novo sem gastar. Quando acaba, não.
+    conjurar(&mut n, conjuro("Teia", "de_novo", 0)).unwrap();
+    n.agir(Papel::Mestre, 2, AcaoPersonagem::Condicao { nome: CONCENTRANDO.into() }, &mut seis).unwrap();
+    assert!(p(&n, 2)["concentra"].is_null());
+    assert_eq!(conjurar(&mut n, conjuro("Teia", "de_novo", 0)).unwrap_err(), "ja_acabou");
+    // Caído não conjura.
+    n.agir(Papel::Mestre, 2, AcaoPersonagem::Dano { n: 10, critico: false }, &mut seis).unwrap();
+    assert_eq!(conjurar(&mut n, conjuro("Raio de Fogo", "truque", 0)).unwrap_err(), "nao_conjura");
+}
+
+#[test]
+fn magia_com_alvo_gasta_uma_vez_por_turno() {
+    let mut n = mago(lutando());
+    let caio = Papel::Jogador("caio");
+    let golpe = |c: Conjuro, alvos: Vec<(Id, f64)>| Ataque { personagem: Some(2), nome: c.nome.clone(), efeito: "3d4+3".into(), conjuro: Some(c), alvos, ..Default::default() };
+    // Sem alvo nada sai, e nada se gasta.
+    assert_eq!(n.atacar(caio, golpe(conjuro("Mísseis Mágicos", "espaco", 1), vec![]), &mut seis).unwrap_err(), "sem_alvo");
+    assert_eq!(p(&n, 2)["gastos"], Value::Null);
+    let g = n.atacar(caio, golpe(conjuro("Mísseis Mágicos", "espaco", 1), vec![(3, 1.0)]), &mut seis).unwrap();
+    assert!(g.rolagens[0].0.starts_with("Mísseis Mágicos (com um espaço de 1º círculo): "));
+    assert_eq!(p(&n, 2)["gastos"]["Magias de 1º círculo"], 1);
+    // Outro espaço no mesmo turno, não. Outra rolagem da mesma magia, ou um truque, sim.
+    assert_eq!(n.atacar(caio, golpe(conjuro("Mísseis Mágicos", "espaco", 2), vec![(4, 1.0)]), &mut seis).unwrap_err(), "um_espaco_por_turno");
+    n.atacar(caio, golpe(conjuro("Mísseis Mágicos", "de_novo", 0), vec![(4, 1.0)]), &mut seis).unwrap();
+    n.atacar(caio, golpe(conjuro("Raio de Fogo", "truque", 0), vec![(4, 1.0)]), &mut seis).unwrap();
+    assert_eq!(conjurar(&mut n, conjuro("Detectar Magia", "ritual", 0)).unwrap_err(), "ritual_na_luta");
+    assert_eq!(p(&n, 2)["gastos"], json!({ "Magias de 1º círculo": 1 }));
+    n.lutar(AcaoCombate::Proximo, &mut seis, 0).unwrap();
+    assert_eq!(conjurar(&mut n, conjuro("Mísseis Mágicos", "de_novo", 0)).unwrap_err(), "ja_acabou");
+    conjurar(&mut n, conjuro("Mísseis Mágicos", "espaco", 1)).unwrap();
+}
+
+#[test]
+fn nivel_novo_traz_espacos() {
+    let mut n = mago(mesa());
+    let subir = |n: &mut Nucleo| n.agir(Papel::Mestre, 2, AcaoPersonagem::SubirNivel { rolar: false }, &mut seis).unwrap().avisos.remove(0);
+    subir(&mut n);
+    let recursos = |n: &Nucleo| p(n, 2)["ficha"]["recursos"].as_array().unwrap().iter().skip(1).map(|r| r[1].as_i64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(recursos(&n), [4, 3]);
+    // No 5 chegam os de 3º círculo, e a proficiência sobe com a CD e o ataque.
+    assert_eq!(subir(&mut n), "Dario subiu para o nível 5. Chegou: espaços de 3º círculo");
+    let m = &p(&n, 2)["ficha"]["magia"];
+    assert_eq!((recursos(&n), &m["cd"], &m["ataque"]), (vec![4, 3, 2], &json!(14), &json!("+6")));
+    // Os do bruxo sobem de círculo, e os gastos continuam gastos.
+    n.mudar("personagem", 2, |p| {
+        p["ficha"]["linha"] = json!(["Bruxo 2"]);
+        p["ficha"]["recursos"] = json!([["Magias de 1º círculo", 2, "descanso curto"]]);
+        (p["nivel"], p["gastos"]) = (2.into(), json!({ "Magias de 1º círculo": 1 }));
+    });
+    subir(&mut n);
+    assert_eq!(p(&n, 2)["ficha"]["recursos"], json!([["Magias de 2º círculo", 2, "descanso curto"]]));
+    assert_eq!(p(&n, 2)["gastos"], json!({ "Magias de 2º círculo": 1 }));
+}

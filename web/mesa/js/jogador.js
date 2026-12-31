@@ -5,7 +5,7 @@ import { enviar, mesa, ouvir } from "./conexao.js";
 import { avisar, botao, botaoIcone, corDe, dialogo, h, icone, markdown, pintar, seguirVez, vazio } from "./base.js";
 import { imagem, rosto } from "./arquivos.js";
 import { Mapa, emMetros } from "./mapa.js";
-import { barraVida, condicoes, ficha, marcasMorte } from "./ficha.js";
+import { abrirAba, barraVida, condicoes, ficha, marcasMorte } from "./ficha.js";
 import { montarConversa, naoLidas } from "./conversa.js";
 import { abrirPdf } from "./pdf.js";
 import { som, regular } from "./som.js";
@@ -13,6 +13,7 @@ import { Particulas } from "./particulas.js";
 import { teia } from "./teia.js";
 import { comSinal } from "./niveis.js";
 import { abrirMagias } from "./magias.js";
+import { espacosDe } from "./conjurar.js";
 import { classeDe } from "./equipamento.js";
 import { atacar, atacarAlvo, golpeDe, golpesDaFicha, naLutaPorId, oQueRola } from "./alvo.js";
 import { criarPersonagem } from "./criar.js";
@@ -63,7 +64,7 @@ export function telaJogador(raiz, sairDaMesa) {
   /** Na luta, tocar em alguém é escolher com que arma atacar, ou como curar. */
   function tocarPeca(p) {
     const alvo = !mesa.ver && !p.minha && V.combate?.rodada > 0 && p.alvo != null && naLutaPorId(p.alvo), quem = lutando();
-    if (alvo && quem.length) atacarAlvo(alvo, quem.map((x) => ({ nome: x.nome, personagem: x.id, golpes: golpesDaFicha(x.ficha) })), { aviso: !V.combate.minha_vez && "Ainda não é a sua vez. Um ataque agora conta como reação." });
+    if (alvo && quem.length) atacarAlvo(alvo, quem.map((x) => ({ nome: x.nome, personagem: x.id, golpes: golpesDaFicha(x.ficha, x) })), { aviso: !V.combate.minha_vez && "Ainda não é a sua vez. Um ataque agora conta como reação." });
   }
   /** No turno de quem olha: quanto andou, com que atacar e passar a vez, junto do mapa. */
   function pintarVez() {
@@ -73,7 +74,7 @@ export function telaJogador(raiz, sairDaMesa) {
         k.limite != null && botao(k.corridas ? "Correr mais" : "Correr", () => enviar({ tipo: "correr", vezes: k.corridas + 1 }), { title: "Usa a ação do turno e soma o deslocamento de novo", disabled: k.corridas >= 3 }),
         k.corridas > 0 && botao("Não correr", () => enviar({ tipo: "correr", vezes: k.corridas - 1 })), botao("Passar a vez", () => enviar({ tipo: "passar_vez" }), { classe: "principal" })),
       h("div", { classe: "vez-armas", role: "group", "aria-label": "Atacar" }, (p.ficha?.ataques || []).map(golpeDe).filter(Boolean).map((g) => h("button", { type: "button", onclick: () => atacar({ personagem: p.id, ...g }) }, h("b", null, g.nome), h("span", null, oQueRola(g).replace(" para acertar", "")))),
-        p.ficha?.magia?.lista?.length > 0 && h("button", { type: "button", onclick: () => { aba = "ficha"; celular = "lado"; pintarLado(); pintarBarra(); } }, h("b", null, "Magias"), h("span", null, "na ficha")))));
+        p.ficha?.magia?.lista?.length > 0 && h("button", { type: "button", onclick: () => { abrirAba(p.id, "magias"); escolhido = p.id; aba = "ficha"; celular = "lado"; pintarLado(); pintarBarra(); } }, h("b", null, "Magias"), h("span", null, espacosDe(p).length ? `${espacosDe(p).reduce((s, e) => s + e.livres, 0)} espaços livres` : "na ficha")))));
   }
   const criar = async () => {
     const p = await criarPersonagem({ nivel: V.config?.nivel || 1 });

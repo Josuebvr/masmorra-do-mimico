@@ -64,19 +64,20 @@ export async function encherTodos(mapa) {
 }
 
 const emDia = new Map(); // mapa -> nível com que foi conferido
-/** Chamado sempre que um mapa aparece. Mapas do gerador feitos antes dos baús ou das portas ganham os deles pelo código,
+/** Chamado sempre que um mapa aparece. Mapas do gerador feitos antes dos baús, das portas ou das paredes ganham os deles pelo código,
     e os que ninguém abriu acompanham o nível do grupo. */
 export async function prepararBaus(id) {
   const i = doc("imagem", id), { nivel } = grupo();
   if (!mesa.mestre || i?.tipo !== "Mapa" || emDia.get(id) === nivel) return;
   emDia.set(id, nivel);
   try {
-    const semBaus = !i.baus && !cheiosDo(id).length, codigo = (semBaus || !i.portas) && i.notas?.match(/gerador de mapas\. Código: ([\w-]+)/)?.[1];
+    const semBaus = !i.baus && !cheiosDo(id).length, semParedes = !i.desenho?.paredes, codigo = (semBaus || !i.portas || semParedes) && i.notas?.match(/gerador de mapas\. Código: ([\w-]+)/)?.[1];
     if (codigo) {
-      const { gerar, lerCodigo } = await import("../../mapas/js/gerar.js");
+      const { gerar, lerCodigo, paredesDe } = await import("../../mapas/js/gerar.js");
       const m = lerCodigo(codigo) && gerar(codigo);
       if (m && semBaus) await porBaus(id, m, false);
-      else if (m) gravarVarios([...portasDe(id, m, novoId(), false), { doc: "imagem", id, campos: { portas: true } }]);
+      else if (m && !i.portas) gravarVarios([...portasDe(id, m, novoId(), false), { doc: "imagem", id, campos: { portas: true } }]);
+      if (m && semParedes) gravar("imagem", id, { desenho: { ...doc("imagem", id).desenho, paredes: paredesDe(m) } });
     }
     if (cheiosDo(id).some((b) => !b.aberto && !b.mao && b.nivel !== nivel)) await encherTodos(id);
   } catch { emDia.delete(id); }
