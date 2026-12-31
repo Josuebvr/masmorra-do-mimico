@@ -1,7 +1,7 @@
 /* Ataques. Um botão por arma: na luta, escolhe-se o alvo e o servidor rola, compara com a CA e já tira a vida.
    Tocar num inimigo no mapa abre o mesmo caminho pelo outro lado: primeiro o alvo, depois a arma. */
 
-import { doc, enviar, mesa } from "./conexao.js";
+import { doc, enviar, mesa, todos } from "./conexao.js";
 import { avisar, botao, chave, dialogo, escolha, h, pintar, sinal } from "./base.js";
 import { rosto } from "./arquivos.js";
 import { rostoDe } from "./palco.js";
@@ -40,6 +40,8 @@ export function dadosDaMagia([, nome, texto = ""], ataque) {
   const cura = /\b(cura|recupera)/i.test(texto) && !/dano/i.test(texto);
   return { nome, efeito, magia: true, cura, bonus: ataque, teste: ataque != null && /ataque m[áa]gico/i.test(texto) && !cura };
 }
+/** Os dados de uma poção de cura, ou nada se o item não devolve PV ao ser bebido. */
+export const golpesDeCura = (item) => (/^potion-of-healing/.test(item?.id || "") ? item.texto.join(" ").match(/(\d+d\d+(?: \+ \d+)?) PV/)?.[1].replaceAll(" ", "") : null);
 export function golpesDaFicha(f = {}) {
   const magico = bonusDe(f.magia?.ataque);
   return [...(f.ataques || []).map(golpeDe), ...(f.magia?.lista || []).filter((m) => /causa|cura|recupera|dano/i.test(m[2] || "")).map((m) => dadosDaMagia(m, magico))].filter(Boolean);
@@ -57,18 +59,27 @@ export function linhaDeAtaque(a, golpear) {
 
 const mandar = (g, alvos, st = {}) => {
   const teste = st.teste ?? testa(g);
-  return enviar({ tipo: "atacar", personagem: g.personagem ?? null, participante: g.participante ?? null, nome: g.nome, bonus: teste ? g.bonus : null, efeito: g.efeito || "", cura: !!(st.cura ?? g.cura), critico: !teste && !!st.critico, modo: st.modo || g.modo || "normal", alvos });
+  return enviar({ tipo: "atacar", personagem: g.personagem ?? null, participante: g.participante ?? null, nome: g.nome, bonus: teste ? g.bonus : null, efeito: g.efeito || "", cura: !!(st.cura ?? g.cura), recebe: st.recebe ?? null, critico: !teste && !!st.critico, modo: st.modo || g.modo || "normal", alvos });
 };
 const modos = (atual, mudar) => h("div", { classe: "segmentos", role: "group", "aria-label": "Teste de ataque" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) => h("button", { type: "button", "aria-pressed": String(atual === m), onclick: () => mudar(m) }, t)));
 
 const ultimos = new Map(); // quem ataca -> alvos da última vez
 
+/** Cura com calma, fora da luta: basta dizer quem recebe. */
+async function curarFora(golpe) {
+  const gente = mesa.mestre ? todos("personagem") : mesa.visao.grupo || [], id = gente.length < 2 ? gente[0]?.id ?? golpe.personagem
+    : await dialogo(golpe.nome, (fechar) => h("div", { classe: "secoes" }, h("p", { classe: "dica" }, "Quem recebe?"),
+      h("div", { classe: "gente-xp alvos", role: "group", "aria-label": "Quem recebe" }, gente.map((p) => h("button", { type: "button", onclick: () => fechar(p.id) }, rosto(p.mini, p.nome, p.cor), h("span", null, p.nome, p.id === golpe.personagem && " (você)"))))));
+  return id != null && mandar(golpe, [], { recebe: id });
+}
+
 /** golpe: { nome, bonus?, efeito, cura?, modo?, magia?, personagem | participante }.
-    Fora de combate, rola o ataque e o dano juntos, sem alvo. */
+    Fora de combate, rola o ataque e o dano juntos, sem alvo; a cura pergunta quem recebe.
+    Devolve se o golpe saiu: quem desiste não gasta a poção. */
 export async function atacar(golpe) {
   if (mesa.ver) return;
   const quem = golpe.personagem != null ? `p${golpe.personagem}` : `c${golpe.participante}`, lista = naLuta();
-  if (!lista.length) return mandar(golpe, []);
+  if (!lista.length) return golpe.cura && golpe.personagem != null ? curarFora(golpe) : mandar(golpe, []);
   const eu = lista.find((p) => (golpe.personagem != null ? p.personagem === golpe.personagem : p.id === golpe.participante));
   const meuLado = eu ? eu.lado : golpe.personagem != null ? "Aliado" : "Inimigo";
   const st = { alvos: new Map(), modo: golpe.modo || "normal", critico: false, cura: !!golpe.cura, teste: testa(golpe) };
@@ -105,10 +116,10 @@ export async function atacar(golpe) {
     repintar();
     return caixa;
   }, { classe: "medio" });
-  if (!foi) return;
+  if (!foi) return false;
   if (foi === "solto") return mandar(golpe, [], st);
   if (!st.cura) ultimos.set(quem, foi);
-  mandar(golpe, foi.map((id) => [id, st.alvos.get(id)]), st);
+  return mandar(golpe, foi.map((id) => [id, st.alvos.get(id)]), st);
 }
 
 /** Tocou em alguém no mapa. `quem`: [{ nome, personagem | participante, golpes }]. Um toque na arma já ataca.

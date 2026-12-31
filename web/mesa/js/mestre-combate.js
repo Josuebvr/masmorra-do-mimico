@@ -11,6 +11,7 @@ import { formulario } from "./form.js";
 import { ataquesDe, camposCriatura } from "./mestre-gente.js";
 import { atacar, golpeDe, golpesDaFicha, linhaDeAtaque } from "./alvo.js";
 import { dificuldade, fecharCombate } from "./mestre-nivel.js";
+import { dialogoTesouro } from "./tesouro.js";
 import { emMetros } from "./mapa.js";
 import { arenaEm, mapaDaLuta, mapas, verMapa } from "./mestre-mapa.js";
 import { abrirBestiario, fichaDaPronta } from "./bestiario.js";
@@ -101,7 +102,13 @@ function montar(refazer) {
 
 /* ---------- Conduzir ---------- */
 
-const encerrar = async (k) => { const v = await fecharCombate(k); if (v) lutar("encerrar", v); };
+const encerrar = async (k) => {
+  const v = await fecharCombate(k);
+  if (!v) return;
+  const { tesouro, ...pedido } = v;
+  lutar("encerrar", pedido);
+  if (tesouro) dialogoTesouro(k.participantes.map((p) => p.personagem).filter((x) => x != null));
+};
 
 /** Quanto quem está na vez andou e pode andar. A conta que vale é a do servidor (nucleo.rs, `limite`). */
 export function deslocamentoDaVez() {

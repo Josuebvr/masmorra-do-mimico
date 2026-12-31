@@ -10,6 +10,7 @@ import { abaCenas } from "./mestre-cenas.js";
 import { abaMapa, verMapa, verPainel } from "./mestre-mapa.js";
 import { faixaDoMestre } from "./mestre-combate.js";
 import { abaGente, verParte as verGente } from "./mestre-gente.js";
+import { abaItens } from "./mestre-itens.js";
 import { abaLivros, verParte as verLivros } from "./mestre-livros.js";
 import { pararMusica } from "./mestre-som.js";
 import { abaHistoria, verParte as verHistoria } from "./mestre-historia.js";
@@ -17,7 +18,7 @@ import { darXp } from "./mestre-nivel.js";
 import { abaAjustes, convidar } from "./ajustes.js";
 
 const ABAS = {
-  cenas: ["Cenas", "cena", abaCenas], mapa: ["Mapa", "mapa", abaMapa], gente: ["Gente", "gente", abaGente],
+  cenas: ["Cenas", "cena", abaCenas], mapa: ["Mapa", "mapa", abaMapa], gente: ["Gente", "gente", abaGente], itens: ["Itens", "bolsa", abaItens],
   livros: ["Biblioteca", "livro", abaLivros], historia: ["História", "historia", abaHistoria], ajustes: ["Ajustes", "engrenagem", abaAjustes],
 };
 /** Lugares que ficam dentro de outra aba. */
@@ -54,7 +55,7 @@ export function telaMestre(raiz, sairDaMesa) {
   const doTopo = (ic, nome, f, classe = "") => h("button", { type: "button", classe: "botao com-icone " + classe, title: nome, "aria-label": nome, onclick: () => f() }, icone(ic, 18), h("span", null, nome));
   const pintarTopo = () => {
     const p = palco(), m = doc("som", 0)?.musica;
-    const vendo = p.escondido ? "Tela escondida" : p.modo === "mapa" ? doc("imagem", p.mapa)?.nome : p.modo === "imagem" ? doc("imagem", p.imagem)?.nome : p.modo === "texto" ? p.titulo || "Um texto" : "Nada ainda";
+    const vendo = p.escondido ? "Tela escondida" : p.modo === "mapa" ? doc("imagem", p.mapa)?.nome : p.modo === "imagem" ? doc("imagem", p.imagem)?.nome : p.modo === "texto" ? p.titulo || "Um texto" : p.modo === "loja" ? doc("loja", p.loja)?.nome : "Nada ainda";
     pintar(topo, botaoIcone("casa", "Minhas mesas", sairDaMesa), h("h1", null, mesa.nome),
       h("div", { classe: "no-palco" + (p.escondido ? " escondido" : "") }, h("small", null, "Os jogadores veem"), h("b", null, vendo || "Nada ainda")),
       doTopo(p.escondido ? "olho" : "semOlho", p.escondido ? "Mostrar a tela" : "Esconder a tela", () => esconder(!p.escondido), p.escondido ? "principal" : ""),

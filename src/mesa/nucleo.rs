@@ -24,6 +24,10 @@ mod arena;
 pub use arena::{Arena, NovoPersonagem};
 #[path = "progresso.rs"]
 mod progresso;
+#[path = "bolsa.rs"]
+mod bolsa;
+#[path = "loja.rs"]
+mod loja;
 pub use progresso::{AcaoXp, Premio};
 
 pub type Id = i64;
@@ -31,7 +35,7 @@ pub type Id = i64;
 /// Tipos que o mestre grava livremente. O `combate` fica de fora: só muda pelas ações.
 pub const TIPOS: &[&str] = &[
     "config", "palco", "som", "personagem", "peca", "area", "imagem", "arquivo", "texto", "clima", "ambiente", "efeito",
-    "cena", "npc", "criatura", "encontro", "acontecimento", "caminho", "laco", "relogio", "sessao", "nota", "xp",
+    "cena", "npc", "criatura", "encontro", "acontecimento", "caminho", "laco", "relogio", "sessao", "nota", "xp", "item", "loja",
     "oferenda", // não tem mais tela; fica para as cópias de segurança antigas
 ];
 
@@ -83,6 +87,8 @@ pub enum Papel<'a> {
 pub struct Feito {
     /// Só o mestre lê.
     pub avisos: Vec<String>,
+    /// Vai para a conversa, para todos: o que se comprou, vendeu ou recebeu.
+    pub noticia: Option<String>,
     /// Rolagem para a conversa: quem rolou, o que era e o resultado.
     pub rolagem: Option<(String, String, Rolagem)>,
 }
@@ -104,6 +110,20 @@ pub enum AcaoPersonagem {
     Concentracao { #[serde(default)] modo: Modo },
     Inventario { texto: String },
     Anotacoes { texto: String },
+    /// O que entra e o que sai da bolsa. `cobre` soma ou tira dinheiro, em peças de cobre.
+    Bolsa {
+        #[serde(default)]
+        por: Vec<String>,
+        #[serde(default)]
+        tirar: Vec<String>,
+        #[serde(default)]
+        cobre: i64,
+        /// Conta para a mesa toda o que o mestre entregou.
+        #[serde(default)]
+        anunciar: bool,
+    },
+    /// Leva algo da loja que está na tela. `preco` é o que a pessoa viu, em peças de cobre.
+    Comprar { loja: Id, item: Id, quantos: i64, preco: i64 },
     Ficha { ficha: Value },
     Foto { arquivo: Id },
     DescansoCurto,
@@ -481,6 +501,8 @@ impl Nucleo {
             }
             AcaoPersonagem::Inventario { texto } => self.mudar("personagem", id, |p| p["inventario"] = texto.into()),
             AcaoPersonagem::Anotacoes { texto } => self.mudar("personagem", id, |p| p["anotacoes"] = texto.into()),
+            AcaoPersonagem::Bolsa { por, tirar, cobre, anunciar } => return self.mexer_na_bolsa(quem, id, por, tirar, cobre, anunciar),
+            AcaoPersonagem::Comprar { loja, item, quantos, preco } => return self.comprar(quem, id, loja, item, quantos, preco),
             AcaoPersonagem::Ficha { mut ficha } => {
                 if !mestre && !ligado(&p, "ficha_aberta") {
                     return Err(SEM_PERMISSAO);
@@ -723,7 +745,7 @@ impl Nucleo {
         {
             avisos.push(format!("{} está a 0 PV: teste contra a morte", texto(p, "nome")));
         }
-        Ok(Feito { avisos, rolagem: None })
+        Ok(Feito { avisos, ..Default::default() })
     }
 
     /// Ações do mestre no combate. `agora` entra no diário quando a luta acaba.
@@ -1090,6 +1112,7 @@ impl Nucleo {
             ("grupo", self.todos("personagem").filter(|(_, p)| !texto(p, "dono").is_empty()).map(|(id, p)| self.visao_companheiro(id, p)).collect()),
             ("meus", self.todos("personagem").filter(|(_, p)| texto(p, "dono") == nome).map(|(id, p)| self.visao_ficha(id, p, combate.as_ref())).collect()),
             ("biblioteca", self.visao_biblioteca(nome)),
+            ("itens", self.visao_itens(nome)),
             ("historia", self.visao_historia()),
             ("som", self.visao_som()),
         ])
@@ -1110,6 +1133,7 @@ impl Nucleo {
         match texto(p, "modo") {
             "imagem" => v["arquivo"] = self.arte(id_em(p, "imagem")),
             "texto" => v["texto"] = p["texto"].clone(),
+            "loja" => v["loja"] = self.visao_loja(),
             _ => {}
         }
         v
@@ -1131,7 +1155,7 @@ impl Nucleo {
         let mut v = json!({ "id": id, "mini": self.rosto(p), "arte": self.arte(id_em(p, "retrato")), "nivel": self.nivel(p), "xp": self.xp(p) });
         for campo in [
             "nome", "epiteto", "ganho", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
-            "inventario", "anotacoes", "sucessos", "falhas", "ficha_aberta",
+            "inventario", "dinheiro", "achado", "anotacoes", "sucessos", "falhas", "ficha_aberta",
         ] {
             v[campo] = p[campo].clone();
         }

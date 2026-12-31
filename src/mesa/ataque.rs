@@ -21,6 +21,8 @@ pub struct Ataque {
     pub modo: Modo,
     /// Número na luta e quanto do efeito a pessoa leva: 0,5 se resistiu, 2 se é vulnerável.
     pub alvos: Vec<(Id, f64)>,
+    /// Cura fora da luta: o personagem que recebe.
+    pub recebe: Option<Id>,
 }
 
 #[derive(Default, Debug)]
@@ -75,7 +77,19 @@ impl Nucleo {
 
     pub fn atacar(&mut self, quem: Papel, ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
         if ataque.alvos.is_empty() {
-            return self.golpe_solto(quem, ataque, dado);
+            let Some(id) = ataque.recebe.filter(|_| ataque.cura) else { return self.golpe_solto(quem, ataque, dado) };
+            // O jogador só alcança quem ele vê no grupo.
+            let alvo = self.doc("personagem", id).filter(|p| quem == Papel::Mestre || !texto(p, "dono").is_empty()).ok_or(INEXISTENTE)?;
+            let alvo = texto(alvo, "nome").to_string();
+            let nome = nome_do_golpe(&ataque.nome);
+            let mut golpe = self.golpe_solto(quem, Ataque { bonus: None, ..ataque }, dado)?;
+            if let Some((rotulo, r)) = golpe.rolagens.last_mut() {
+                let n = r.total.clamp(0, 9_999);
+                *rotulo = format!("{nome}: {n} PV recuperados por {alvo}");
+                golpe.resumo = format!("{n} PV recuperados por {alvo}");
+                self.curar(id, n);
+            }
+            return Ok(golpe);
         }
         let k = self.combate().filter(|k| k.rodada > 0).ok_or("sem_combate")?;
         let publico = |p: &Participante| if p.personagem.is_some() { self.nome_de(p) } else { p.nome_publico().to_string() };

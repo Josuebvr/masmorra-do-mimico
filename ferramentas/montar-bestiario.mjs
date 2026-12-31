@@ -5,6 +5,7 @@
      node ferramentas/montar-bestiario.mjs <pasta>    usa en24.json, pt24.json e o5.json já baixados */
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { conta, frase, limpar, maiuscula } from "./termos.mjs";
 
 const BASE = "https://raw.githubusercontent.com/5e-bits/5e-srd-api/main/packages/5e-database/src/2024";
 const FONTES = { en24: `${BASE}/en/5e-SRD-Monsters.json`, pt24: `${BASE}/pt-BR/5e-SRD-Monsters.json`, o5: "https://api.open5e.com/v2/creatures/?document__key=srd-2024&limit=500&format=json" };
@@ -136,21 +137,8 @@ const TEMAS = [
 
 const TIPOS_DE_DANO = { Acid: "ácido", Bludgeoning: "contundente", Cold: "frio", Fire: "fogo", Force: "energia", Lightning: "elétrico", Necrotic: "necrótico", Piercing: "perfurante", Poison: "veneno", Psychic: "psíquico", Radiant: "radiante", Slashing: "cortante", Thunder: "trovejante" };
 const SIGLAS = { Strength: "FOR", Dexterity: "DES", Constitution: "CON", Intelligence: "INT", Wisdom: "SAB", Charisma: "CAR" };
-/** Os termos da mesa: salvaguarda, contundente, PV e metros abreviados. */
-const TROCAS = [
-  [/Testes? de Resistência de/g, "Salvaguarda de"], [/\b([Nn])o próximo teste de resistência/g, "$1a próxima salvaguarda"], [/\b([Oo])s testes de resistência/g, (_, o) => (o === "O" ? "As" : "as") + " salvaguardas"],
-  [/\b([Uu])m teste de resistência/g, "$1ma salvaguarda"], [/\b([Oo]) teste de resistência/g, (_, o) => (o === "O" ? "A" : "a") + " salvaguarda"], [/\b([DdNn])os? testes? de resistência/g, "$1a salvaguarda"], [/\bao teste de resistência/g, "à salvaguarda"],
-  [/\bseus testes de resistência/g, "suas salvaguardas"], [/\bseu teste de resistência/g, "sua salvaguarda"], [/\besse teste de resistência/g, "essa salvaguarda"], [/\beste teste de resistência/g, "esta salvaguarda"], [/\bquaisquer testes de resistência/g, "quaisquer salvaguardas"],
-  [/\btestes de resistência/gi, "salvaguardas"], [/\bteste de resistência/gi, "salvaguarda"], [/\bCD de resistência de magia/g, "CD de magia"],
-  [/dano de concussão/g, "dano contundente"], [/[Cc]oncussão/g, "contundente"], [/(\d) metros?\b/g, "$1 m"], [/(\d) quilômetros?\b/g, "$1 km"], [/\bPontos? de Vida\b/g, "PV"], [/\bImpedid([oa]s?)\b/g, "Contid$1"], [/\bO arcano\b/g, "O mago"], [/\bimparcial\b/g, "sem alinhamento"], [/ para atingir/g, ""],
-  [/Montante/g, "Espada Grande"], [/Clava de Árvore/g, "Tronco"], [/Arremesso de Lixo/g, "Arremessar Entulho"], [/Explosão Arcana/g, "Rajada Arcana"], [/\s+/g, " "],
-];
-const limpar = (t = "") => TROCAS.reduce((s, [de, para]) => s.replace(de, para), t.replace(/[−–](?= \d)/g, "-")).trim();
-const maiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 /** "Besta média", mas "Dragão médio". */
 const tamanho = (t, tipo) => (/^(besta|planta|fada|monstruosidade|aberração)/.test(tipo) ? t.replace(/Médio/g, "Média").replace(/Pequeno/g, "Pequena").replace("Miúdo", "Miúda").replace("Imenso", "Imensa") : t).toLowerCase();
-const conta = (l) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} e ${l.at(-1)}`);
-const frase = (t) => maiuscula(t.toLowerCase());
 const nomeDe = (id, bruto) => {
   if (NOMES[id]) return NOMES[id];
   const filhote = bruto.match(/^Dragão (.+) Filhote$/);

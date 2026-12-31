@@ -15,7 +15,7 @@ import { criarPersonagem } from "./criar.js";
 export const verParte = (p) => { parte = p; };
 let parte = "personagens", aberto = null, busca = "";
 const retratos = () => todos("imagem").filter((i) => i.tipo !== "Mapa");
-const campoRetrato = ["retrato", "Retrato", "livre", (v) => {
+export const campoRetrato = ["retrato", "Retrato", "livre", (v) => {
   const s = h("select", { valor: v.retrato ?? "", onchange: (e) => (v.retrato = e.target.value === "" ? null : +e.target.value) }, h("option", { value: "" }, "Sem retrato"), retratos().map((i) => h("option", { value: i.id }, i.nome)));
   return campo("Retrato", h("span", { classe: "linha" }, s, botao("Enviar imagem", async () => {
     const [f] = await escolherArquivos("image/*");
@@ -70,7 +70,7 @@ async function descansar(tipo) {
 
 function personagens(refazer) {
   const lista = todos("personagem"), p = lista.find((x) => x.id === aberto) || lista[0];
-  if (!p) return vazio("Cada jogador pode criar o seu na tela dele, em quatro passos. Você também pode criar aqui e escolher quem joga.", botao("Novo personagem", novoPersonagem, { classe: "principal" }));
+  if (!p) return vazio("Cada jogador pode criar o seu na tela dele, em cinco passos. Você também pode criar aqui e escolher quem joga.", botao("Novo personagem", novoPersonagem, { classe: "principal" }));
   const carta = p.carta || {};
   return h("div", { classe: "duas gente" },
     h("section", null,
@@ -104,5 +104,5 @@ function criaturas() {
 }
 export function abaGente(refazer) {
   return [h("nav", { classe: "subabas", role: "tablist" }, [["personagens", "Personagens"], ["npcs", "NPCs"], ["criaturas", "Criaturas"], ["nivel", "Nível e XP"]].map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(parte === k), onclick: () => { parte = k; refazer(); } }, t))),
-    h("div", { chave: "g" + parte, classe: "secoes" }, { personagens, npcs, criaturas, nivel: abaNivel }[parte](refazer))];
+    h("div", { chave: "g" + parte, classe: "secoes" }, { personagens, npcs, criaturas, nivel: abaNivel}[parte](refazer))];
 }

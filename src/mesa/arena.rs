@@ -163,7 +163,7 @@ impl Nucleo {
             p["cor"] = novo.cor.into();
         }
         self.por("personagem", id, p);
-        Ok(Feito { avisos: vec![format!("{dono} criou o personagem {nome}")], rolagem: None })
+        Ok(Feito { avisos: vec![format!("{dono} criou o personagem {nome}")], ..Default::default() })
     }
 }
 

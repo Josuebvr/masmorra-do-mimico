@@ -146,7 +146,7 @@ por minuto e seis por dia para cada endereço.
   XP em Gente, Nível e XP, pela estrela no alto da tela ou pela estrela numa mensagem do jogador, e tudo pode ser desfeito.
   "Quem derruba ganha em dobro" é uma opção da mesa e vem desligada.
 - A mesa nova mostra os primeiros passos e pode carregar uma aventura de exemplo (`web/mesa/exemplo/`), que sai inteira por Ajustes.
-- Jogador sem personagem cria o próprio em quatro passos (`js/criar.js`). O mestre pode desligar isso em Ajustes.
+- Jogador sem personagem cria o próprio em cinco passos (`js/criar.js`). O equipamento inicial de cada classe está em `js/equipamento.js`. O mestre pode desligar isso em Ajustes.
 - "Começar a luta" põe as peças no mapa, rola pelos inimigos e pelos personagens sem jogador e troca a música.
   A luta fica ao lado do mapa. No fim, a música volta e os derrotados saem do mapa.
 - O bestiário (`web/mesa/bestiario.json`) tem 329 criaturas com a ficha inteira, das regras de 2024. Ele é gerado por
@@ -154,7 +154,12 @@ por minuto e seis por dia para cada endereço.
   as campanhas reconhecem a criatura pelo nome (campo `pronta`).
 - Encontro rápido (`js/encontro-rapido.js`): sorteia inimigos de um tema até perto do XP que o grupo aguenta
   (`js/encontros.js`). Os temas e os lugares ficam no gerador do bestiário.
-- As criaturas e as classes, espécies e antecedentes (`js/classes.js`) vêm do System Reference Document 5.2.1, da
+- O catálogo de itens (`web/mesa/itens.json`) tem 453 itens e sai de `node ferramentas/montar-itens.mjs <pasta com os
+  arquivos do 5e-bits>`. Os itens que o mestre cria são documentos `item` e entram na frente do catálogo.
+- A bolsa guarda nomes de itens em `ficha.equipamento` e o dinheiro em `dinheiro`, em peças de cobre (`src/mesa/bolsa.rs`).
+- Lojas (`js/loja.js`, sorteio em `js/lojas.js`): o mestre mostra pelo palco, e `src/mesa/loja.rs` confere preço, estoque e
+  moedas. Tesouros: `js/tesouro.js` e `js/tesouros.js`. As medidas e os preços dos sorteios são nossos.
+- As criaturas, os itens e as classes, espécies e antecedentes (`js/classes.js`) vêm do System Reference Document 5.2.1, da
   Wizards of the Coast LLC, licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode). Só entra o que
   está nele: o resto dos livros oficiais não pode ser publicado. Licenças em `web/mesa/bestiario-licenca.txt`.
 - Em combate, tocar num inimigo no mapa, ou em "Atacar" numa arma, escolhe o golpe e o alvo, e o servidor já tira a vida. No turno, cada um anda até

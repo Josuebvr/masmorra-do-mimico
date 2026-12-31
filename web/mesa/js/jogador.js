@@ -14,6 +14,7 @@ import { teia } from "./teia.js";
 import { comSinal } from "./niveis.js";
 import { atacar, atacarAlvo, golpeDe, golpesDaFicha, naLutaPorId, oQueRola } from "./alvo.js";
 import { criarPersonagem } from "./criar.js";
+import { vitrine } from "./loja.js";
 import { criarMimico } from "/assets/mimico.js";
 
 let aba = "ficha", celular = "cena", escolhido = null, mimico = null;
@@ -75,6 +76,7 @@ export function telaJogador(raiz, sairDaMesa) {
     pintar(palco,
       veMapa ? [mapa.el, ferramentas, V.mapa.arquivo == null && h("p", { classe: "espera" }, "O mestre está preparando o mapa…")]
         : p.modo === "imagem" && p.arquivo != null ? h("div", { classe: "cena-imagem", chave: "i" + p.arquivo }, imagem(p.arquivo, p.titulo || "Cena"))
+        : p.modo === "loja" && p.loja ? h("div", { classe: "cena-loja", chave: "l" + p.loja.id }, vitrine(p.loja, V.meus || [], (V.meus || []).find((x) => x.id === escolhido) || (V.meus || [])[0], (id) => { escolhido = id; pintarPalco(); pintarLado(); }, pintarPalco))
         : p.modo === "texto" ? h("div", { classe: "cena-texto pergaminho", chave: "t" }, markdown(p.texto || ""))
         : h("div", { classe: "cena-vazia", chave: "v" }, mimico, h("p", null, mesa.online.has(mesa.dono) ? "O mestre ainda não mostrou nada." : "Esperando o mestre chegar.")),
       particulas.el,
@@ -93,7 +95,7 @@ export function telaJogador(raiz, sairDaMesa) {
     const meus = V.meus || [], p = meus.find((x) => x.id === escolhido) || meus[0];
     const paginas = {
       ficha: () => p ? [meus.length > 1 && h("div", { classe: "segmentos" }, meus.map((x) => h("button", { type: "button", "aria-pressed": String(x === p), onclick: () => { escolhido = x.id; pintarLado(); } }, x.nome))), ficha(p, pintarLado)]
-        : V.config?.criar_personagem && !mesa.ver ? vazio("Você ainda não tem personagem. São quatro passos, e tudo já vem sugerido.", botao("Criar meu personagem", criar, { classe: "principal" }))
+        : V.config?.criar_personagem && !mesa.ver ? vazio("Você ainda não tem personagem. São cinco passos, e tudo já vem sugerido.", botao("Criar meu personagem", criar, { classe: "principal" }))
         : vazio("Você ainda não tem personagem. O mestre cria a ficha e entrega para você."),
       grupo: () => (V.grupo || []).map((c) => h("article", { classe: "companheiro", chave: "g" + c.id }, rosto(c.mini, c.nome, c.cor),
         h("div", null, h("b", null, c.nome), h("small", null, `${c.dono || "sem jogador"} · nível ${c.nivel}`), barraVida(c.vida / 100), condicoes(c.condicoes), c.morte && marcasMorte(c.morte)))),
@@ -113,20 +115,25 @@ export function telaJogador(raiz, sairDaMesa) {
 
   const tudo = () => { pintarTopo(); pintarPalco(); pintarTurnos(); pintarVez(); pintarLado(); pintarBarra(); pintarFerramentas(); };
   const digitando = () => !!document.querySelector("dialog[open]") || (/^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName) && !!document.activeElement.value);
-  let jaEraVez = false;
-  const ganhos = new Map((V.meus || []).map((p) => [p.id, p.ganho?.quando]));
+  let jaEraVez = false, naLoja = V.palco?.modo === "loja" ? V.palco.loja?.id : null;
+  const ganhos = new Map((V.meus || []).map((p) => [p.id, p.ganho?.quando])), achados = new Map((V.meus || []).map((p) => [p.id, p.achado?.n]));
   const contarGanhos = () => (V.meus || []).forEach((p) => {
     const g = p.ganho;
     if (g && g.quando !== ganhos.get(p.id) && !mesa.ver) avisar(`${p.nome}: ${comSinal(g.n)} XP${g.motivo ? `, ${g.motivo}` : ""}`, 5000);
     ganhos.set(p.id, g?.quando);
+    if (p.achado && p.achado.n !== achados.get(p.id) && !mesa.ver) avisar(`${p.nome} recebeu ${p.achado.texto}. Está na aba Bolsa.`, 7000);
+    achados.set(p.id, p.achado?.n);
   });
   const fins = [
     ouvir("visao", (t) => {
-      if (t.has("palco") || t.has("mapa")) pintarPalco();
+      const loja = V.palco?.modo === "loja" ? V.palco.loja : null;
+      if (t.has("palco") || t.has("mapa") || (loja && (t.has("meus") || t.has("itens")))) pintarPalco();
+      if (loja && loja.id !== naLoja && !mesa.ver) { avisar(`${loja.nome}: a loja está aberta.`, 5000); if (!digitando()) { celular = "cena"; pintarBarra(); } }
+      naLoja = loja?.id;
       if (t.has("combate") || t.has("meus")) { pintarTurnos(); pintarVez(); }
       if (t.has("combate")) limitar();
       if (t.has("meus")) contarGanhos();
-      if (["meus", "grupo", "biblioteca", "historia", "config", "combate"].some((x) => t.has(x))) pintarLado();
+      if (["meus", "grupo", "biblioteca", "historia", "config", "combate", "itens"].some((x) => t.has(x))) pintarLado();
       const vez = !!V.combate?.minha_vez;
       if (vez && !jaEraVez && !mesa.ver) { avisar("É a sua vez!", 5000); navigator.vibrate?.(200); if (!digitando()) { celular = "cena"; pintarBarra(); mapa.desenhar(); } }
       jaEraVez = vez;

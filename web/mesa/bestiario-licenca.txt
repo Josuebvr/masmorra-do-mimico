@@ -1,4 +1,5 @@
-bestiario.json reúne criaturas de duas fontes abertas. Montado por ferramentas/montar-bestiario.mjs.
+bestiario.json e itens.json reúnem criaturas e itens de duas fontes abertas. Montados por ferramentas/montar-bestiario.mjs
+e ferramentas/montar-itens.mjs.
 
 1. System Reference Document 5.2.1
 

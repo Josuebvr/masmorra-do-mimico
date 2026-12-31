@@ -657,7 +657,7 @@ impl Mesa {
                 if !golpe.resumo.is_empty() {
                     ws.send_with_str(json!({ "tipo": "aviso", "texto": golpe.resumo }).to_string())?;
                 }
-                Ok(nucleo::Feito { avisos: golpe.avisos, rolagem: None })
+                Ok(nucleo::Feito { avisos: golpe.avisos, ..Default::default() })
             }
             Pedido::CriarPersonagem(novo) => {
                 if eu.mestre {
@@ -722,6 +722,9 @@ impl Mesa {
         };
         for aviso in &feito.avisos {
             self.anunciar(&json!({ "tipo": "aviso", "texto": aviso }), |a| a.tela().is_none());
+        }
+        if let Some(texto) = feito.noticia {
+            self.publicar("noticia", &eu.nome, None, None, &texto, None)?;
         }
         if let Some((nome, rotulo, r)) = feito.rolagem {
             self.publicar_rolagem(eu, Some(nome), &rotulo, r, false)?;

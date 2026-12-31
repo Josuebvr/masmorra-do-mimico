@@ -477,6 +477,20 @@ fn golpe_sem_alvo_rola_ataque_e_dano_juntos() {
 }
 
 #[test]
+fn cura_fora_da_luta_vale_na_hora() {
+    let mut n = mesa();
+    n.mudar("personagem", 2, |p| p["ferimento"] = 9.into());
+    let pocao = |personagem, cura| Ataque { personagem: Some(personagem), nome: "Poção de cura".into(), efeito: "2d4+2".into(), cura, recebe: Some(2), ..Default::default() };
+    let g = n.atacar(Papel::Jogador("ana"), pocao(1, true), &mut |_| 1).unwrap();
+    assert!(g.rolagens[0].0.contains("4 PV recuperados"), "{g:?}");
+    assert_eq!(n.doc("personagem", 2).unwrap()["ferimento"], 5);
+    // Sem dizer que é cura, ninguém ganha vida; e só o dono do personagem faz o gesto.
+    n.atacar(Papel::Jogador("ana"), pocao(1, false), &mut |_| 1).unwrap();
+    assert!(n.atacar(Papel::Jogador("caio"), pocao(1, true), &mut |_| 1).is_err());
+    assert_eq!(n.doc("personagem", 2).unwrap()["ferimento"], 5);
+}
+
+#[test]
 fn peca_diz_quem_e_na_luta() {
     let mut n = lutando();
     n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "x": 0.15, "y": 0.15, "casas": 1, "revelada": true }))).unwrap();
@@ -537,4 +551,82 @@ fn peca_grande_conta_casas_inteiras() {
         let (a, b) = ([i as f64 / 30.0, 0.5], [(i + 1) as f64 / 30.0, 0.5]);
         assert_eq!(g.metros(a, b, 1.0), 1.5, "casa {i}");
     }
+}
+
+#[test]
+fn bolsa_guarda_dinheiro_e_itens() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    let bolsa = |por: &[&str], tirar: &[&str], cobre| {
+        let nomes = |l: &[&str]| l.iter().map(|t| t.to_string()).collect();
+        AcaoPersonagem::Bolsa { por: nomes(por), tirar: nomes(tirar), cobre, anunciar: true }
+    };
+    n.mudar("personagem", 1, |p| {
+        p["ficha"]["equipamento"] = json!(["4 machadinhas", "Corda", "15 PO", "2 PO, 5 PP"]);
+        p["ficha_aberta"] = true.into();
+    });
+    // O dinheiro escrito no equipamento vira número, e a quantidade muda no mesmo lugar.
+    let f = n.agir(ana, 1, bolsa(&["3 machadinhas"], &["4 machadinhas"], -50), &mut seis).unwrap();
+    assert!(f.noticia.is_none() && p(&n, 1)["achado"].is_null());
+    assert_eq!((p(&n, 1)["ficha"]["equipamento"].clone(), p(&n, 1)["dinheiro"].clone()), (json!(["3 machadinhas", "Corda"]), json!(1_700)));
+    // Sem dinheiro ou sem o item, nada muda.
+    assert_eq!(n.agir(ana, 1, bolsa(&["Rubi"], &[], -1_701), &mut seis).unwrap_err(), "sem_dinheiro");
+    assert_eq!(n.agir(ana, 1, bolsa(&[], &["Rubi"], 500), &mut seis).unwrap_err(), "sem_recurso");
+    assert_eq!(n.agir(ana, 1, bolsa(&[], &[], 0), &mut seis).unwrap_err(), "pedido_invalido");
+    assert_eq!(n.agir(Papel::Jogador("caio"), 1, bolsa(&["Rubi"], &[], 0), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(p(&n, 1)["dinheiro"], 1_700);
+    // O que o mestre entrega chega só ao dono, e a mesa fica sabendo.
+    let f = n.agir(Papel::Mestre, 1, bolsa(&["Espada longa +1"], &[], 3_521), &mut seis).unwrap();
+    assert_eq!(f.noticia.unwrap(), "Bruna recebeu 35 PO, 2 PP, 1 PC, Espada longa +1");
+    let v = n.visao("ana")["meus"][0].clone();
+    assert_eq!((v["dinheiro"].clone(), v["achado"]["n"].clone(), v["ficha"]["equipamento"][2].clone()), (json!(5_221), json!(1), json!("Espada longa +1")));
+    assert!(!json!(n.visao("caio")).to_string().contains("Espada longa +1"));
+    assert_eq!(n.agir(ana, 1, bolsa(&["Pedra"; 200], &[], 0), &mut seis).unwrap_err(), "bolsa_cheia");
+    // Com a ficha fechada, dá para gastar e usar, mas não para se dar coisas.
+    n.mudar("personagem", 1, |p| p["ficha_aberta"] = false.into());
+    assert_eq!(n.agir(ana, 1, bolsa(&[], &[], 100), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.agir(ana, 1, bolsa(&["Rubi"], &[], 0), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    n.agir(ana, 1, bolsa(&["2 machadinhas"], &["3 machadinhas"], -21), &mut seis).unwrap();
+    assert_eq!(p(&n, 1)["dinheiro"], 5_200);
+}
+
+#[test]
+fn loja_vende_so_o_que_tem_a_quem_pode_pagar() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    let compra = |item, quantos, preco| AcaoPersonagem::Comprar { loja: 90, item, quantos, preco };
+    n.gravar("item", 80, mapa_de(json!({ "nome": "Lâmina do Rio", "raridade": "raro", "texto": "Corta névoa." }))).unwrap();
+    n.gravar("item", 81, mapa_de(json!({ "nome": "Coroa Rachada", "texto": "segredo" }))).unwrap();
+    n.gravar("loja", 90, mapa_de(json!({ "nome": "Tenda da Nira", "notas": "é espiã", "itens": [
+        { "k": 1, "id": "potion-of-healing", "nome": "Poção de cura", "plural": "poções de cura", "preco": 5_000, "qtd": 3 },
+        { "k": 2, "id": "arrows", "nome": "Flecha", "plural": "flechas", "lote": 20, "preco": 100, "qtd": null },
+        { "k": 3, "id": "meu-80", "nome": "Lâmina do Rio", "preco": 400_000, "qtd": 1, "valor": 9 },
+    ] }))).unwrap();
+    n.mudar("personagem", 1, |p| (p["ficha"]["equipamento"], p["dinheiro"]) = (json!(["Poção de cura", "7 flechas"]), 15_300.into()));
+    // Fora da tela, ninguém vê nem compra.
+    assert_eq!(n.agir(ana, 1, compra(1, 1, 5_000), &mut seis).unwrap_err(), "loja_fechada");
+    assert!(!json!(n.visao("ana")).to_string().contains("Lâmina do Rio"));
+    n.gravar("palco", 0, mapa_de(json!({ "modo": "loja", "loja": 90 }))).unwrap();
+    let v = n.visao("ana");
+    assert_eq!((v["palco"]["loja"]["nome"].clone(), v["palco"]["loja"]["itens"][0]["qtd"].clone(), v["itens"][0]["nome"].clone()), (json!("Tenda da Nira"), json!(3), json!("Lâmina do Rio")));
+    let tudo = json!(v).to_string();
+    assert!(!tudo.contains("espiã") && !tudo.contains("Coroa Rachada") && !tudo.contains("valor"));
+    // Preço velho, estoque, moedas e dono errado: nada muda.
+    for (quem, item, quantos, preco, erro) in [(ana, 1, 1, 10, "preco_mudou"), (ana, 1, 4, 5_000, "sem_estoque"), (ana, 1, 0, 5_000, "pedido_invalido"), (ana, 3, 1, 400_000, "sem_dinheiro"), (Papel::Jogador("caio"), 1, 1, 5_000, SEM_PERMISSAO)] {
+        assert_eq!(n.agir(quem, 1, compra(item, quantos, preco), &mut seis).unwrap_err(), erro);
+    }
+    assert_eq!((p(&n, 1)["dinheiro"].clone(), n.doc("loja", 90).unwrap()["itens"][0]["qtd"].clone()), (json!(15_300), json!(3)));
+    let f = n.agir(ana, 1, compra(1, 3, 5_000), &mut seis).unwrap();
+    assert_eq!(f.noticia.unwrap(), "Bruna comprou 3 poções de cura por 150 PO em Tenda da Nira");
+    n.agir(ana, 1, compra(2, 2, 100), &mut seis).unwrap();
+    assert_eq!((p(&n, 1)["dinheiro"].clone(), p(&n, 1)["ficha"]["equipamento"].clone()), (json!(100), json!(["4 poções de cura", "47 flechas"])));
+    assert_eq!(n.agir(ana, 1, compra(1, 1, 5_000), &mut seis).unwrap_err(), "sem_estoque");
+    // Vender ao mercador avisa a mesa. Quem leva o item do mestre continua podendo ler o que ele faz.
+    let venda = AcaoPersonagem::Bolsa { por: vec!["3 poções de cura".into()], tirar: vec!["4 poções de cura".into()], cobre: 2_500, anunciar: false };
+    assert_eq!(n.agir(ana, 1, venda, &mut seis).unwrap().noticia.unwrap(), "Bruna vendeu 1 de 4 poções de cura por 25 PO em Tenda da Nira");
+    n.mudar("personagem", 1, |p| p["dinheiro"] = 400_000.into());
+    n.agir(ana, 1, compra(3, 1, 400_000), &mut seis).unwrap();
+    n.gravar("palco", 0, mapa_de(json!({ "modo": "nada" }))).unwrap();
+    assert_eq!(n.visao("ana")["itens"][0]["texto"], "Corta névoa.");
+    assert_eq!(n.visao("caio")["itens"], json!([]));
 }

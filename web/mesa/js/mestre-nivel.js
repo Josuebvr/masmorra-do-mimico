@@ -19,7 +19,7 @@ function dar(partes, motivo, origem = null) {
   avisar(`${lerPartes(partes)}${motivo ? `. ${motivo}` : ""}`);
   return true;
 }
-const escolherGente = (fora, repintar, gente = todos("personagem")) =>
+export const escolherGente = (fora, repintar, gente = todos("personagem")) =>
   h("div", { classe: "gente-xp", role: "group", "aria-label": "Quem ganha" }, gente.map((p) => h("button", { type: "button", chave: "q" + p.id, "aria-pressed": String(!fora.has(p.id)), onclick: () => { fora[fora.has(p.id) ? "delete" : "add"](p.id); repintar(); } }, rosto(rostoDe(p), p.nome, p.cor), h("span", null, p.nome))),
     gente.length > 1 && botao(gente.some((p) => fora.has(p.id)) ? "Todos" : "Ninguém", () => { const todosDentro = gente.every((p) => !fora.has(p.id)); gente.forEach((p) => fora[todosDentro ? "add" : "delete"](p.id)); repintar(); }, { classe: "pequeno" }));
 
@@ -98,7 +98,7 @@ export function fecharCombate(k) {
     return { nome: p.ficha.nome, xp: p.ficha.xp || 0, n: 1, conta: caiu, por: p.derrubado_por ?? null, nota: caiu ? "" : saiu.has(p.id) ? "saiu da luta" : "ainda de pé" };
   });
   const st = { itens, fora: new Set(todos("personagem").filter((p) => !presentes.has(p.id)).map((p) => p.id)), ajudantes: k.participantes.filter((p) => p.personagem == null && p.ficha.lado === "Aliado").length };
-  let limpar = true;
+  let limpar = true, tesouro = false;
   const caidos = itens.filter((x) => x.conta).length;
   return dialogo("Encerrar a luta", (fechar) => {
     const caixa = h("div", { classe: "secoes" });
@@ -107,9 +107,10 @@ export function fecharCombate(k) {
       pintar(caixa,
         itens.length > 0 && presentes.size > 0 && k.rodada > 0 && [h("p", null, "Marque quem foi vencido. Afugentar, capturar ou enganar também vale XP."), painelDivisao(st, repintar)],
         caidos > 0 && chave("Tirar do mapa as peças dos derrotados", limpar, (v) => { limpar = v; }),
+        presentes.size > 0 && chave("Sortear um tesouro em seguida", tesouro, (v) => { tesouro = v; }),
         h("p", { classe: "dica" }, "A música de antes volta, e o resumo vai para o diário."),
-        h("div", { classe: "dialogo-botoes" }, botao("Voltar", () => fechar()), botao(ganha ? "Encerrar sem XP" : "Encerrar", () => fechar({ limpar }), { classe: ganha ? "" : "principal" }),
-          ganha && botao("Encerrar e dar o XP", () => fechar({ limpar, xp: { partes, motivo: `Combate: ${k.nome}`, nota: itens.filter((x) => x.conta).map((x) => x.nome).join(", ") } }), { classe: "principal" })));
+        h("div", { classe: "dialogo-botoes" }, botao("Voltar", () => fechar()), botao(ganha ? "Encerrar sem XP" : "Encerrar", () => fechar({ limpar, tesouro }), { classe: ganha ? "" : "principal" }),
+          ganha && botao("Encerrar e dar o XP", () => fechar({ limpar, tesouro, xp: { partes, motivo: `Combate: ${k.nome}`, nota: itens.filter((x) => x.conta).map((x) => x.nome).join(", ") } }), { classe: "principal" })));
     };
     repintar();
     return caixa;

@@ -21,6 +21,8 @@ function vozes() {
 }
 
 function mensagem(m, anterior) {
+  // Compra, venda e tesouro: uma linha só, sem cara de fala.
+  if (m.especie === "noticia") return h("p", { chave: "m" + m.id, classe: "msg noticia", title: hora(m.criada) }, m.texto);
   const d = m.dados ? JSON.parse(m.dados) : null;
   const minha = m.autor === mesa.eu, nome = m.como || m.autor;
   const segue = anterior && anterior.especie === "fala" && m.especie === "fala" && anterior.autor === m.autor && anterior.como === m.como && anterior.para === m.para && m.criada - anterior.criada < 240000;

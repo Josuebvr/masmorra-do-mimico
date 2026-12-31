@@ -7,6 +7,7 @@ import { rolar } from "./conversa.js";
 import { atacar, bonusDe, linhaDeAtaque, dadosDaMagia, temLuta } from "./alvo.js";
 import { linhasDe } from "./form.js";
 import { progresso } from "./niveis.js";
+import { bolsa } from "./itens.js";
 
 let modo = "normal";
 const abas = new Map(); // personagem -> aba aberta
@@ -49,7 +50,7 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   const d20 = (rotulo, bonus) => { if (!pode) return; rolar(rotulo, `1d20${bonus >= 0 ? "+" : ""}${bonus}`, { modo, personagem: p.id }); modo = "normal"; repintar(); };
   const teste = (rotulo, bonus, classe, treinado) => h("button", { type: "button", classe, "data-treinado": treinado, title: `Rolar ${rotulo}`, onclick: () => d20(rotulo, bonus) }, h("span", null, rotulo), h("b", null, sinal(bonus)));
   /** Na luta, escolhe o alvo e já tira a vida. Fora dela, rola o ataque e o dano. */
-  const golpear = async (g) => { await atacar({ personagem: p.id, modo, ...g }); if (modo !== "normal") { modo = "normal"; repintar(); } };
+  const golpear = async (g) => { const foi = await atacar({ personagem: p.id, modo, ...g }); if (modo !== "normal") { modo = "normal"; repintar(); } return foi; };
   const pv = pvDe(p), max = pvMax(p), cond = p.condicoes || [];
   const aba = abas.get(p.id) || "acoes";
   const trocar = (a) => { abas.set(p.id, a); repintar(); };
@@ -133,8 +134,8 @@ export function ficha(p, repintar, { mestre = false } = {}) {
       !(f.caracteristicas || []).length && !art && h("p", { classe: "dica" }, "Nada por aqui ainda."),
     ]],
     bolsa: ["Bolsa", () => [
-      (f.equipamento || []).length > 0 && [h("h3", null, "Equipamento"), h("ul", { classe: "simples" }, f.equipamento.map((x) => h("li", null, x)))],
-      texto(p, "inventario", "Inventário", "O que foi achado, comprado e perdido"),
+      bolsa(p, { editar: mestre || p.ficha_aberta, golpear }),
+      texto(p, "inventario", "Outras coisas", "Pistas, dívidas, o que ficou guardado na taverna…"),
       texto(p, "anotacoes", "Anotações", mestre ? "Notas do jogador" : "Só você e o mestre leem"),
     ]],
     passado: ["História", () => (f.cena || []).length || p.arte ? [p.arte != null && imagem(p.arte, p.nome, "arte"), h("h3", null, (f.cena || [])[0]), (f.cena || []).slice(1).map((t) => h("p", null, t))] : h("p", { classe: "dica" }, "A ficha ainda não conta a história deste personagem.")],

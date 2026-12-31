@@ -115,7 +115,7 @@ impl Nucleo {
             return Err("sem_recurso");
         }
         let (novo, xp) = (nivel + 1, self.xp(&p).max(LIMIARES[nivel]));
-        let mut feito = Feito { avisos: vec![format!("{nome} subiu para o nível {novo}")], rolagem: None };
+        let mut feito = Feito { avisos: vec![format!("{nome} subiu para o nível {novo}")], ..Default::default() };
         // Com dados de vida de duas classes não dá para saber qual entra: os PV ficam para a ficha.
         let dv = texto(&p["ficha"], "dv").split_once('d').and_then(|(q, l)| Some((q.trim().parse::<u32>().ok()?, l.trim().parse::<u32>().ok()?)));
         let mut ganho = 0;
