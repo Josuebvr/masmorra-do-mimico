@@ -673,3 +673,37 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .preco-loja small { display: block; color: var(--texto-2); }
 @media (max-width: 600px) { .estoque li.linha { flex-wrap: wrap; } .estoque li .nome-item { flex-basis: 80%; } }
 .msg.noticia { margin: .6rem 0 0; padding: .3rem .7rem; color: var(--texto-2); font-size: .88rem; text-align: center; }
+
+/* Escolhas da classe e da espécie, ao criar personagem */
+.com-cor { display: inline-flex; align-items: center; gap: .45rem; }
+.com-cor i { width: .85rem; height: .85rem; border-radius: 50%; border: 1px solid #ffffff40; }
+.escolhas button:disabled { opacity: .45; }
+.da { display: grid; gap: .15rem; margin: .5rem 0 0; }
+.da dt { font-weight: 600; }
+.da dd { margin: 0 0 .5rem; color: var(--texto-2); line-height: 1.45; }
+
+/* A página da cena */
+.aba-cenas { container-type: inline-size; }
+.duas.leitura.cenas { grid-template-columns: minmax(130px, 210px) minmax(0, 1fr); }
+@container (max-width: 560px) { .duas.leitura.cenas { grid-template-columns: minmax(0, 1fr); } }
+.nome-da-cena { width: 100%; padding: .2rem .4rem; margin-left: -.4rem; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ouro-claro); font: 700 1.45rem var(--titulo); }
+.nome-da-cena:hover, .nome-da-cena:focus { border-color: var(--linha); background: var(--fundo-3); }
+.folha { display: grid; gap: .5rem; padding: .8rem .9rem; border-radius: 10px; background: var(--fundo-3); }
+.folha h3 { margin: 0; }
+.folha > .linha { gap: .4rem; }
+.folha > .linha > h3 { flex: 1 1 8rem; }
+.folha-ler { border-left: 3px solid var(--ouro); }
+.folha textarea { width: 100%; field-sizing: content; min-height: 5.5rem; max-height: 70vh; font-size: 1rem; line-height: 1.6; }
+.folha .pergaminho { cursor: text; }
+.na-cena li { padding: .5rem .6rem; border-radius: 10px; background: var(--fundo-3); }
+.na-cena li > span.cresce, .escolhas.com-foto span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.na-cena li small, .escolhas.com-foto small { color: var(--texto-2); }
+.na-cena li > svg { flex: none; color: var(--ouro-claro); }
+.escolhas.com-foto button { display: flex; align-items: center; gap: .6rem; }
+.escolhas.com-foto img { width: 52px; height: 52px; flex: none; border-radius: 8px; object-fit: cover; }
+.escolhas.com-foto b { display: block; }
+.guia.curta { display: flex; padding: .7rem 1rem; }
+.guia.curta > div { display: grid; }
+.guia.curta .passo { flex: none; background: var(--ouro); color: #1a1029; }
+@container (max-width: 560px) { .na-cena li { flex-wrap: wrap; } .na-cena li > span.cresce { flex: 1 1 65%; } }
+@media (max-width: 600px) { .na-cena li { flex-wrap: wrap; } .na-cena li > span.cresce { flex: 1 1 65%; } }

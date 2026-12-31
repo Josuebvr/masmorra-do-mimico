@@ -6,7 +6,7 @@ import { avisar, normal } from "./base.js";
 import { doc, mesa, todos } from "./conexao.js";
 import { indice } from "./equipamento.js";
 
-export const CREDITO = "Criaturas, itens, classes e magias prontas usam material do System Reference Document 5.2.1, da Wizards of the Coast LLC, disponível em dndbeyond.com/srd sob a licença Creative Commons Atribuição 4.0 (CC BY 4.0), com adaptações nossas. A tradução das criaturas e dos itens parte do projeto 5e-bits (licença MIT).";
+export const CREDITO = "Criaturas, itens, classes e magias prontas usam material do System Reference Document 5.2.1 e do 5.1, da Wizards of the Coast LLC, disponíveis em dndbeyond.com/srd sob a licença Creative Commons Atribuição 4.0 (CC BY 4.0), com adaptações nossas. A tradução das criaturas e dos itens parte do projeto 5e-bits (licença MIT).";
 
 /** Baixa uma vez só. Se a internet falhou, a próxima chamada tenta de novo. */
 const guardar = (arquivo, nome, preparar) => {

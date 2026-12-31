@@ -95,7 +95,7 @@ export function telaJogador(raiz, sairDaMesa) {
     const meus = V.meus || [], p = meus.find((x) => x.id === escolhido) || meus[0];
     const paginas = {
       ficha: () => p ? [meus.length > 1 && h("div", { classe: "segmentos" }, meus.map((x) => h("button", { type: "button", "aria-pressed": String(x === p), onclick: () => { escolhido = x.id; pintarLado(); } }, x.nome))), ficha(p, pintarLado)]
-        : V.config?.criar_personagem && !mesa.ver ? vazio("Você ainda não tem personagem. São cinco passos, e tudo já vem sugerido.", botao("Criar meu personagem", criar, { classe: "principal" }))
+        : V.config?.criar_personagem && !mesa.ver ? vazio("Você ainda não tem personagem. São seis passos, e tudo já vem sugerido.", botao("Criar meu personagem", criar, { classe: "principal" }))
         : vazio("Você ainda não tem personagem. O mestre cria a ficha e entrega para você."),
       grupo: () => (V.grupo || []).map((c) => h("article", { classe: "companheiro", chave: "g" + c.id }, rosto(c.mini, c.nome, c.cor),
         h("div", null, h("b", null, c.nome), h("small", null, `${c.dono || "sem jogador"} · nível ${c.nivel}`), barraVida(c.vida / 100), condicoes(c.condicoes), c.morte && marcasMorte(c.morte)))),

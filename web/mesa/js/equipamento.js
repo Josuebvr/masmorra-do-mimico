@@ -68,9 +68,9 @@ export const TREINO = {
   Bárbaro: [["leve", "média", "escudo"], () => true], Bardo: [["leve"]], Bruxo: [["leve"]], Clérigo: [["leve", "média", "escudo"]], Druida: [["leve", "escudo"]], Feiticeiro: [[]], Guerreiro: [TUDO, () => true],
   Ladino: [["leve"], (a) => a.acuidade || a.leve], Mago: [[]], Monge: [[], (a) => a.leve && !a.tiro], Paladino: [TUDO, () => true], Patrulheiro: [["leve", "média", "escudo"], () => true],
 };
-/** Classe que a mesa não conhece: ninguém é barrado. */
-export const usaArma = (classe, arma) => arma.categoria === "simples" || !TREINO[classe] || !!TREINO[classe][1]?.(arma);
-export const usaArmadura = (classe, armadura) => !TREINO[classe] || TREINO[classe][0].includes(armadura.tipo);
+/** Classe que a mesa não conhece: ninguém é barrado. `treino` é o que uma escolha acrescentou, como a Ordem Divina. */
+export const usaArma = (classe, arma, treino) => arma.categoria === "simples" || !!treino?.includes("marcial") || !TREINO[classe] || !!TREINO[classe][1]?.(arma);
+export const usaArmadura = (classe, armadura, treino) => !TREINO[classe] || !!treino?.includes(armadura.tipo) || TREINO[classe][0].includes(armadura.tipo);
 
 /* ---------- Contas ---------- */
 
@@ -80,20 +80,20 @@ export function notaDaArma(a) {
   const partes = [a.arremesso && `arremesso, ${a.arremesso} m`, a.tiro && `${a.tiro} m`, a.alcance && "alcance 3 m", a.duas && "duas mãos", a.versatil && `com duas mãos, ${a.versatil}`, a.recarga && "um tiro por ação"].filter(Boolean).join(", ");
   return partes && partes[0].toUpperCase() + partes.slice(1);
 }
-/** A linha de ataque da ficha: [nome, "+5", "1d8+3 cortante", nota]. `x` são os modificadores; `monge`, o dado de Artes Marciais. */
-export function ataqueDe(a, { x, prof, treinado = true, magico = 0, monge = null, nome = a.nome }) {
+/** A linha de ataque da ficha: [nome, "+5", "1d8+3 cortante", nota]. `x` são os modificadores; `monge`, o dado de Artes Marciais; `regras`, o que as escolhas mudam (escolhas.js). */
+export function ataqueDe(a, { x, prof, treinado = true, magico = 0, monge = null, regras, nome = a.nome }) {
   const deMonge = monge && !a.tiro && (a.categoria === "simples" || a.leve);
   const m = a.acuidade || deMonge ? Math.max(x.FOR, x.DES) : a.tiro ? x.DES : x.FOR;
   const dado = deMonge && +monge.split("d")[1] > +a.dado.split("d")[1] ? monge : a.dado;
   // O dado da zarabatana é um número: soma direto.
   const dano = /d/.test(dado) ? dado + (m + magico ? comSinal(m + magico) : "") : String(Math.max(0, +dado + m + magico));
-  return [nome, comSinal(m + magico + (treinado ? prof : 0)), `${dano} ${a.tipo}`, notaDaArma(a)];
+  return [nome, comSinal(m + magico + (treinado ? prof : 0) + (regras?.arquearia && a.tiro ? 2 : 0)), `${dano} ${a.tipo}`, notaDaArma(a)];
 }
 /** A CA vestindo uma armadura, ou sem nenhuma: { ca, nota }. A armadura é { id, magico }; o escudo, { magico }. */
-export function caCom({ classe, x, armadura = null, escudo = null }) {
+export function caCom({ classe, x, armadura = null, escudo = null, regras }) {
   const com = (m) => (m ? ` +${m}` : ""), a = armadura && ARMADURAS[armadura.id];
-  const corpo = a ? a.base + (armadura.magico || 0) + (a.tipo === "leve" ? x.DES : a.tipo === "média" ? Math.min(2, x.DES) : 0)
-    : 10 + x.DES + (classe === "Bárbaro" ? x.CON : classe === "Monge" && !escudo ? x.SAB : 0);
+  const corpo = a ? a.base + (armadura.magico || 0) + (a.tipo === "leve" ? x.DES : a.tipo === "média" ? Math.min(2, x.DES) : 0) + (regras?.defesa ? 1 : 0)
+    : 10 + x.DES + (regras?.ca ? x[regras.ca] : classe === "Bárbaro" ? x.CON : classe === "Monge" && !escudo ? x.SAB : 0);
   return { ca: corpo + (escudo ? 2 + (escudo.magico || 0) : 0), nota: (a ? a.nome + com(armadura.magico) : "Sem armadura") + (escudo ? ` e escudo${com(escudo.magico)}` : "") };
 }
 
@@ -130,9 +130,9 @@ export const trocoDoKit = (classe, k) => (k.po != null ? k.po * PO : OURO[classe
 const FOCOS = { Bardo: "lute flute drum", Bruxo: "orb crystal wand component-pouch book", Clérigo: "amulet holy-water", Druida: "sprig-of-mistletoe herbalism-kit", Feiticeiro: "crystal orb wand component-pouch", Ladino: "thieves-tools disguise-kit", Mago: "spellbook crystal orb wand component-pouch", Monge: "flute", Paladino: "amulet holy-water", Patrulheiro: "sprig-of-mistletoe hunting-trap" };
 const PARA_TODOS = "explorers-pack dungeoneer-pack burglars-pack priests-pack scholars-pack entertainers-pack potion-of-healing healers-kit arrows bolts bullets-sling quiver rope grappling-hook crowbar torch lantern-hooded oil caltrops ball-bearings net manacles climbers-kit alchemists-fire acid antitoxin bedroll tent mirror";
 /** { Armas, Armaduras, "Para um bardo", Geral }: só o que a classe sabe usar e o ouro dela paga. */
-export function lojaDe(classe) {
+export function lojaDe(classe, treino) {
   const paga = (i) => i.preco <= OURO[classe] * PO, foco = (FOCOS[classe] || "").split(" ").filter(Boolean);
-  return [["Armas", Object.values(ARMAS).filter((a) => usaArma(classe, a) && paga(a))], ["Armaduras", Object.values(ARMADURAS).filter((a) => TREINO[classe][0].includes(a.tipo) && paga(a))],
+  return [["Armas", Object.values(ARMAS).filter((a) => usaArma(classe, a, treino) && paga(a))], ["Armaduras", Object.values(ARMADURAS).filter((a) => usaArmadura(classe, a, treino) && paga(a))],
     [`Coisas de ${classe.toLowerCase()}`, foco.map(coisa).filter(paga)], ["Aventura", PARA_TODOS.split(" ").filter((id) => !foco.includes(id)).map(coisa).filter(paga)]].filter(([, l]) => l.length);
 }
 
@@ -141,16 +141,16 @@ const media = (t) => { const [, n, d, m] = t.match(/^(\d+)(?:d(\d+))?([+-]\d+)?/
 /** Para pôr na frente o golpe que rende mais: acerto e dano juntos. */
 export const forcaDoGolpe = ([, b, d]) => media(d) + parseInt(b, 10);
 /** Tudo que a escolha de equipamento muda na ficha. `equipo` é { kit: 0 } ou { itens: { id: quantos } }. */
-export function equipar({ classe, antecedente, equipo = { kit: 0 }, x, prof, monge = null }) {
+export function equipar({ classe, antecedente, equipo = { kit: 0 }, x, prof, monge = null, regras }) {
   const k = KITS[classe][equipo.kit ?? 0], daClasse = equipo.itens ? Object.entries(equipo.itens).filter(([, n]) => n > 0) : k.itens, deAntes = DO_ANTECEDENTE[antecedente];
   const quantos = new Map();
   for (const [id, n] of [...daClasse, ...deAntes.itens]) quantos.set(id, (quantos.get(id) || 0) + n);
   const cobre = (equipo.itens ? OURO[classe] * PO - precoDe(daClasse) : trocoDoKit(classe, k)) + deAntes.po * PO;
-  const ids = [...quantos.keys()], pode = (id) => usaArmadura(classe, ARMADURAS[id]);
+  const ids = [...quantos.keys()], pode = (id) => usaArmadura(classe, ARMADURAS[id], regras?.treino);
   // Veste o que der a melhor CA, que pode ser não vestir nada.
   const escudo = quantos.has("shield") && pode("shield") ? {} : null, vestir = [null, ...ids.filter((id) => ARMADURAS[id] && id !== "shield" && pode(id)).map((id) => ({ id }))];
-  const ca = vestir.map((armadura) => caCom({ classe, x, armadura, escudo })).reduce((s, o) => (o.ca >= s.ca ? o : s));
-  const armas = ids.filter((id) => ARMAS[id]).map((id) => ataqueDe(ARMAS[id], { x, prof, treinado: usaArma(classe, ARMAS[id]), monge }));
+  const ca = vestir.map((armadura) => caCom({ classe, x, armadura, escudo, regras })).reduce((s, o) => (o.ca >= s.ca ? o : s));
+  const armas = ids.filter((id) => ARMAS[id]).map((id) => ataqueDe(ARMAS[id], { x, prof, treinado: usaArma(classe, ARMAS[id], regras?.treino), monge, regras }));
   return { ca: ca.ca, caNota: ca.nota, ataques: armas.sort((a, b) => forcaDoGolpe(b) - forcaDoGolpe(a)), equipamento: [...[...quantos].map(([id, n]) => comQuantos(id, n)), dinheiro(Math.max(0, cobre))] };
 }
 
@@ -216,6 +216,6 @@ export function vestido(f, mapa) {
 }
 /** A CA depois de trocar. O que a pessoa somou à mão, como o estilo Defesa, continua valendo. */
 export function caVestindo(f, antes, depois) {
-  const conta = (v) => caCom({ classe: classeDe(f), x: modsDe(f), ...v }), extra = (f.ca ?? 0) - conta(antes).ca, novo = conta(depois);
+  const conta = (v) => caCom({ classe: classeDe(f), x: modsDe(f), regras: f.regras, ...v }), extra = (f.ca ?? 0) - conta(antes).ca, novo = conta(depois);
   return { ca: novo.ca + (extra > 0 && extra <= 5 ? extra : 0), caNota: novo.nota };
 }

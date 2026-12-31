@@ -3,6 +3,7 @@
 
 import { doc, enviar, mesa } from "./conexao.js";
 import { botao, dialogo, h, sinal } from "./base.js";
+import { chegam } from "./escolhas.js";
 import { LIMIARES } from "./tabelas.js";
 export * from "./tabelas.js";
 
@@ -20,27 +21,29 @@ export function barraXp(p) {
 }
 
 /** O que muda no nível novo, além do que o servidor já faz sozinho. */
-function lembretes(novo) {
+function lembretes(novo, f) {
+  const novas = chegam(f, novo);
   return [
+    novas.length && `Entra sozinho na ficha: ${novas.join(", ")}.`,
     "Escolha as novidades da sua classe neste nível: características, magias preparadas e espaços de magia.",
-    novo === 3 && "No nível 3 toda classe escolhe a subclasse.",
+    novo === 3 && !novas.length && "No nível 3 toda classe escolhe a subclasse.",
     [4, 8, 12, 16].includes(novo) && "Escolha um talento ou aumente atributos. Se o modificador de Constituição subir, some 1 PV por nível.",
     novo === 19 && "Escolha uma dádiva épica.",
     [5, 11, 17].includes(novo) && "Os truques de dano ficam mais fortes.",
-    [5, 9, 13, 17].includes(novo) && "A proficiência aumentou: some 1 ao bônus dos ataques, à CD e ao ataque de magia escritos na ficha.",
+    [5, 9, 13, 17].includes(novo) && "A proficiência aumentou: some 1 ao bônus dos ataques, à CD e ao ataque de magia escritos na ficha. Os poderes usados tantas vezes quanto a proficiência ganham mais um uso.",
   ].filter(Boolean);
 }
 export async function subirDeNivel(p, mestre = false) {
   const nivel = nivelDe(p), novo = nivel + 1, f = p.ficha || {}, con = Math.floor(((f.atributos?.CON ?? 10) - 10) / 2);
-  const lados = +(/^\s*\d+\s*d\s*(\d+)\s*$/.exec(f.dv || "")?.[1] || 0), fixo = Math.max(1, lados / 2 + 1 + con);
+  const lados = +(/^\s*\d+\s*d\s*(\d+)\s*$/.exec(f.dv || "")?.[1] || 0), extra = f.pvNivel || 0, fixo = Math.max(1, lados / 2 + 1 + con) + extra;
   const como = await dialogo(`${p.nome}: nível ${novo}`, (fechar) => [
     mestre && !podeSubir(p) && h("p", { classe: "dica" }, `Ainda faltam ${mil(LIMIARES[nivel] - xpDe(p))} XP. Se subir agora, o XP vai para ${mil(LIMIARES[nivel])}.`),
     lados ? h("p", null, "Quantos PV a mais?") : h("p", null, "A ficha não tem um dado de vida só, como 3d8. O nível sobe, e os PV você acerta na ficha."),
     h("div", { classe: "dialogo-botoes meio" }, lados
-      ? [botao(`Rolar 1d${lados}${con ? sinal(con) : ""}`, () => fechar("rolar")), botao(`Fixo: +${fixo} PV`, () => fechar("fixo"), { classe: "principal" })]
+      ? [botao(`Rolar 1d${lados}${con + extra ? sinal(con + extra) : ""}`, () => fechar("rolar")), botao(`Fixo: +${fixo} PV`, () => fechar("fixo"), { classe: "principal" })]
       : botao(`Subir para o nível ${novo}`, () => fechar("fixo"), { classe: "principal" })),
     h("h3", null, "Depois, na ficha"),
-    h("ul", { classe: "lembretes" }, lembretes(novo).map((t) => h("li", null, t))),
+    h("ul", { classe: "lembretes" }, lembretes(novo, f).map((t) => h("li", null, t))),
   ]);
   if (como) enviar({ tipo: "personagem", id: p.id, acao: "subir_nivel", rolar: como === "rolar" });
 }

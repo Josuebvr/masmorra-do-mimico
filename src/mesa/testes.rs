@@ -298,6 +298,33 @@ fn subir_de_nivel_precisa_de_xp_e_mexe_na_ficha() {
 }
 
 #[test]
+fn subir_de_nivel_entrega_o_que_a_criacao_guardou() {
+    let mut n = mesa();
+    let subir = || AcaoPersonagem::SubirNivel { rolar: false };
+    n.gravar("personagem", 1, mapa_de(json!({ "nivel": 2 }))).unwrap();
+    n.mudar("personagem", 1, |p| {
+        p["ficha"] = json!({
+            "linha": ["Feiticeiro 2"], "dv": "2d6", "pv": 14, "pvNivel": 1, "ca": 11, "caNota": "Sem armadura", "prof": 2, "atributos": { "CON": 12, "CAR": 16 },
+            "caracteristicas": [["Sorte", "x"], ["Nível 3 · Resiliência Dracônica", "y"], ["Nível 3 · Magia de 1º círculo: Detectar Magia", "z"], ["Nível 5 · Voo", "w"]],
+            "magia": { "lista": [["Truque", "Luz", ""]] },
+            "ataques": [["Sopro de fogo", "", "1d10 fogo", "Cone. Destreza CD 11: metade"]],
+        })
+    });
+    let r = n.agir(Papel::Mestre, 1, subir(), &mut seis).unwrap();
+    let f = p(&n, 1)["ficha"].clone();
+    // d6 fixo é 4, mais 1 de Constituição, mais 1 por nível, e 3 da resiliência que chegou.
+    assert_eq!((f["pv"].clone(), f["pvNivel"].clone(), f["ca"].clone(), f["regras"]["ca"].clone()), (json!(23), json!(2), json!(14), json!("CAR")));
+    assert_eq!(f["caracteristicas"], json!([["Sorte", "x"], ["Resiliência Dracônica", "y"], ["Nível 5 · Voo", "w"]]));
+    assert_eq!(f["magia"]["lista"][1], json!(["1º", "Detectar Magia", "z"]));
+    assert_eq!(f["ataques"][0][2], json!("1d10 fogo"));
+    assert!(r.avisos[0].ends_with("nível 3. Chegou: Resiliência Dracônica, Detectar Magia"));
+    n.agir(Papel::Mestre, 1, subir(), &mut seis).unwrap();
+    n.agir(Papel::Mestre, 1, subir(), &mut seis).unwrap();
+    let f = p(&n, 1)["ficha"].clone();
+    assert_eq!((f["caracteristicas"][2][0].clone(), f["ataques"][0][2].clone(), f["ataques"][0][3].clone()), (json!("Voo"), json!("2d10 fogo"), json!("Cone. Destreza CD 12: metade")));
+}
+
+#[test]
 fn fim_do_combate_da_o_xp_e_anota() {
     let mut n = lutando();
     let xp = Some(premio(vec![(1, 50), (2, 50)]));

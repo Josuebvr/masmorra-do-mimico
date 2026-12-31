@@ -5,6 +5,10 @@ Tudo roda num único projeto na **Cloudflare** (plano grátis).
 
 **No ar:** https://masmorra-do-mimico.josuebvrios.workers.dev
 
+<a href="https://josuebvr.github.io/opificio/"><img src="marca/op0011-bold-monograma-cobre.svg" width="96" alt="Op. 0011" /></a>
+
+Op. 0011 do [Opifício](https://josuebvr.github.io/opificio/). A marca está em `marca/` e, sem fundo, em `web/assets/op0011*.svg`.
+
 | Endereço        | O que é |
 |-----------------|---------|
 | `/`             | Página inicial: cartas no estilo TCG, o Mímico e as redes |
@@ -145,8 +149,11 @@ por minuto e seis por dia para cada endereço.
 - XP e nível seguem as regras de 2024: o XP das criaturas vencidas é dividido igual entre quem participou. O mestre dá
   XP em Gente, Nível e XP, pela estrela no alto da tela ou pela estrela numa mensagem do jogador, e tudo pode ser desfeito.
   "Quem derruba ganha em dobro" é uma opção da mesa e vem desligada.
+- A aba Aventura (`js/mestre-cenas.js`) é onde o mestre escreve. Cada cena é uma página com "Ler para os jogadores" (campo `ler`),
+  "Só para mim" (`notas`) e o que a cena usa: combates (documentos `encontro` com o campo `cena`), mapa, personagens (`npcs`), tesouros e música.
+  O texto se salva sozinho. A cena inteira só vai para o mestre. As abas Aventura e Diário se chamam `cenas` e `historia` no código.
 - A mesa nova mostra os primeiros passos e pode carregar uma aventura de exemplo (`web/mesa/exemplo/`), que sai inteira por Ajustes.
-- Jogador sem personagem cria o próprio em cinco passos (`js/criar.js`). O equipamento inicial de cada classe está em `js/equipamento.js`. O mestre pode desligar isso em Ajustes.
+- Jogador sem personagem cria o próprio em seis passos (`js/criar.js`). As escolhas dentro da raça e da classe (cor do dragão, linhagem, patrono, deus, domínio, estilo) estão em `js/escolhas.js`; o que só chega num nível maior fica na ficha como “Nível 3 · …”, e o servidor entrega ao subir (`src/mesa/progresso.rs`). O equipamento inicial de cada classe está em `js/equipamento.js`. O mestre pode desligar isso em Ajustes.
 - "Começar a luta" põe as peças no mapa, rola pelos inimigos e pelos personagens sem jogador e troca a música.
   A luta fica ao lado do mapa. No fim, a música volta e os derrotados saem do mapa.
 - O bestiário (`web/mesa/bestiario.json`) tem 329 criaturas com a ficha inteira, das regras de 2024. Ele é gerado por

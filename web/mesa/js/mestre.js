@@ -18,8 +18,8 @@ import { darXp } from "./mestre-nivel.js";
 import { abaAjustes, convidar } from "./ajustes.js";
 
 const ABAS = {
-  cenas: ["Cenas", "cena", abaCenas], mapa: ["Mapa", "mapa", abaMapa], gente: ["Gente", "gente", abaGente], itens: ["Itens", "bolsa", abaItens],
-  livros: ["Biblioteca", "livro", abaLivros], historia: ["História", "historia", abaHistoria], ajustes: ["Ajustes", "engrenagem", abaAjustes],
+  cenas: ["Aventura", "cena", abaCenas], mapa: ["Mapa", "mapa", abaMapa], gente: ["Gente", "gente", abaGente], itens: ["Itens", "bolsa", abaItens],
+  livros: ["Biblioteca", "livro", abaLivros], historia: ["Diário", "diario", abaHistoria], ajustes: ["Ajustes", "engrenagem", abaAjustes],
 };
 /** Lugares que ficam dentro de outra aba. */
 const DENTRO = {

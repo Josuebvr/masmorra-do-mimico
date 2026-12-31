@@ -57,6 +57,7 @@ function painel(st, c, repintar, feito) {
     if (!foi.length) return;
     avisar(sobrou.length ? `Entregue. Ficou sem dono: ${sobrou.map((x) => x.nome).join(", ")}.` : "Entregue. Está na aba Bolsa de cada um.", 5000);
     st.tesouro = sobrou.length ? { cobre: 0, valiosos: t.valiosos.filter((x) => sobrou.includes(x)), itens: t.itens.filter((x) => sobrou.includes(x)), curiosidade: null } : null;
+    st.mudou?.(st.tesouro);
     if (sobrou.length) repintar(); else feito();
   };
   const porDoCatalogo = () => abrirItens("Pôr no tesouro", { rotulo: "Pôr", outro: (nome) => { por({ nome, raridade: "" }); return `${nome} entrou no tesouro.`; }, escolher: (x, raridade) => {
@@ -79,19 +80,22 @@ function painel(st, c, repintar, feito) {
         t.itens.map((x) => linha(x, t.itens, x.raridade || "comum, sem magia", x.id && botaoIcone("olho", `Ver ${x.nome}`, () => mostrarItem(c.porId.get(x.id), { titulo: x.nome, base: reconhecer(x.nome, c.mapa).base || x.id, raridade: x.raridade })), c.porId.get(x.id)?.raridade && botaoIcone("dado", `Sortear outro no lugar de ${x.nome}`, () => outro(x)))),
         t.valiosos.map((x) => linha(x, t.valiosos, `vale ${mil(x.valor)} PO`))),
       t.curiosidade && h("p", { classe: "dica" }, `E também: ${t.curiosidade}. `, botao("Tirar", () => { t.curiosidade = null; repintar(); }, { classe: "pequeno" }))),
-    t && g.length > 0 && chave("Contar a todos o que cada um recebeu", st.contar, (v) => { st.contar = v; }),
-    h("div", { classe: "dialogo-botoes" }, botao(t ? "Outra ideia" : "Sortear", sortear, { classe: t ? "" : "principal" }), botao("Pôr um item", porDoCatalogo), t && botao("Mostrar na conversa", contar), t && g.length > 0 && botao("Entregar", entregar, { classe: "principal" })),
+    t && !st.guardar && g.length > 0 && chave("Contar a todos o que cada um recebeu", st.contar, (v) => { st.contar = v; }),
+    h("div", { classe: "dialogo-botoes" }, botao(t ? "Outra ideia" : "Sortear", sortear, { classe: t ? "" : "principal" }), botao("Pôr um item", porDoCatalogo), st.guardar ? t && botao("Guardar na cena", () => { st.guardar(t); feito(); }, { classe: "principal" }) : [t && botao("Mostrar na conversa", contar), t && g.length > 0 && botao("Entregar", entregar, { classe: "principal" })]),
   ];
 }
 
-/** Depois de uma luta. `so`: quem lutou. */
-export async function dialogoTesouro(so) {
+export const resumoDoTesouro = (t) => [t.cobre > 0 && dinheiro(t.cobre), ...t.itens.map((x) => x.nome), ...t.valiosos.map((x) => x.nome)].filter(Boolean).join(", ") || "vazio";
+
+/** Depois de uma luta, ou preparado numa cena. `so`: quem lutou. `guardar(t)`: só prepara, sem entregar.
+    `tesouro`: um já preparado; `mudou(resto)` avisa o que sobrou depois da entrega, ou nada. */
+export async function dialogoTesouro(so, { guardar, tesouro, mudou } = {}) {
   const c = await itens();
   if (!c) return;
-  const st = novo(so);
+  const st = Object.assign(novo(so), { guardar, mudou });
   return dialogo("Tesouro", (fechar) => {
     const caixa = h("div", { classe: "secoes" }), repintar = () => pintar(caixa, painel(st, c, repintar, () => fechar()));
-    st.tesouro = sortearTesouro({ ...paraSortear(c), classes: classesDe(st) }, { niveis: niveisDe(st), tamanho: st.tamanho, magia: st.magia });
+    st.tesouro = tesouro ? structuredClone({ cobre: tesouro.cobre, valiosos: tesouro.valiosos, itens: tesouro.itens, curiosidade: tesouro.curiosidade }) : sortearTesouro({ ...paraSortear(c), classes: classesDe(st) }, { niveis: niveisDe(st), tamanho: st.tamanho, magia: st.magia });
     sugerirDonos(st, c);
     repintar();
     return caixa;

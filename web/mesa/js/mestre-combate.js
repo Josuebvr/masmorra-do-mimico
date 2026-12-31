@@ -1,7 +1,7 @@
 /* A luta, ao lado do mapa: começar num clique, conduzir os turnos e encerrar. As regras ficam no servidor. */
 
-import { doc, enviar, gravar, todos } from "./conexao.js";
-import { CONDICOES, avisar, botao, botaoIcone, campo, confirmar, dialogo, escolha, h, novoId, sinal } from "./base.js";
+import { doc, enviar, gravar, remover, todos } from "./conexao.js";
+import { CONDICOES, avisar, botao, botaoIcone, campo, confirmar, dialogo, escolha, h, novoId, pintar, sinal } from "./base.js";
 import { rosto } from "./arquivos.js";
 import { barraVida, campoDeVida, marcasMorte, menuCondicoes, pvDe, pvMax } from "./ficha.js";
 import { mostrarMapa, palco, rostoDe } from "./palco.js";
@@ -56,13 +56,38 @@ export async function comecarEncontro(id, irPara) {
   if (e) await comecarLuta({ nome: e.nome, encontro: id, criaturas: e.criaturas || [], clima: e.clima ?? null });
   irPara("combate");
 }
-/** Leva o encontro para o painel, para mudar quantidades antes de começar. */
-export function ajustarEncontro(id, irPara) {
-  const e = doc("encontro", id);
-  if (e) usarEncontro({ ...e, id });
-  irPara("combate");
-}
+export const resumoDoCombate = (e) => lerLista(listaDe(e.criaturas || [])) || "sem inimigos";
+const linhasDeInimigos = (lista, mudar) => h("ul", { classe: "simples" }, lista.map(([id, n]) => { const c = doc("criatura", id); return h("li", { chave: "c" + id, classe: "linha" }, rosto(rostoDe(c), c.nome), h("span", { classe: "cresce" }, c.nome), h("span", { classe: "contador" }, botao("−", () => mudar(id, -1), { "aria-label": `Menos ${c.nome}` }), h("b", null, n), botao("+", () => mudar(id, 1), { "aria-label": `Mais ${c.nome}` }))); }));
+const quantoPesa = (lista, grupo) => lista.length > 0 && grupo.length > 0 && h("p", { classe: "dica" }, dificuldade(lista.reduce((s, [id, n]) => s + (doc("criatura", id).lado === "Aliado" ? 0 : (doc("criatura", id).xp || 0) * n), 0), grupo));
 
+/** Prepara um combate dentro de uma cena, sem começar nada. */
+export function editarCombate(id, cena = null) {
+  const e = id != null ? doc("encontro", id) : null, v = { nome: e?.nome || "", notas: e?.notas || "", clima: e?.clima ?? null, criaturas: new Map(e?.criaturas || []) };
+  return dialogo(e ? "Combate" : "Novo combate", (fechar) => {
+    const caixa = h("div", { classe: "secoes" }), grupo = vivos();
+    const mudar = (c, d) => { v.criaturas.set(c, Math.min(20, Math.max(0, (v.criaturas.get(c) || 0) + d))); repintar(); };
+    const guardar = () => {
+      const lista = listaDe([...v.criaturas]);
+      if (!lista.length) return avisar("Escolha pelo menos um inimigo.");
+      gravar("encontro", id ?? novoId(), { nome: v.nome.trim() || lerLista(lista).slice(0, 80), notas: v.notas, clima: v.clima, criaturas: lista, ...(!e && { cena }) });
+      avisar("Combate guardado na cena. Quando chegar a hora, clique em Começar a luta.", 5000);
+      fechar(true);
+    };
+    const repintar = () => {
+      const lista = listaDe([...v.criaturas]);
+      pintar(caixa, h("p", { classe: "dica" }, "Quem os jogadores enfrentam aqui? Nada aparece para eles antes de você começar a luta."),
+        lista.length > 0 && linhasDeInimigos(lista, mudar), quantoPesa(lista, grupo),
+        h("div", { classe: "linha" }, botao(lista.length ? "Pôr mais inimigos" : "Escolher inimigos", () => abrirBestiario("Escolher inimigos", { escolher: (c) => mudar(c, 1), quantos: (c) => v.criaturas.get(c) || 0 }), { classe: lista.length ? "" : "principal" }),
+          botao(lista.length ? "Sortear outros" : "Sortear para mim", () => encontroRapido(grupo, { usar: (nome, criaturas) => { v.criaturas = new Map(criaturas); v.nome ||= nome; repintar(); } }), { title: "O site escolhe inimigos na medida do grupo" })),
+        campo("Nome do combate", h("input", { valor: v.nome, maxlength: 80, placeholder: "Emboscada na estrada", oninput: (x) => (v.nome = x.target.value) })),
+        campo("Notas, só para você", h("textarea", { rows: 2, valor: v.notas, placeholder: "Como começa, o que eles querem, quando fogem", oninput: (x) => (v.notas = x.target.value) })),
+        todos("clima").length > 0 && campo("Música da luta", escolha(v.clima, [["", "Não mudar"], ...todos("clima").map((c) => [c.id, c.nome])], (x) => { v.clima = x === "" ? null : +x; })),
+        h("div", { classe: "dialogo-botoes" }, e && botao("Apagar", async () => { if (await confirmar("Apagar o combate", `“${e.nome}” sai da cena.`, "Apagar")) { remover(["encontro", id]); fechar(); } }, { classe: "perigo esquerda" }), botao("Cancelar", () => fechar()), botao("Guardar", guardar, { classe: "principal" })));
+    };
+    repintar();
+    return caixa;
+  }, { classe: "medio" });
+}
 function montar(refazer) {
   const gente = todos("personagem"), lista = listaDe([...montagem.criaturas]), dentro = gente.filter((p) => !montagem.fora.has(p.id) && !morto(p));
   const mudar = (id, d) => { montagem.criaturas.set(id, Math.min(20, Math.max(0, (montagem.criaturas.get(id) || 0) + d))); refazer(); };
@@ -82,13 +107,13 @@ function montar(refazer) {
       h("div", null, h("b", null, e.nome), h("small", null, lerLista(listaDe(e.criaturas || [])) || "sem criaturas")),
       botaoIcone("engrenagem", `Ajustar ${e.nome}`, () => { usarEncontro(e); refazer(); }), botao("Começar", () => comecarLuta({ nome: e.nome, encontro: e.id, criaturas: e.criaturas || [], clima: e.clima ?? null }), { classe: "principal", "aria-label": `Começar ${e.nome}` }))))),
     h("section", { classe: "secoes", chave: "montar" }, h("h3", null, montagem.encontro != null ? `Ajustar: ${montagem.nome}` : "Montar uma luta"),
-      lista.length > 0 && h("ul", { classe: "simples" }, lista.map(([id, n]) => { const c = doc("criatura", id); return h("li", { chave: "c" + id, classe: "linha" }, rosto(rostoDe(c), c.nome), h("span", { classe: "cresce" }, c.nome), h("span", { classe: "contador" }, botao("−", () => mudar(id, -1), { "aria-label": `Menos ${c.nome}` }), h("b", null, n), botao("+", () => mudar(id, 1), { "aria-label": `Mais ${c.nome}` }))); })),
+      lista.length > 0 && linhasDeInimigos(lista, mudar),
       !lista.length && botao("Encontro rápido", () => encontroRapido(dentro, {
         comecar: (nome, criaturas) => comecarLuta({ nome, criaturas, personagens: dentro.map((p) => p.id), clima: montagem.clima, mapa }),
         ajustar: (nome, criaturas) => { Object.assign(montagem, { nome, encontro: null, criaturas: new Map(criaturas) }); refazer(); },
       }), { classe: "principal", title: "O site sorteia inimigos na medida do grupo" }),
       botao(lista.length ? "Pôr mais inimigos" : "Escolher inimigos", () => abrirBestiario("Escolher inimigos", { escolher: (id) => mudar(id, 1), quantos: (id) => montagem.criaturas.get(id) || 0 })),
-      lista.length > 0 && dentro.length > 0 && h("p", { classe: "dica" }, dificuldade(lista.reduce((s, [id, n]) => s + (doc("criatura", id).lado === "Aliado" ? 0 : (doc("criatura", id).xp || 0) * n), 0), dentro)),
+      quantoPesa(lista, dentro),
       (lista.length > 0 || gente.length > 0) && h("details", { classe: "mais-opcoes", chave: "mais" }, h("summary", null, "Quem luta, onde e a música"), h("div", { classe: "secoes" },
         gente.map((p) => h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !montagem.fora.has(p.id) && !morto(p), disabled: morto(p), onchange: (e) => { montagem.fora[e.target.checked ? "delete" : "add"](p.id); refazer(); } }), h("span", null, p.nome, morto(p) && h("small", null, " morreu")))),
         campo("Mapa", escolha(mapa, [["", "Sem mapa"], ...mapas().map((m) => [m.id, m.nome])], (v) => { montagem.mapa = v === "" ? null : +v; refazer(); })),

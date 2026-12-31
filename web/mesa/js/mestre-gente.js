@@ -70,7 +70,7 @@ async function descansar(tipo) {
 
 function personagens(refazer) {
   const lista = todos("personagem"), p = lista.find((x) => x.id === aberto) || lista[0];
-  if (!p) return vazio("Cada jogador pode criar o seu na tela dele, em cinco passos. Você também pode criar aqui e escolher quem joga.", botao("Novo personagem", novoPersonagem, { classe: "principal" }));
+  if (!p) return vazio("Cada jogador pode criar o seu na tela dele, em seis passos. Você também pode criar aqui e escolher quem joga.", botao("Novo personagem", novoPersonagem, { classe: "principal" }));
   const carta = p.carta || {};
   return h("div", { classe: "duas gente" },
     h("section", null,
@@ -94,7 +94,7 @@ function npcs(refazer) {
       h("header", null, rosto(rostoDe(n), n.nome), h("div", null, h("b", null, n.nome), h("small", null, n.papel)), botaoIcone("conversa", `Falar como ${n.nome}`, () => encarnar(n.nome_publico || n.nome)), n.retrato != null && botaoIcone("cena", "Mostrar o retrato aos jogadores", () => { mostrarImagem(n.retrato, n.nome_publico || n.nome); gravar("npc", n.id, { conhecido: true }); }), botaoIcone("engrenagem", "Editar", () => editarNpc(n.id))),
       [["Voz", n.voz], ["Quer", n.desejo], ["Segredo", n.segredo], ["Sabe", n.sabe], ["", n.notas]].map(([r, t]) => t && h("p", null, r && h("b", null, r + ": "), t)),
       chave("Os jogadores já conhecem", n.conhecido, (v) => gravar("npc", n.id, { conhecido: v }))))),
-    !lista.length && vazio(busca ? "Nada encontrado." : "Nenhum NPC ainda. Os geradores, em História, também criam pessoas.")];
+    !lista.length && vazio(busca ? "Nada encontrado." : "Nenhum NPC ainda. Os geradores, em Diário, também criam pessoas.")];
 }
 function criaturas() {
   return [botao("Nova criatura", novaCriatura, { classe: "principal" }),

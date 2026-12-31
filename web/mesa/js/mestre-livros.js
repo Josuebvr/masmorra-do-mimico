@@ -33,7 +33,7 @@ function textos(refazer) {
     t ? h("section", { classe: "caixa", chave: "l" + t.id }, h("div", { classe: "linha" }, h("h2", { classe: "cresce" }, t.titulo), botao("Mostrar na tela", () => mostrarTexto(t.titulo, t.corpo)), botao("Entregar", () => entregar("texto", t)), botaoIcone("engrenagem", "Editar", () => editarTexto(t.id))),
       h("div", { classe: "pergaminho", title: "Selecione um trecho para mostrar só ele" }, markdown(t.corpo || "")),
       botao("Mostrar só o trecho selecionado", () => { const s = String(getSelection()).trim(); s ? mostrarTexto("", s) : avisar("Selecione um trecho do texto primeiro."); }))
-      : vazio("Escreva aqui a história, as regras da casa e as cartas que o grupo vai achar."));
+      : vazio("Escreva aqui as cartas, os livros e as regras que o grupo vai ler. A história você escreve em Aventura."));
 }
 function documentos() {
   const lista = todos("arquivo");

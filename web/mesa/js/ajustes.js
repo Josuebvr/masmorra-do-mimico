@@ -1,7 +1,7 @@
 /* Ajustes da mesa: convite, regras, jogadores, importação e cópia de segurança. */
 
 import { api, doc, enviar, gravar, gravarVarios, mesa } from "./conexao.js";
-import { avisar, botao, campo, chave, confirmar, corDe, dialogo, escolha, h } from "./base.js";
+import { avisar, botao, campo, chave, confirmar, corDe, dialogo, escolha, h, obra } from "./base.js";
 import { baixar } from "./mestre-diario.js";
 import { importar } from "./importar.js";
 import { escolherArquivos } from "./arquivos.js";
@@ -68,5 +68,5 @@ export function abaAjustes(refazer) {
         if (nome !== mesa.nome) return avisar("O nome não confere. Nada foi apagado.");
         try { await api("POST", "/api/mesas/apagar", { id: mesa.id }); location.href = "/mesa/"; } catch (x) { avisar(x.message); }
       }, { classe: "perigo" })),
-      h("small", null, CREDITO)));
+      h("small", null, CREDITO), obra()));
 }

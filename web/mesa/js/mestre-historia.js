@@ -1,4 +1,4 @@
-/* História: acontecimentos, caminhos que o grupo pode tomar, relações e relógios. */
+/* A aba Diário: o que aconteceu em cada sessão e, nas ferramentas avançadas, acontecimentos, caminhos que o grupo pode tomar, relações e relógios. */
 
 import { doc, gravar, gravarVarios, todos } from "./conexao.js";
 import { botao, botaoIcone, campo, chave, h, novoId, vazio } from "./base.js";
@@ -75,7 +75,14 @@ const relogios = () => [botao("Novo relógio", () => editarRelogio(null), { clas
     n >= r.fatias && r.ao_encher && h("p", { classe: "segredo" }, r.ao_encher), r.notas && h("p", null, r.notas), r.mostrar && h("small", { classe: "selo" }, r.publico ? "os jogadores veem" : "dê um nome público para eles verem"))); })),
   !todos("relogio").length && vazio("Um relógio enche conforme o perigo se aproxima.")];
 
+/** O diário na frente; o que só alguns mestres usam fica num lugar só. */
+const FERRAMENTAS = { tempo: ["Linha do tempo", "O que pode acontecer, e quando aconteceu.", tempo], caminhos: ["Caminhos", "As grandes decisões do grupo e o que cada uma provoca.", caminhos], relacoes: ["Relações", "Quem está ligado a quem.", relacoes], relogios: ["Relógios", "Perigos que se aproximam aos poucos.", relogios], geradores: ["Geradores", "Nomes, tavernas e pessoas na hora.", abaGeradores] };
+let ultima = "tempo";
 export function abaHistoria(refazer) {
-  return [h("nav", { classe: "subabas", role: "tablist" }, [["diario", "Diário"], ["tempo", "Linha do tempo"], ["caminhos", "Caminhos"], ["relacoes", "Relações"], ["relogios", "Relógios"], ["geradores", "Geradores"]].map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(parte === k), onclick: () => { parte = k; refazer(); } }, t))),
-    h("div", { chave: "h" + parte, classe: "secoes" }, { diario: abaDiario, tempo, caminhos, relacoes, relogios, geradores: abaGeradores }[parte](refazer))];
+  const f = FERRAMENTAS[parte];
+  if (f) ultima = parte;
+  const abrir = (p) => () => { parte = p; refazer(); };
+  return [h("nav", { classe: "subabas", role: "tablist" }, [["O que aconteceu", !f, "diario"], ["Ferramentas avançadas", !!f, ultima]].map(([t, ligada, p]) => h("button", { type: "button", role: "tab", "aria-selected": String(ligada), onclick: abrir(p) }, t))),
+    f && [h("div", { classe: "segmentos", role: "group", "aria-label": "Ferramenta" }, Object.entries(FERRAMENTAS).map(([k, [t]]) => h("button", { type: "button", "aria-pressed": String(parte === k), onclick: abrir(k) }, t))), h("p", { classe: "dica" }, f[1])],
+    h("div", { chave: "h" + parte, classe: "secoes" }, (f ? f[2] : abaDiario)(refazer))];
 }

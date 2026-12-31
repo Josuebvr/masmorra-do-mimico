@@ -418,6 +418,12 @@ h2 {
 .sinais span { opacity: .5; cursor: default; }
 .sinais small { margin-left: .5em; font-size: .7em; opacity: .8; }
 .rodape-fim { font-size: .9rem; opacity: .6; }
+/* A assinatura de quem fez o site. As cores (papel e cobre) são da marca do Opifício. */
+.obra {
+  display: inline-grid; justify-items: center; gap: .9rem; margin-top: 1.6rem; padding: .8rem 1.2rem; border-radius: 12px;
+  color: var(--texto-suave); font-size: .95rem; text-decoration: none; opacity: .8; transition: opacity .3s, color .3s;
+}
+.obra:hover, .obra:focus-visible { opacity: 1; color: #f4f0e8; }
 
 /* ---------- Oráculo (mensagens) ---------- */
 .oraculo {

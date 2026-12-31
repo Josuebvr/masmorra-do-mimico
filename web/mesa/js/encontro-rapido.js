@@ -12,8 +12,9 @@ import { mil, nivelDe } from "./niveis.js";
 /** As escolhas ficam para a próxima vez. */
 const st = { dificuldade: 1, lugar: "", tema: "", qtd: 4, nivel: null };
 
-/** `grupo`: os personagens que vão lutar. `comecar` e `ajustar` recebem (nome, [[id, n]]), já com as criaturas na campanha. */
-export async function encontroRapido(grupo, { comecar, ajustar }) {
+/** `grupo`: os personagens que vão lutar. `comecar` e `ajustar` recebem (nome, [[id, n]]), já com as criaturas na campanha.
+    Com `usar`, a luta não começa: os inimigos só vão para o combate que está sendo preparado. */
+export async function encontroRapido(grupo, { comecar, ajustar, usar }) {
   const b = await bestiario();
   if (!b) return;
   const niveis = () => (grupo.length ? grupo.map(nivelDe) : Array(st.qtd).fill(st.nivel ?? doc("config", 0)?.nivel ?? 1));
@@ -36,7 +37,7 @@ export async function encontroRapido(grupo, { comecar, ajustar }) {
           h("ul", { classe: "simples" }, ideia.lista.map(([id, n]) => { const c = b.porId.get(id), minha = todos("criatura").find((x) => x.pronta === c.nome); return h("li", { chave: id, classe: "linha" }, rosto(rostoDe(minha || c), c.nome), h("span", { classe: "cresce" }, h("b", null, `${n}× ${c.nome}`), h("small", null, numerosDe(c))), botaoIcone("olho", `Ver a ficha: ${c.nome}`, () => mostrarFicha(c))); })),
           h("p", { classe: "dica" }, `${mil(ideia.xp)} XP no total, para ${quantos === 1 ? "1 personagem" : `${quantos} personagens`}.`, !ideia.cabe && " Esses inimigos ficam mais fracos do que a dificuldade pedida."))
           : h("p", { classe: "dica" }, "Nenhum desses inimigos cabe neste grupo. Troque o lugar, quem ou a dificuldade."),
-        h("div", { classe: "dialogo-botoes" }, botao("Outra ideia", novo, { classe: "esquerda" }), ideia && [botao("Ajustar", levar(ajustar)), botao("Começar a luta", levar(comecar), { classe: "principal" })]));
+        h("div", { classe: "dialogo-botoes" }, botao("Outra ideia", novo, { classe: "esquerda" }), ideia && usar && botao("Usar estes", levar(usar), { classe: "principal" }), ideia && !usar && [botao("Ajustar", levar(ajustar)), botao("Começar a luta", levar(comecar), { classe: "principal" })]));
     };
     novo();
     return caixa;

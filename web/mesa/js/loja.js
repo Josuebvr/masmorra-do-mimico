@@ -92,7 +92,7 @@ function semTreino(c, x, p) {
   const r = c && reconhecer(x.nome, c.mapa), classe = classeDe(p?.ficha), y = c?.porId.get(x.id);
   if (!r || !TREINADAS.has(classe)) return "";
   if (y?.classes && !y.classes.includes(classe)) return `${classe} não consegue usar`;
-  return (ARMAS[r.base] && !usaArma(classe, ARMAS[r.base])) || (ARMADURAS[r.base] && !usaArmadura(classe, ARMADURAS[r.base])) ? `${classe} não tem treino com isso` : "";
+  return (ARMAS[r.base] && !usaArma(classe, ARMAS[r.base], p?.ficha?.regras?.treino)) || (ARMADURAS[r.base] && !usaArmadura(classe, ARMADURAS[r.base], p?.ficha?.regras?.treino)) ? `${classe} não tem treino com isso` : "";
 }
 const TREINADAS = new Set(["Bárbaro", "Bardo", "Bruxo", "Clérigo", "Druida", "Feiticeiro", "Guerreiro", "Ladino", "Mago", "Monge", "Paladino", "Patrulheiro"]);
 

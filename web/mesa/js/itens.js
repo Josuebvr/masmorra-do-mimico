@@ -122,13 +122,13 @@ async function abrirDaBolsa(p, texto, { editar, golpear }) {
         cura && faz("Beber ou dar", () => { golpear({ nome: item.nome, efeito: cura, cura: true, bonus: null }).then((foi) => foi && tirarUm()); }, { classe: "principal" }),
         a && editar && !(f.ataques || []).some(([n]) => n === nome) && faz("Pôr nos ataques", () => {
           const monge = classe === "Monge" ? (f.ataques || []).find(([n]) => n === "Golpe desarmado")?.[2]?.match(/^1d\d+/)?.[0] : null;
-          if (mudarFicha({ ataques: [...(f.ataques || []), ataqueDe(a, { x: modsDe(f), prof: f.prof || 2, treinado: usaArma(classe, a), magico, monge, nome })] })) avisar(`${nome} está nos ataques.${usaArma(classe, a) ? "" : " Sem a proficiência no acerto: a classe não é treinada com essa arma."}`, 5000);
+          if (mudarFicha({ ataques: [...(f.ataques || []), ataqueDe(a, { x: modsDe(f), prof: f.prof || 2, treinado: usaArma(classe, a, f.regras?.treino), magico, monge, regras: f.regras, nome })] })) avisar(`${nome} está nos ataques.${usaArma(classe, a, f.regras?.treino) ? "" : " Sem a proficiência no acerto: a classe não é treinada com essa arma."}`, 5000);
         }, { classe: "principal" }),
         v && editar && (base === "shield" ? faz(usa ? "Guardar o escudo" : "Usar o escudo", () => vestir({ ...roupa, escudo: usa ? null : { magico } }, usa ? "Escudo guardado." : "Escudo no braço."), { classe: "principal" })
           : faz(usa ? "Tirar do corpo" : "Vestir", () => vestir({ ...roupa, armadura: usa ? null : { id: base, magico } }, usa ? "Armadura guardada." : `${ARMADURAS[base].nome} no corpo.`), { classe: "principal" })),
         venda && faz(`Vender ${venda.resta ? "1 " : ""}por ${dinheiro(venda.preco)}`, () => mexer(p, { tirar: [texto], por: venda.resta ? [venda.resta] : [], cobre: venda.preco })),
         r.n > 1 && !total && faz("Usar ou tirar 1", () => tirarUm()), faz(r.n > 1 && !total ? "Tirar tudo" : seGasta(item || {}) && !cura ? "Usar" : "Tirar da bolsa", () => mexer(p, { tirar: [texto] }))),
-      v && editar && !usaArmadura(classe, v) && h("p", { classe: "dica" }, `${classe} não é treinado com isso: vestindo, tem desvantagem em testes de Força e Destreza e não conjura magias.`),
+      v && editar && !usaArmadura(classe, v, f.regras?.treino) && h("p", { classe: "dica" }, `${classe} não é treinado com isso: vestindo, tem desvantagem em testes de Força e Destreza e não conjura magias.`),
       (a || v) && !editar && h("p", { classe: "dica" }, "O mestre fechou a edição da ficha: peça a ele para mudar os ataques ou a CA."),
     ];
   };

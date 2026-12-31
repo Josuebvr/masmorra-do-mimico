@@ -127,8 +127,10 @@ impl Nucleo {
                 ganho = r.total;
                 feito.rolagem = Some((nome, format!("PV do nível {novo}"), r));
             }
-            ganho = ganho.max(1);
+            // O anão e o sangue de dragão ganham mais por nível (`pvNivel`, escrito ao criar o personagem).
+            ganho = ganho.max(1) + inteiro(&p["ficha"], "pvNivel").clamp(0, 10);
         }
+        let mut novidades = vec![];
         self.mudar("personagem", id, |p| {
             p["nivel"] = novo.into();
             p["xp"] = xp.into();
@@ -145,7 +147,77 @@ impl Nucleo {
             if let Some(classe) = f["linha"][0].as_str().and_then(|c| c.strip_suffix(&format!(" {nivel}"))).map(|c| format!("{c} {novo}")) {
                 f["linha"][0] = classe.into();
             }
+            novidades = entregar(f, novo);
         });
+        if !novidades.is_empty() {
+            feito.avisos[0] += &format!(". Chegou: {}", novidades.join(", "));
+        }
         Ok(feito)
     }
+}
+
+/// O que as escolhas da criação (web/mesa/js/escolhas.js) guardaram para este nível: “Nível 3 · Frenesi” vira “Frenesi”,
+/// “Nível 3 · Magia de 1º círculo: Sono” vai para as magias, e o sopro do draconato cresce. Devolve os nomes do que chegou.
+fn entregar(f: &mut Value, novo: usize) -> Vec<String> {
+    let mut chegou = vec![];
+    let (con, car) = (modificador_da(f, "CON"), modificador_da(f, "CAR"));
+    let mut magias = vec![];
+    let sabe_magia = f["magia"]["lista"].is_array();
+    if let Some(caracteristicas) = f["caracteristicas"].as_array_mut() {
+        caracteristicas.retain_mut(|c| {
+            let nome = c[0].as_str().unwrap_or("");
+            let Some(resto) = nome
+                .strip_prefix("Nível ")
+                .and_then(|r| r.split_once(" · "))
+                .filter(|(n, _)| n.parse::<usize>().is_ok_and(|n| n <= novo))
+                .map(|(_, r)| r.to_string())
+            else {
+                return true;
+            };
+            let magia = resto.strip_prefix("Magia de ").and_then(|r| r.split_once(" círculo: "));
+            chegou.push(magia.map_or(resto.as_str(), |(_, m)| m).to_string());
+            if let Some((circulo, m)) = magia.filter(|_| sabe_magia) {
+                magias.push(json!([circulo, m, c[1]]));
+                return false;
+            }
+            c[0] = resto.into();
+            true
+        });
+    }
+    if let Some(lista) = f["magia"].get_mut("lista").and_then(Value::as_array_mut) {
+        lista.extend(magias);
+    }
+    if chegou.iter().any(|n| n == "Resiliência Dracônica") {
+        f["pv"] = (inteiro(f, "pv") + 3).into();
+        f["pvNivel"] = (inteiro(f, "pvNivel") + 1).into();
+        if !f["regras"].is_object() {
+            f["regras"] = json!({});
+        }
+        if f["regras"]["ca"].is_null() {
+            f["regras"]["ca"] = "CAR".into();
+            if texto(f, "caNota").starts_with("Sem armadura") {
+                f["ca"] = (inteiro(f, "ca") + car).into();
+            }
+        }
+    }
+    let dados = match novo {
+        ..5 => 1,
+        5..11 => 2,
+        11..17 => 3,
+        _ => 4,
+    };
+    for a in f["ataques"].as_array_mut().into_iter().flatten().filter(|a| a[0].as_str().is_some_and(|n| n.starts_with("Sopro "))) {
+        let Some((antes, tipo)) = a[2].as_str().and_then(|d| d.split_once("d10 ")).map(|(n, t)| (n.to_string(), t.to_string())) else { continue };
+        if antes != dados.to_string() {
+            a[2] = format!("{dados}d10 {tipo}").into();
+            chegou.push(format!("{} com {dados}d10", a[0].as_str().unwrap_or("")));
+        }
+        if let Some((comeco, fim)) = a[3].as_str().and_then(|n| n.split_once("CD ")).and_then(|(c, r)| Some((c.to_string(), r.split_once(':')?.1.to_string()))) {
+            a[3] = format!("{comeco}CD {}:{fim}", 8 + proficiencia(novo) + con).into();
+        }
+    }
+    chegou
+}
+fn modificador_da(f: &Value, atributo: &str) -> i32 {
+    (f["atributos"][atributo].as_f64().unwrap_or(10.0) as i32 - 10).div_euclid(2)
 }

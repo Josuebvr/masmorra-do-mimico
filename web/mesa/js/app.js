@@ -2,7 +2,7 @@
    Entrada, lista de mesas e a escolha entre a tela do mestre e a do jogador. */
 
 import { api, conectar, mesa, ouvir, token } from "./conexao.js";
-import { $, avisar, botao, botaoIcone, campo, confirmar, h, icone } from "./base.js";
+import { $, avisar, botao, botaoIcone, campo, confirmar, h, icone, obra } from "./base.js";
 import { copiar, linkDoConvite } from "./ajustes.js";
 import { telaJogador } from "./jogador.js";
 import { telaMestre } from "./mestre.js";
@@ -31,7 +31,7 @@ function telaEntrada(criar = false, recado = "") {
         rotear();
       } catch (x) { erro.textContent = x.message; } finally { ir.disabled = false; }
     } }, campo("Nome", nome), criar && campo("E-mail", email), campo("Senha", senha), criar && h("p", { classe: "dica" }, "Nome com 3 a 20 caracteres. Senha com pelo menos 8. O e-mail serve para recuperar a senha e ninguém mais vê."), erro, ir, !criar && h("a", { href: "/comunidade/#recuperar", classe: "botao-texto" }, "Esqueci minha senha")),
-    h("a", { href: "/", classe: "voltar" }, "← Voltar para o site"))));
+    h("a", { href: "/", classe: "voltar" }, "← Voltar para o site"), obra())));
   nome.focus();
 }
 
@@ -55,7 +55,7 @@ async function telaMesas() {
     h("div", { classe: "mesas-novo" },
       r.pode_criar && h("form", { classe: "caixa", onsubmit: tentar(async () => { location.hash = (await api("POST", "/api/mesas", { nome: nome.value })).id; }) }, h("h2", null, "Mestrar"), h("p", { classe: "dica" }, "Você prepara tudo e convida os jogadores."), nome, h("button", { classe: "botao principal" }, "Criar mesa")),
       h("form", { classe: "caixa", onsubmit: tentar(() => aceitar(codigo.value.trim().split("convite=").pop())) }, h("h2", null, "Jogar"), h("p", { classe: "dica" }, "O mestre manda o convite."), codigo, h("button", { classe: "botao principal" }, "Entrar na mesa"))),
-    !r.pode_criar && h("p", { classe: "dica" }, "Quer mestrar? Só quem tem a tag de mestre cria campanhas. Peça a um admin.")));
+    !r.pode_criar && h("p", { classe: "dica" }, "Quer mestrar? Só quem tem a tag de mestre cria campanhas. Peça a um admin."), obra()));
 }
 async function aceitar(c) {
   const { id } = await api("POST", "/api/mesas/entrar", { convite: c });

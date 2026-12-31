@@ -35,6 +35,13 @@ async function enviarSons(varios = true) {
   return v;
 }
 
+/** Cria um clima com músicas do computador. Devolve o número dele, ou nada. */
+export async function novoClima() {
+  const nome = await perguntar("Novo clima", "Nome, como “Taverna” ou “Chefe final”", "", "Escolher músicas");
+  const faixas = nome ? await enviarSons() : [], id = novoId();
+  if (faixas.length && gravar("clima", id, { nome, faixas, aleatorio: true })) return id;
+}
+
 export function abaSons() {
   const s = atual(), m = s.musica, ligados = new Map((s.ambientes || []).map((a) => [a.id, a]));
   const grupos = Map.groupBy(todos("clima"), (c) => c.grupo || "Climas"), cats = Map.groupBy(todos("efeito"), (e) => e.categoria || "Efeitos");
@@ -45,12 +52,7 @@ export function abaSons() {
     h("section", { classe: "tocando" }, m ? [h("div", null, h("small", null, doc("clima", m.clima)?.nome || "Música"), h("b", null, m.nome)),
       h("label", { classe: "volume" }, "Volume para todos", h("input", { type: "range", min: 0, max: 1, step: 0.05, valor: m.nivel ?? 1, onchange: (e) => { const f = doc("clima", m.clima)?.faixas?.[m.faixa]; gravar("som", 0, { musica: { ...m, nivel: +e.target.value, volume: (f?.volume ?? 1) * e.target.value } }); } })),
       botao("Outra faixa", proximaFaixa), botao("Parar", pararMusica, { classe: "perigo" })] : h("p", { classe: "dica" }, "Nenhuma música tocando. Clique num clima para todos ouvirem.")),
-    h("header", { classe: "secao" }, h("h2", null, "Músicas"), botao("Novo clima", async () => {
-      const nome = await perguntar("Novo clima", "Nome, como “Taverna” ou “Chefe final”", "", "Escolher músicas");
-      if (!nome) return;
-      const faixas = await enviarSons();
-      if (faixas.length) gravar("clima", novoId(), { nome, faixas, aleatorio: true });
-    })),
+    h("header", { classe: "secao" }, h("h2", null, "Músicas"), botao("Novo clima", novoClima)),
     !grupos.size && vazio("Envie suas músicas, ou importe a campanha em Ajustes."),
     [...grupos].map(([g, lista]) => h("div", { chave: g }, h("h3", null, g), h("div", { classe: "climas" }, lista.map((c) => h("div", { classe: "clima" + (m?.clima === c.id ? " ligado" : ""), chave: "c" + c.id },
       h("button", { type: "button", onclick: () => (m?.clima === c.id ? pararMusica() : tocarClima(c.id)) }, h("b", null, c.nome), h("small", null, `${(c.faixas || []).length} ${(c.faixas || []).length === 1 ? "faixa" : "faixas"}`)),

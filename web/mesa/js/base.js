@@ -164,6 +164,8 @@ export function dialogo(titulo, conteudo, { classe = "" } = {}) {
     d.showModal();
   });
 }
+/** A assinatura de quem fez o site. */
+export const obra = () => h("a", { classe: "obra", href: "https://josuebvr.github.io/opificio/", target: "_blank", rel: "noopener", title: "Uma obra do Opifício" }, h("img", { src: "/assets/op0011-linha.svg", width: 85, height: 20, alt: "Op. 0011, uma obra do Opifício" }));
 export const confirmar = (titulo, texto, acao = "Confirmar", perigo = true) =>
   dialogo(titulo, (fechar) => [
     h("p", { classe: "dialogo-texto" }, texto),
