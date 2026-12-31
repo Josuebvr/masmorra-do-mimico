@@ -719,7 +719,7 @@ fn bau_entrega_o_que_tem_uma_vez_so() {
     bau(&mut n, 90, json!({ "cobre": 1250, "itens": [{ "nome": "Pão", "plural": "pães", "n": 3 }, { "nome": "Rubi estrelado", "n": 1 }] }));
     let v = json!(n.visao("ana")).to_string();
     assert!(!v.contains("Rubi") && !v.contains("1250"), "{v}");
-    assert_eq!(n.visao("ana")["mapa"]["baus"], json!([{ "id": 90, "tipo": "bau", "x": 0.15, "y": 0.05, "larg": 1, "alt": 1, "solto": null, "aberto": false }]));
+    assert_eq!(n.visao("ana")["mapa"]["baus"], json!([{ "id": 90, "tipo": "bau", "x": 0.15, "y": 0.05, "larg": 1, "alt": 1, "solto": null, "aberto": false, "trancado": false, "falhas": 0, "arrombado": false }]));
     assert_eq!(abrir(&mut n, Papel::Jogador("caio"), 1, 90).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(abrir(&mut n, ana, 1, 90).unwrap().noticia.unwrap(), "Bruna achou no baú: 12 PO, 5 PP, 3 pães, Rubi estrelado");
     assert_eq!(p(&n, 1)["ficha"]["equipamento"], json!(["Corda", "5 pães", "Rubi estrelado"]));
@@ -742,7 +742,9 @@ fn bau_so_abre_de_perto_e_a_vista() {
     assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "longe");
     assert_eq!(abrir(&mut n, ana, 1, 91).unwrap_err(), INEXISTENTE, "está na névoa");
     assert_eq!(abrir(&mut n, ana, 1, 92).unwrap_err(), INEXISTENTE);
-    assert_eq!(abrir(&mut n, ana, 1, 93).unwrap_err(), "trancado");
+    assert_eq!(n.visao("ana")["mapa"]["baus"][1]["trancado"], false, "ainda ninguém tentou");
+    abrir(&mut n, ana, 1, 93).unwrap();
+    assert_eq!((&n.visao("ana")["mapa"]["baus"][1]["trancado"], &n.doc("bau", 93).unwrap()["trancado"]), (&json!(true), &json!(true)));
     assert_eq!(n.visao("ana")["mapa"]["baus"].as_array().unwrap().len(), 2);
     assert_eq!(abrir(&mut n, Papel::Jogador("caio"), 2, 93).unwrap_err(), "sem_peca");
     // O mestre entrega de onde quiser, e vazio também conta.
@@ -759,20 +761,38 @@ fn bau_so_abre_de_perto_e_a_vista() {
 fn dois_descansos_curtos_por_longo() {
     let mut n = mesa();
     let ana = Papel::Jogador("ana");
-    n.mudar("personagem", 1, |p| p["ferimento"] = 15.into());
+    let curto = |n: &mut Nucleo| n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoCurto, &mut seis).map(|f| f.rolagem.map(|r| (r.2.total, r.2.detalhe)));
+    // Com a vida cheia, nenhum dado se gasta.
+    assert_eq!(curto(&mut n).unwrap(), None);
+    assert_eq!(p(&n, 1)["dados_gastos"], Value::Null);
+    n.mudar("personagem", 1, |p| p["ferimento"] = 10.into());
     assert_eq!(n.agir(ana, 1, AcaoPersonagem::DadoDeVida, &mut seis).unwrap_err(), "so_no_descanso");
-    let curto = |n: &mut Nucleo| n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoCurto, &mut seis).map(|_| ());
-    curto(&mut n).unwrap();
-    n.agir(ana, 1, AcaoPersonagem::DadoDeVida, &mut seis).unwrap();
-    assert_eq!(p(&n, 1)["ferimento"], 8);
-    curto(&mut n).unwrap();
+    // Faltam 10 PV e cada dado dá 6 + 1: dois bastam, e o terceiro fica guardado.
+    assert_eq!(curto(&mut n).unwrap(), Some((14, "2d8 [6, 6] + 2".into())));
+    assert_eq!((&p(&n, 1)["ferimento"], &p(&n, 1)["dados_gastos"]), (&json!(0), &json!(2)));
     assert_eq!(curto(&mut n).unwrap_err(), "sem_descanso_curto");
     n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoLongo(Diaria::default()), &mut seis).unwrap();
-    assert_eq!(n.agir(ana, 1, AcaoPersonagem::DadoDeVida, &mut seis).unwrap_err(), "so_no_descanso");
+    assert_eq!(p(&n, 1)["dados_gastos"], 0);
     curto(&mut n).unwrap();
-    // A luta interrompe o descanso.
-    n.lutar(montar(vec![1], vec![(5, 1)]), &mut seis, 0).unwrap();
-    assert_eq!(p(&n, 1)["respiro"], false);
+}
+
+#[test]
+fn dados_de_vida_de_duas_classes_e_minimo() {
+    let mut n = mesa();
+    n.mudar("personagem", 1, |p| {
+        p["ferimento"] = 19.into();
+        p["dados_gastos"] = 1.into();
+        p["ficha"]["dv"] = "2d8 + 1d6".into();
+        p["ficha"]["atributos"]["CON"] = 6.into();
+        p["ficha"]["caracteristicas"] = json!([["Mesa Farta", "come bem"]]);
+    });
+    let mut um = |_: u32| 1;
+    let r = n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoCurto, &mut um).unwrap().rolagem.unwrap().2;
+    assert_eq!((r.total, r.detalhe.as_str()), (4, "1d8 [1] + 1d6 [1] − 4, mínimo 1 por dado + 2 da Mesa Farta"));
+    assert_eq!((&p(&n, 1)["ferimento"], &p(&n, 1)["dados_gastos"]), (&json!(15), &json!(3)));
+    // Sem dados sobrando, o descanso vale do mesmo jeito.
+    assert!(n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoCurto, &mut um).unwrap().rolagem.is_none());
+    assert_eq!(n.agir(Papel::Mestre, 1, AcaoPersonagem::DadoDeVida, &mut um).unwrap_err(), "sem_recurso");
 }
 
 #[test]
@@ -803,4 +823,73 @@ fn descanso_longo_gasta_comida_e_a_falta_cansa() {
     assert_eq!((&p(&n, 1)["falhas"], &p(&n, 1)["exaustao"]), (&json!(0), &json!(5)));
     n.agir(Papel::Mestre, 1, AcaoPersonagem::Condicao { nome: "Exausto".into() }, &mut seis).unwrap();
     assert_eq!((&p(&n, 1)["condicoes"], &p(&n, 1)["exaustao"]), (&json!([]), &json!(0)));
+}
+
+fn destrancar(n: &mut Nucleo, quem: Papel, id: Id, bau: Id, jeito: Jeito, natural: u32) -> Resposta {
+    n.agir(quem, id, AcaoPersonagem::Destrancar { bau, jeito, modo: Modo::Normal }, &mut |_| natural)
+}
+
+#[test]
+fn trancado_abre_com_ferramentas_ou_na_forca() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    bau(&mut n, 90, json!({ "trancado": true, "cobre": 500 }));
+    assert_eq!(destrancar(&mut n, ana, 1, 90, Jeito::Ferramentas, 20).unwrap_err(), "sem_ferramentas");
+    // DES 14 (+2), sem treino: 12 não passa na CD 15, e 13 passa.
+    n.mudar("personagem", 1, |p| p["ficha"]["equipamento"] = json!(["Ferramentas de ladrão"]));
+    let f = destrancar(&mut n, ana, 1, 90, Jeito::Ferramentas, 12).unwrap();
+    assert_eq!((f.rolagem.unwrap().1.as_str(), &n.visao("ana")["mapa"]["baus"][0]["falhas"]), ("Destrancar o baú: não cedeu", &json!(1)));
+    let f = destrancar(&mut n, ana, 1, 90, Jeito::Ferramentas, 13).unwrap();
+    assert_eq!((f.rolagem.unwrap().1.as_str(), f.noticia.is_some(), &p(&n, 1)["dinheiro"]), ("Destrancar o baú: conseguiu", true, &json!(500)));
+    // Treino na ferramenta e na perícia: soma a proficiência uma vez e rola com vantagem.
+    n.mudar("personagem", 1, |p| (p["ficha"]["pericias"], p["ficha"]["proficiencias"]) = (json!(["Prestidigitação"]), "ferramentas de ladrão".into()));
+    bau(&mut n, 91, json!({ "trancado": true }));
+    let r = destrancar(&mut n, ana, 1, 91, Jeito::Ferramentas, 10).unwrap().rolagem.unwrap().2;
+    assert_eq!((r.total, r.detalhe.as_str()), (14, "d20 [10, descarta 10] + 4"));
+    // Na força a CD sobe 5, e o que não cede nem rola.
+    let f = destrancar(&mut n, ana, 1, 91, Jeito::Forca, 19).unwrap();
+    assert_eq!(f.rolagem.unwrap().1, "Arrombar o baú: não cedeu");
+    destrancar(&mut n, ana, 1, 91, Jeito::Forca, 20).unwrap();
+    assert_eq!(n.doc("bau", 91).unwrap()["aberto"], true);
+    bau(&mut n, 92, json!({ "trancado": true, "cd": 99 }));
+    assert_eq!(destrancar(&mut n, ana, 1, 92, Jeito::Forca, 20).unwrap_err(), "nao_cede");
+}
+
+#[test]
+fn na_luta_uma_tentativa_por_turno() {
+    let mut n = lutando();
+    let ana = Papel::Jogador("ana");
+    bau(&mut n, 90, json!({ "trancado": true }));
+    if n.combate().unwrap().personagem_da_vez() != Some(1) {
+        let k = n.combate().unwrap();
+        let vez = k.participantes.iter().find(|x| x.personagem == Some(1)).unwrap().id;
+        n.lutar(AcaoCombate::Vez { id: vez }, &mut seis, 0).unwrap();
+    }
+    destrancar(&mut n, ana, 1, 90, Jeito::Forca, 2).unwrap();
+    assert_eq!(destrancar(&mut n, ana, 1, 90, Jeito::Forca, 20).unwrap_err(), "ja_tentou");
+}
+
+#[test]
+fn porta_fechada_segura_quem_anda() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    // Entre a primeira casa e a segunda, na linha de cima. A peça de Bruna está em 0,05 0,05.
+    bau(&mut n, 90, json!({ "tipo": "porta", "x": 0.1, "y": 0.05, "larg": 0.5, "alt": 1 }));
+    assert_eq!(n.mover(ana, 50, 0.25, 0.05).unwrap_err(), "porta_fechada");
+    n.mover(ana, 50, 0.05, 0.15).unwrap();
+    n.mover(ana, 50, 0.25, 0.15).unwrap();
+    n.mover(ana, 50, 0.15, 0.05).unwrap();
+    assert_eq!(n.mover(ana, 50, 0.05, 0.05).unwrap_err(), "porta_fechada");
+    assert!(abrir(&mut n, ana, 1, 90).unwrap().noticia.is_none());
+    n.mover(ana, 50, 0.05, 0.05).unwrap();
+    // Fecha de novo, menos depois de arrombada.
+    abrir(&mut n, ana, 1, 90).unwrap();
+    assert_eq!(n.doc("bau", 90).unwrap()["aberto"], false);
+    n.mudar("bau", 90, |b| b["trancado"] = true.into());
+    destrancar(&mut n, ana, 1, 90, Jeito::Forca, 20).unwrap();
+    assert_eq!(n.visao("ana")["mapa"]["baus"][0]["aberto"], true);
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "arrombada");
+    // A escondida não denuncia que existe.
+    n.mudar("bau", 90, |b| (b["aberto"], b["oculto"]) = (false.into(), true.into()));
+    n.mover(ana, 50, 0.25, 0.05).unwrap();
 }

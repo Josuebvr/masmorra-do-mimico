@@ -1,7 +1,7 @@
 /* A lista de onde saem os inimigos: as criaturas da campanha e as do bestiário pronto, com a ficha de cada uma. */
 
 import { gravar, todos } from "./conexao.js";
-import { ATRIBUTOS, botao, botaoIcone, dialogo, escolha, h, normal, novoId, pintar, sinal } from "./base.js";
+import { ATRIBUTOS, botao, botaoIcone, dialogo, escolha, h, normal, temTudo, novoId, pintar, sinal } from "./base.js";
 import { rosto } from "./arquivos.js";
 import { rostoDe } from "./palco.js";
 import { rolar } from "./conversa.js";
@@ -54,7 +54,7 @@ export async function abrirBestiario(titulo, { escolher, quantos, gente = [], do
     const linha = (chave, c, f, n, ficha) => h("li", { chave }, h("button", { type: "button", classe: n ? "marcada" : "", onclick: toque(f) }, rosto(rostoDe(c), c.nome, c.cor), h("span", null, h("b", null, c.nome), h("small", null, c.nota ?? numerosDe(c))), n > 0 && h("strong", null, `${n}×`)),
       ficha && botaoIcone("olho", `Ver a ficha: ${c.nome}`, ficha));
     const repintar = () => {
-      const q = normal(busca), acha = (c) => !q || (c.busca ?? normal(c.nome)).includes(q), [de, ate] = faixa.split("-").map(Number), xp = (c) => XP_POR_ND[c.nd] || 0;
+      const q = normal(busca), acha = (c) => !q || temTudo(c.busca ?? normal(c.nome), q), [de, ate] = faixa.split("-").map(Number), xp = (c) => XP_POR_ND[c.nd] || 0;
       const livre = !grupo && !faixa, daMesa = campanha && livre ? todos("criatura").filter(acha) : [], outros = livre ? gente.filter(acha) : [];
       const prontas = criaturas.filter((c) => acha(c) && (!grupo || c.grupo === grupo) && (!faixa || (xp(c) >= de && xp(c) <= ate)));
       const conta = (c) => { const ja = quantos && todos("criatura").find((x) => x.pronta === c.nome); return ja ? quantos(ja.id) : 0; };

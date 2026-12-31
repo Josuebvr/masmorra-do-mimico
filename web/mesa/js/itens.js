@@ -2,7 +2,7 @@
 
 import { doc, enviar, mesa } from "./conexao.js";
 import { imagem } from "./arquivos.js";
-import { avisar, botao, botaoIcone, campo, dialogo, escolha, h, markdown, normal, pintar } from "./base.js";
+import { avisar, botao, botaoIcone, campo, dialogo, escolha, h, markdown, normal, temTudo, pintar } from "./base.js";
 import { CREDITO, itens } from "./prontos.js";
 import { ARMADURAS, ARMAS, PO, ataqueDe, caVestindo, classeDe, dinheiro, dinheiroDe, menosUm, modsDe, notaDaArma, plural, reconhecer, usaArma, usaArmadura, vestido } from "./equipamento.js";
 import { VALOR, seGasta } from "./tesouros.js";
@@ -10,6 +10,7 @@ import { redondo, valorDe as valorEmCobre } from "./lojas.js";
 import { mil } from "./niveis.js";
 import { golpesDeCura } from "./alvo.js";
 import { dentroDoPacote, mantimentos } from "./comida.js";
+import { verMagia } from "./magias.js";
 
 const valorDe = (x) => (x.preco != null ? dinheiro(x.preco) + (x.junto ? ` (${x.junto})` : "") : VALOR[x.raridade] ? `vale perto de ${mil(VALOR[x.raridade] / (seGasta(x) ? 2 : 1))} PO` : "");
 /** Uma linha: o que o item faz em números, ou de que tipo é. */
@@ -20,6 +21,8 @@ export function resumoDe(x) {
   return x.raridade ? (x.raridade === "varia" ? "raridade varia" : x.raridade) : x.grupo;
 }
 
+/** "Pergaminho de magia: Sono (1º círculo)" → "Sono". */
+const magiaDe = (t) => t.match(/: (.+) \((?:truque|\dº círculo)\)$/)?.[1];
 /** A ficha de um item. `acoes(fechar)` põe botões embaixo; `titulo` é o nome escrito na bolsa; `valor: false` esconde o preço, que na loja é outro. */
 export async function mostrarItem(x, { titulo = x.nome, base = x.id, acoes, raridade = x.raridade, valor = true } = {}) {
   if (x.base?.length === 1 && base === x.id) base = x.base[0];
@@ -32,6 +35,7 @@ export async function mostrarItem(x, { titulo = x.nome, base = x.id, acoes, rari
     v && h("p", null, h("b", null, resumoDe(v)), v.forca > 0 && ` · pede Força ${v.forca}, senão anda 3 m a menos`, v.barulho && " · desvantagem em Furtividade"),
     (x.texto || []).length > 0 && h("div", { classe: "texto-item" }, markdown(x.texto.join("\n\n"))),
     a && c?.maestrias[a.maestria] && h("p", { classe: "dica" }, h("b", null, `Maestria, ${a.maestria}: `), c.maestrias[a.maestria], " Só bárbaro, guerreiro, ladino, paladino e patrulheiro usam maestria."),
+    x.id === "spell-scroll" && magiaDe(titulo) && h("div", null, botao("Ler a magia do pergaminho", () => verMagia(magiaDe(titulo)))),
     acoes?.(fechar), !x.meu && !x.nosso && h("small", { classe: "credito" }, "SRD 5.2.1, Wizards of the Coast LLC, CC BY 4.0.")), { classe: "medio" });
 }
 export async function verItem(id, extra) {
@@ -42,24 +46,26 @@ export async function verItem(id, extra) {
 /* ---------- A lista ---------- */
 
 const RARIDADES = [["", "Qualquer raridade"], ["nada", "Sem magia"], ["comum", "Comum"], ["incomum", "Incomum"], ["raro", "Raro"], ["muito raro", "Muito raro"], ["lendário", "Lendário"], ["artefato", "Artefato"]];
+/** Um pergaminho para cada magia, a partir da ficha única do livro. */
+const pergaminhos = (c) => { const x = c.porId.get("spell-scroll"); return !x ? [] : c.magias.map(([magia, n]) => { const nome = `${x.nome}: ${magia} (${n ? `${n}º círculo` : "truque"})`; return { ...x, chave: "p" + magia, nome, magia, circulo: n, raridade: n < 2 ? "comum" : n < 4 ? "incomum" : n < 6 ? "raro" : n < 9 ? "muito raro" : "lendário", busca: normal(nome) }; }); };
 /** `escolher(item, raridade)` devolve o que avisar. A lista continua aberta para pôr mais de um. */
 export async function abrirItens(titulo, { escolher, rotulo = "Pôr", outro }) {
   const c = await itens();
   if (!c) return;
-  const lista = c.itens, grupos = [...new Set(lista.map((x) => x.grupo))];
+  const lista = c.itens.flatMap((x) => (x.id === "spell-scroll" ? [{ ...x, nome: `${x.nome}, sorteado` }, ...pergaminhos(c)] : [x])), grupos = [...new Set(lista.map((x) => x.grupo))];
   let busca = "", grupo = "", raridade = "";
   const combina = (x) => !raridade || (raridade === "nada" ? !x.raridade : x.raridade === raridade || (x.raridade === "varia" && (x.id === "spell-scroll" || x.versoes?.some(([, r]) => r === raridade))));
   return dialogo(titulo, (fechar) => {
     const caixa = h("div", { classe: "secoes" });
     const repintar = () => {
-      const q = normal(busca), acham = lista.filter((x) => (!q || x.busca.includes(q)) && (!grupo || x.grupo === grupo) && combina(x));
+      const q = normal(busca), acham = lista.filter((x) => (!x.magia || q || grupo === x.grupo) && (!q || temTudo(x.busca, q)) && (!grupo || x.grupo === grupo) && combina(x));
       pintar(caixa,
         h("div", { classe: "linha busca-bestiario", chave: "busca" }, h("input", { type: "search", classe: "cresce", placeholder: "Procurar: poção, anel, +1, longsword…", "aria-label": "Procurar item", valor: busca, oninput: (e) => { busca = e.target.value; repintar(); } }),
           escolha(grupo, [["", "Todos os tipos"], ...grupos], (v) => { grupo = v; repintar(); }, { "aria-label": "Tipo" }), escolha(raridade, RARIDADES, (v) => { raridade = v; repintar(); }, { "aria-label": "Raridade" }),
           botao("Pronto", () => fechar(), { classe: "principal" })),
         h("div", { classe: "bestiario itens", chave: "lista" },
           outro && busca.trim() && h("div", { chave: "outro" }, botao(`Pôr “${busca.trim()}” como escrevi`, () => { avisar(outro(busca.trim())); busca = ""; repintar(); })),
-          [...Map.groupBy(acham, (x) => (x.meu ? "Itens da campanha" : x.grupo))].map(([g, v]) => [h("h3", null, g), h("ul", null, v.map((x) => h("li", { chave: x.id },
+          [...Map.groupBy(acham, (x) => (x.meu ? "Itens da campanha" : x.grupo))].map(([g, v]) => [h("h3", null, g), h("ul", null, v.map((x) => h("li", { chave: x.chave || x.id },
             h("button", { type: "button", onclick: () => mostrarItem(x) }, h("span", { classe: "marca-raridade", "data-raridade": x.raridade || "" }), h("span", null, h("b", null, x.nome), h("small", null, [resumoDe(x), x.preco != null && dinheiro(x.preco)].filter(Boolean).join(" · ")))),
             escolher && botao(rotulo, () => { const t = escolher(x, raridade); if (t) avisar(t); }, { classe: "pequeno", "aria-label": `${rotulo} ${x.nome}` }))))]),
           !acham.length && h("p", { classe: "dica" }, outro ? "Nada com esse nome no catálogo, mas você pode pôr assim mesmo." : "Nada com esse nome."),

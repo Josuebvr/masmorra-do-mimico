@@ -158,7 +158,7 @@ por minuto e seis por dia para cada endereço.
   "Só para mim" (`notas`) e o que a cena usa: combates (documentos `encontro` com o campo `cena`), mapa, personagens (`npcs`), tesouros e música.
   O texto se salva sozinho. A cena inteira só vai para o mestre. As abas Aventura e Diário se chamam `cenas` e `historia` no código.
 - A mesa nova mostra os primeiros passos e pode carregar uma aventura de exemplo (`web/mesa/exemplo/`), que sai inteira por Ajustes.
-- Jogador sem personagem cria o próprio em seis passos (`js/criar.js`). As escolhas dentro da raça e da classe (cor do dragão, linhagem, patrono, deus, domínio, estilo) estão em `js/escolhas.js`; o que só chega num nível maior fica na ficha como “Nível 3 · …”, e o servidor entrega ao subir (`src/mesa/progresso.rs`). O equipamento inicial de cada classe está em `js/equipamento.js`. O mestre pode desligar isso em Ajustes.
+- Jogador sem personagem cria o próprio em até sete passos (`js/criar.js`; quem não usa magia pula o das magias). As escolhas dentro da raça e da classe (cor do dragão, linhagem, patrono, deus, domínio, estilo) estão em `js/escolhas.js`; o que só chega num nível maior fica na ficha como “Nível 3 · …”, e o servidor entrega ao subir (`src/mesa/progresso.rs`). O equipamento inicial de cada classe está em `js/equipamento.js`. O mestre pode desligar isso em Ajustes.
 - Gerador de mapas (`web/mapas/js/`): `gerar.js` decide salas, corredores e portas a partir do código, `natureza.js` faz as cavernas, florestas, estradas e acampamentos (com trilhas e rios), `lugares.js` escolhe o que há em cada
   sala, `objetos.js` tem os objetos, `desenhar.js` pinta e `editor.js` é a tela, usada na página `/mapas/` e na janela da mesa.
   O mesmo código dá sempre o mesmo mapa: mudar o sorteio muda os mapas dos códigos antigos (os que já estão numa mesa são imagens e não mudam).
@@ -170,15 +170,22 @@ por minuto e seis por dia para cada endereço.
   as campanhas reconhecem a criatura pelo nome (campo `pronta`).
 - Encontro rápido (`js/encontro-rapido.js`): sorteia inimigos de um tema até perto do XP que o grupo aguenta
   (`js/encontros.js`). Os temas e os lugares ficam no gerador do bestiário.
-- O catálogo de itens (`web/mesa/itens.json`) tem 453 itens e sai de `node ferramentas/montar-itens.mjs <pasta com os
-  arquivos do 5e-bits>`. Os itens que o mestre cria são documentos `item` e entram na frente do catálogo.
+- O catálogo de itens (`web/mesa/itens.json`) tem 523 itens e sai de `node ferramentas/montar-itens.mjs <pasta com os
+  arquivos do 5e-bits>`. Montarias, veículos, venenos e miudezas que a base não traz estão em `ferramentas/mais-itens.mjs`. Os itens que o mestre cria são documentos `item` e entram na frente do catálogo.
+- As magias (`web/mesa/magias.json`) são as 339 do SRD 5.2.1, com as classes de cada uma, e saem de
+  `node ferramentas/montar-magias.mjs`. `js/magias.js` sabe em que nível cada classe chega em cada círculo e quantas prepara.
+  Cada magia vira também um pergaminho no catálogo. Na ficha, a magia com `"extra"` no fim não conta no limite.
 - A bolsa guarda nomes de itens em `ficha.equipamento` e o dinheiro em `dinheiro`, em peças de cobre (`src/mesa/bolsa.rs`).
 - Lojas (`js/loja.js`, sorteio em `js/lojas.js`): o mestre mostra pelo palco, e `src/mesa/loja.rs` confere preço, estoque e
   moedas. Tesouros: `js/tesouro.js` e `js/tesouros.js`. As medidas e os preços dos sorteios são nossos.
 - Baús, caixotes, barris, sarcófagos, estantes, suportes de armas e carroças são documentos `bau`, um por objeto do mapa
   (`js/baus.js` os cria, `js/achados.js` sorteia o que há dentro pelo nível do grupo). O jogador só recebe a posição; o que há
   dentro fica com o mestre até alguém abrir de perto (`src/mesa/achados.rs`). Mapas antigos do gerador ganham os seus pelo código.
-- Descansos (`src/mesa/descanso.rs`, `js/mestre-descanso.js`): dois curtos por longo. O longo gasta comida e bebida da bolsa
+- Portas e grades também são documentos `bau`. Fechada, a porta segura a peça do jogador que cruza por ela em linha reta; as
+  paredes não seguram ninguém. O que está trancado pede um teste (`src/mesa/fechadura.rs`, `js/fechadura.js`): ferramentas de
+  ladrão contra a CD, ou força contra a CD + 5. O jogador só descobre que está trancado ao tentar, e nunca recebe a CD.
+- Descansos (`src/mesa/descanso.rs`, `js/mestre-descanso.js`): dois curtos por longo. No curto, quem está ferido
+  rola os dados de vida sozinho, até encher a vida ou acabarem os dados. O longo gasta comida e bebida da bolsa
   (`js/comida.js`) ou o preço de uma estalagem; quem fica sem comer ou beber ganha exaustão.
 - As criaturas, os itens e as classes, espécies e antecedentes (`js/classes.js`) vêm do System Reference Document 5.2.1, da
   Wizards of the Coast LLC, licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode). Só entra o que

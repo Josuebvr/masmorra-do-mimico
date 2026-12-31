@@ -214,6 +214,8 @@ export function corDe(nome = "") {
   for (const c of nome.toLowerCase()) n = (n * 31 + c.codePointAt(0)) >>> 0;
   return CORES[n % CORES.length];
 }
+/** Todas as palavras da busca aparecem no texto, em qualquer ordem. */
+export const temTudo = (texto, busca) => normal(busca).split(/\s+/).every((p) => texto.includes(p));
 export const normal = (t = "") => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 export const sinal = (n) => (n >= 0 ? `+${n}` : `−${-n}`);
 export const novoId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);

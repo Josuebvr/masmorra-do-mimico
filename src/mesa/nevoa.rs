@@ -147,7 +147,7 @@ impl Desenho {
 }
 
 impl Grade {
-    fn casas(&self) -> f64 {
+    pub fn casas(&self) -> f64 {
         self.casas.clamp(4.0, 300.0)
     }
     /// O lugar livre mais perto de `perto_de`, encaixado nas casas, para uma peça de `n` casas de lado.

@@ -1,13 +1,13 @@
-/* O material pronto do SRD 5.2.1: 329 criaturas com ficha inteira e 453 itens com texto.
-   Os arquivos são grandes, então só vêm quando alguém abre a lista. Eles saem de ferramentas/montar-bestiario.mjs
-   e ferramentas/montar-itens.mjs. */
+/* O material pronto do SRD 5.2.1: 329 criaturas com ficha inteira, os itens e as 339 magias.
+   Os arquivos são grandes, então só vêm quando alguém abre a lista. Eles saem de ferramentas/montar-bestiario.mjs,
+   montar-itens.mjs e montar-magias.mjs. */
 
 import { avisar, normal } from "./base.js";
 import { doc, mesa, todos } from "./conexao.js";
 import { indice } from "./equipamento.js";
 import { PARA_O_CATALOGO } from "./comida.js";
 
-export const CREDITO = "Criaturas, itens, classes e magias prontas usam material do System Reference Document 5.2.1 e do 5.1, da Wizards of the Coast LLC, disponíveis em dndbeyond.com/srd sob a licença Creative Commons Atribuição 4.0 (CC BY 4.0), com adaptações nossas. A tradução das criaturas e dos itens parte do projeto 5e-bits (licença MIT).";
+export const CREDITO = "Criaturas, itens, classes e magias prontas usam material do System Reference Document 5.2.1 e do 5.1, da Wizards of the Coast LLC, disponíveis em dndbeyond.com/srd sob a licença Creative Commons Atribuição 4.0 (CC BY 4.0), com adaptações nossas. A tradução das criaturas, dos itens e das magias parte do projeto 5e-bits (licença MIT).";
 
 /** Baixa uma vez só. Se a internet falhou, a próxima chamada tenta de novo. */
 const guardar = (arquivo, nome, preparar) => {
@@ -21,6 +21,14 @@ const guardar = (arquivo, nome, preparar) => {
 export const bestiario = guardar("bestiario.json", "O bestiário", ({ criaturas, temas }) => {
   for (const c of criaturas) c.busca = normal(`${c.nome} ${c.en} ${c.grupo}`);
   return { criaturas, temas, porId: new Map(criaturas.map((c) => [c.id, c])), porNome: new Map(criaturas.map((c) => [c.nome, c])) };
+});
+/** Nomes que as fichas usam e que no livro são outros. */
+const APELIDOS = { "mao magica": "mage-hand", "orbe cromatico": "chromatic-orb", maldicao: "hex", "golpe divino": "divine-smite", "protecao contra o bem e o mal": "protection-from-evil-and-good" };
+/** { lista, porId, achar }. `achar` encontra a magia pelo nome escrito na ficha ou no pergaminho. */
+export const grimorio = guardar("magias.json", "O livro de magias", (lista) => {
+  const porId = new Map(lista.map((m) => [m.id, m])), nomes = new Map(lista.flatMap((m) => [[normal(m.en), m], [normal(m.nome), m]]));
+  for (const m of lista) m.busca = normal(`${m.nome} ${m.en} ${m.escola}`);
+  return { lista, porId, achar: (nome = "") => { const t = normal(nome).trim(); return nomes.get(t) || porId.get(APELIDOS[t]); } };
 });
 const buscavel = (x) => normal(`${x.nome} ${x.en} ${x.grupo} ${x.raridade || ""}`);
 let livre = null, junto = null, chave = "";

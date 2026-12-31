@@ -1,4 +1,4 @@
-/* Criar personagem em seis passos. Tudo já vem escolhido: quem tem pressa só põe o nome. */
+/* Criar personagem em seis passos, ou sete para quem usa magia. Tudo já vem escolhido: quem tem pressa só põe o nome. */
 
 import { ATRIBUTOS, avisar, botao, campo, dialogo, escolha, h, pintar, sinal } from "./base.js";
 import { ANTECEDENTES, CLASSES, ESPECIES, atributosDe, bonusDoAntecedente, montarFicha, periciasLivres, sugestao } from "./classes.js";
@@ -6,8 +6,10 @@ import { PANTEOES, deusDe, efeitos, gruposDaClasse, gruposDaEspecie, marcado, tr
 import { oQueRola, golpeDe } from "./alvo.js";
 import { ARMADURAS, ARMAS, DO_ANTECEDENTE, KITS, OURO, PO, ataqueDe, caCom, comQuantos, dinheiro, forcaDoGolpe, lojaDe, precoDe, trocoDoKit, usaArma } from "./equipamento.js";
 import { verItem } from "./itens.js";
+import { CONJURA, buscaNova, completar, contagem, passoMagias, refazer } from "./magias.js";
+import { grimorio } from "./prontos.js";
 
-const PASSOS = ["Classe", "Caminho", "Origem", "Atributos", "Equipamento", "Nome"], NOME = 5;
+const PASSOS = ["Classe", "Caminho", "Origem", "Atributos", "Equipamento", "Magias", "Nome"], MAGIAS = 5, NOME = 6;
 const CORES = ["#f0845a", "#b794f4", "#4fd1a5", "#fcd34d", "#93c5fd", "#f0abfc", "#fca5a5", "#a3e635"];
 const emBranco = () => ({ pv: 10, ca: 10, prof: 2, dv: "1d8", desl: "9 m", linha: [], atributos: { FOR: 10, DES: 10, CON: 10, INT: 10, SAB: 10, CAR: 10 }, salvaguardas: [], pericias: [], ataques: [], recursos: [], caracteristicas: [], equipamento: [] });
 
@@ -74,14 +76,23 @@ const tracosDaEscolha = (s, g, nivel) => (g.quantas || g.id === "sentido" ? [] :
 
 /** Devolve { nome, epiteto, cor, ficha, dono? }, ou nada se a pessoa desistiu. `donos` só o mestre passa. */
 export function criarPersonagem({ nivel = 1, donos } = {}) {
-  let passo = 0, s = null, branco = false;
+  let passo = 0, s = null, branco = false, livro = null, busca = null;
   const eu = { nome: "", epiteto: "", cor: CORES[Math.floor(Math.random() * CORES.length)], dono: null };
   return dialogo(donos ? "Novo personagem" : "Criar meu personagem", (fechar) => {
     const caixa = h("div", { classe: "secoes criar" });
     const ir = (n) => { passo = n; repintar(); caixa.closest(".dialogo-corpo").scrollTop = 0; if (n === NOME) caixa.querySelector("#criar-nome input")?.focus(); };
+    /** O próximo passo, ou o anterior: quem não usa magia pula o das magias. */
+    const vizinho = (n) => { const p = passo + n; return p === MAGIAS && !CONJURA[s?.classe] ? p + n : p; };
+    /** As magias já vêm escolhidas, e os números acompanham o que mudou nos passos de antes. */
+    const prepararMagias = () => {
+      if (!livro || !CONJURA[s?.classe]) return;
+      const f = montarFicha({ ...s, magias: undefined }, nivel), mod = Math.floor((f.atributos[CLASSES[s.classe].magia[0]] - 10) / 2);
+      s.magias = s.magias ? refazer(livro, s.magias, nivel, mod) : refazer(livro, completar(livro, f.magia.lista, s.classe, nivel, mod).filter((l) => l[3] !== "extra"), nivel, mod);
+      return mod;
+    };
     const cartoes = (lista, atual, f, rotulo) => h("div", { classe: "escolhas", role: "group", "aria-label": rotulo }, Object.entries(lista).map(([nome, x]) => h("button", { type: "button", chave: nome, "aria-pressed": String(atual === nome), onclick: () => f(nome) }, h("b", null, nome), h("small", null, x.resumo))));
     /** Mudar a origem refaz bônus e perícias, mas guarda o que a pessoa já distribuiu. */
-    const origem = (campos) => { const antes = s; s = { ...sugestao(s.classe, campos.especie ?? s.especie, campos.antecedente ?? s.antecedente, { opcoes: s.opcoes, livre: s.livre, nivel }), pontos: antes.pontos, bonus: campos.antecedente ? undefined : antes.bonus, equipo: antes.equipo }; if (!s.bonus) s.bonus = bonusDoAntecedente(s.antecedente, s.classe); repintar(); };
+    const origem = (campos) => { const antes = s; s = { magias: antes.magias, ...sugestao(s.classe, campos.especie ?? s.especie, campos.antecedente ?? s.antecedente, { opcoes: s.opcoes, livre: s.livre, nivel }), pontos: antes.pontos, bonus: campos.antecedente ? undefined : antes.bonus, equipo: antes.equipo }; if (!s.bonus) s.bonus = bonusDoAntecedente(s.antecedente, s.classe); repintar(); };
     const largar = (grupos) => { for (const g of grupos) { delete s.opcoes[g.id]; delete s.livre[g.id]; delete s.livre[g.id + "-nome"]; } };
     /** Trocar uma escolha pode mudar quantas perícias há para marcar: só o que não cabe mais sai. */
     const mudar = (g, v) => {
@@ -93,7 +104,7 @@ export function criarPersonagem({ nivel = 1, donos } = {}) {
       repintar();
     };
     const paginas = [
-      () => [h("p", { classe: "dica" }, "O que o seu personagem sabe fazer?"), cartoes(CLASSES, s?.classe, (c) => { if (s?.classe !== c) { if (s) largar(gruposDaClasse(s, 20)); s = sugestao(c, s?.especie, undefined, { opcoes: s?.opcoes, livre: s?.livre, nivel }); } ir(1); }, "Classe"),
+      () => [h("p", { classe: "dica" }, "O que o seu personagem sabe fazer?"), cartoes(CLASSES, s?.classe, (c) => { if (s?.classe !== c) { if (s) largar(gruposDaClasse(s, 20)); s = sugestao(c, s?.especie, undefined, { opcoes: s?.opcoes, livre: s?.livre, nivel }); busca = buscaNova(c, true); if (CONJURA[c] && !livro) grimorio().then((g) => { livro = g; if (passo >= MAGIAS) repintar(); }); } ir(1); }, "Classe"),
         donos && h("div", null, botao("Prefiro uma ficha em branco", () => { branco = true; ir(NOME); }, { classe: "pequeno" }))],
       () => [h("p", { classe: "dica" }, "Já vem tudo marcado. Pode seguir, ou escolher do seu jeito."), escolhas(s, nivel, gruposDaClasse(s, nivel), mudar)],
       () => [h("h3", null, "Espécie"), cartoes(ESPECIES, s.especie, (especie) => { if (especie !== s.especie) largar(gruposDaEspecie(s)); origem({ especie }); }, "Espécie"), escolhas(s, nivel, gruposDaEspecie(s), mudar), h("h3", null, "O que fazia antes de se aventurar"), cartoes(ANTECEDENTES, s.antecedente, (antecedente) => origem({ antecedente }), "Antecedente")],
@@ -108,7 +119,9 @@ export function criarPersonagem({ nivel = 1, donos } = {}) {
           h("div", { classe: "gente-xp", role: "group", "aria-label": "Perícias" }, lista.map((p) => { const tem = s.pericias.includes(p); return h("button", { type: "button", chave: p, classe: "simples-chip", "aria-pressed": String(tem), disabled: !tem && s.pericias.length >= quantas, onclick: () => { s.pericias = tem ? s.pericias.filter((x) => x !== p) : [...s.pericias, p]; repintar(); } }, p); }))];
       },
       () => equipamento(s, nivel, repintar),
+      () => { const mod = prepararMagias(); return livro ? passoMagias(livro, busca, s, nivel, mod, repintar) : h("p", { classe: "dica" }, "Abrindo o livro de magias…"); },
       () => {
+        if (!branco) prepararMagias();
         const f = branco ? emBranco() : montarFicha(s, nivel);
         const criar = (e) => { e.preventDefault(); if (!eu.nome.trim()) return avisar("Falta o nome."); fechar({ nome: eu.nome.trim(), epiteto: eu.epiteto.trim(), cor: eu.cor, ficha: f, ...(donos && { dono: eu.dono }) }); };
         return h("form", { classe: "secoes", id: "criar-nome", onsubmit: criar },
@@ -119,12 +132,12 @@ export function criarPersonagem({ nivel = 1, donos } = {}) {
       },
     ];
     const repintar = () => {
-      const falta = passo === 3 && s ? periciasLivres(s, nivel).quantas - s.pericias.length : 0;
-      pintar(caixa, h("ol", { classe: "passos" }, PASSOS.map((t, i) => h("li", { "aria-current": i === passo ? "step" : null }, h("button", { type: "button", disabled: branco ? i !== NOME : !s && i > 0, "aria-label": `${i + 1}. ${t}`, onclick: () => ir(i) }, `${i + 1}`, h("span", null, `. ${t}`))))),
+      const falta = passo === 3 && s ? periciasLivres(s, nivel).quantas - s.pericias.length : 0, semMagia = !CONJURA[s?.classe];
+      pintar(caixa, h("ol", { classe: "passos" }, PASSOS.map((t, i) => (i !== MAGIAS || !semMagia) && h("li", { "aria-current": i === passo ? "step" : null }, h("button", { type: "button", disabled: branco ? i !== NOME : !s && i > 0, "aria-label": `${semMagia && i > MAGIAS ? i : i + 1}. ${t}`, onclick: () => ir(i) }, `${semMagia && i > MAGIAS ? i : i + 1}`, h("span", null, `. ${t}`))))),
         h("div", { classe: "secoes", chave: "passo" + passo }, paginas[passo]()),
-        h("div", { classe: "dialogo-botoes rodape", chave: "rodape" }, passo > 0 && botao("Voltar", () => { if (branco) { branco = false; ir(0); } else ir(passo - 1); }, { classe: "esquerda" }),
+        h("div", { classe: "dialogo-botoes rodape", chave: "rodape" }, passo > 0 && botao("Voltar", () => { if (branco) { branco = false; ir(0); } else ir(vizinho(-1)); }, { classe: "esquerda" }),
           passo === NOME ? h("button", { classe: "botao principal", form: "criar-nome" }, "Criar personagem")
-            : s && [passo < NOME - 1 && botao("Pular para o nome", () => ir(NOME)), botao(falta > 0 ? `Continuar (${falta > 1 ? `faltam ${falta} perícias` : "falta 1 perícia"})` : "Continuar", () => ir(passo + 1), { classe: "principal" })]));
+            : s && [passo < NOME - 1 && botao("Pular para o nome", () => ir(NOME)), botao(falta > 0 ? `Continuar (${falta > 1 ? `faltam ${falta} perícias` : "falta 1 perícia"})` : "Continuar", () => ir(vizinho(1)), { classe: "principal" })]));
     };
     repintar();
     return caixa;

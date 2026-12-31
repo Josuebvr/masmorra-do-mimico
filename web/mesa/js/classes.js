@@ -39,12 +39,16 @@ const M = {
   sono: ["1º", "Sono", "Salvaguarda de Sabedoria numa área de 1,5 m de raio. Quem falha pode cair no sono. Concentração."],
   orbe: ["1º", "Orbe Cromático", "Ataque mágico a 27 m. Causa 3d8 do elemento que você escolher."],
   maldicao: ["1º", "Maldição", "Ação bônus: seus ataques causam mais 1d6 necrótico no alvo. Concentração."],
-  armaduraAgathys: ["1º", "Armadura de Agathys", "Ganha 5 PV temporários. Enquanto durarem, quem acertar você sofre 5 de frio."],
+  repreensao: ["1º", "Repreensão Infernal", "Reação contra quem feriu você: salvaguarda de Destreza. Causa 2d10 de fogo, metade se passar."],
   marca: ["1º", "Marca do Caçador", "Ação bônus: seus ataques causam mais 1d6 de energia no alvo. Concentração."],
   heroismo: ["1º", "Heroísmo", "Quem você toca não sente medo e ganha PV temporários por turno. Concentração."],
   escudoFe: ["1º", "Escudo da Fé", "Ação bônus: +2 na CA de alguém. Concentração, 10 minutos."],
+  animais: ["1º", "Falar com Animais", "Conversa com bichos por 10 minutos."],
   golpeDivino: ["1º", "Golpe Divino", "Ação bônus depois de acertar corpo a corpo: causa mais 2d8 radiante."],
 };
+export const MAGIAS_PRONTAS = Object.values(M);
+/** Magias que a classe deixa sempre preparadas, fora da conta: [nível, magia]. */
+const SEMPRE = { Paladino: [[2, M.golpeDivino]], Patrulheiro: [[1, M.marca]], Druida: [[1, M.animais]] };
 
 /* `pontos` é o conjunto 15, 14, 13, 12, 10, 8 na ordem que combina com a classe. Armas, armaduras e kits ficam em equipamento.js.
    Os recursos e características trazem o nível em que chegam. */
@@ -60,7 +64,7 @@ export const CLASSES = {
     recursos: (n, x) => [["Inspiração de Bardo", Math.max(1, x.CAR), n < 5 ? LONGO : CURTO]],
     tracos: [[1, "Inspiração de Bardo", "Ação bônus: alguém ganha um d6 para somar a um d20 que falhou."], [2, "Especialização", "Escolha duas perícias para dobrar a proficiência."], [2, "Pau para Toda Obra", "Soma metade da proficiência em testes sem treino."]] },
   Bruxo: { resumo: "Fez um pacto e ganhou poder. Rajadas à distância e poucos segredos.", dv: 8, salva: ["SAB", "CAR"], pontos: { FOR: 8, DES: 14, CON: 13, INT: 12, SAB: 10, CAR: 15 }, antecedente: "Acólito",
-    pericias: [2, ["Arcanismo", "Enganação", "História", "Intimidação", "Investigação", "Natureza", "Religião"]], magia: ["CAR", "pacto", [M.rajada, M.maoMagica, M.maldicao, M.armaduraAgathys]],
+    pericias: [2, ["Arcanismo", "Enganação", "História", "Intimidação", "Investigação", "Natureza", "Religião"]], magia: ["CAR", "pacto", [M.rajada, M.maoMagica, M.maldicao, M.repreensao]],
     proficiencias: "Armaduras leves, armas simples",
     recursos: () => [], tracos: [[1, "Magia de Pacto", "Os espaços voltam no descanso curto."], [2, "Astúcia Mágica", "Uma vez por descanso longo, um ritual de 1 minuto recupera metade dos espaços."]] },
   Clérigo: { resumo: "Cura, protege e luta em nome de um deus.", dv: 8, salva: ["SAB", "CAR"], pontos: { FOR: 14, DES: 8, CON: 13, INT: 10, SAB: 15, CAR: 12 }, antecedente: "Acólito",
@@ -174,13 +178,13 @@ export function montarFicha(s, nivel = 1) {
   if (pvNivel) f.pvNivel = pvNivel;
   if (Object.keys(regras).length) f.regras = regras;
   // Magias que não vêm da classe: truques das escolhas e as da espécie que já chegaram neste nível.
-  const outras = [e.truque, ...op.flatMap((o) => [o.truque, ...(o.magias || []).filter(([em]) => em <= nivel).map(([, g]) => g)])].filter(Boolean);
+  const outras = [...(SEMPRE[s.classe] || []).filter(([em]) => em <= nivel).map(([, g]) => g), e.truque, ...op.flatMap((o) => [o.truque, ...(o.magias || []).filter(([em]) => em <= nivel).map(([, g]) => g)])].filter(Boolean);
   if (c.magia || outras.length) {
     // Quem não tem magia pela classe usa o melhor entre os três atributos.
     const [a, tipo, lista] = c.magia || [["CAR", "SAB", "INT"].sort((p, q) => x[q] - x[p])[0], null, []], agonizante = daClasse.some(({ nome }) => nome === "Explosão Agonizante") && x.CAR > 0;
-    const nome = ATRIBUTOS.find(([k]) => k === a)[1];
-    f.magia = { atributo: nome, cd: 8 + prof + x[a], ataque: texto(prof + x[a]), lista: lista.map(([circulo, n_, t]) => [circulo, n_, typeof t === "function" ? t(Math.max(0, x[a])) : agonizante && n_ === "Rajada Mística" ? t.replace("1d10", `1d10+${x.CAR}`) : t]) };
-    for (const g of outras) if (!f.magia.lista.some(([, n_]) => n_ === g[1])) f.magia.lista.push(g);
+    const nome = ATRIBUTOS.find(([k]) => k === a)[1], minhas = (s.magias || lista).filter(([, n_]) => !outras.some((g) => g[1] === n_));
+    f.magia = { atributo: nome, cd: 8 + prof + x[a], ataque: texto(prof + x[a]), lista: minhas.map(([circulo, n_, t]) => [circulo, n_, typeof t === "function" ? t(Math.max(0, x[a])) : agonizante && n_ === "Rajada Mística" ? t.replace("1d10", `1d10+${x.CAR}`) : t]) };
+    for (const g of outras) if (!f.magia.lista.some(([, n_]) => n_ === g[1])) f.magia.lista.push([...g.slice(0, 3), "extra"]);
     if (tipo) recursos.push(...espacos(tipo, nivel).map(([circulo, quantos]) => [`Magias de ${circulo}º círculo`, quantos, tipo === "pacto" ? CURTO : LONGO]));
   }
   return { ...f, recursos };

@@ -23,12 +23,14 @@ export const TIPOS_LOJA = {
     casa: ["Torre", "Gabinete", "Vitrine"], fala: ["“Olhar é de graça. Tocar, depende.”", "“Este aqui escolheu você. Ou está só com fome.”", "“Devoluções, só antes da explosão.”"] },
   templo: { nome: "Templo", resumo: "Cura, água benta e símbolos sagrados.", comum: so("holy-water", "amulet", "emblem", "reliquary", "candle", "robe", "priests-pack", "bell", "book", "lamp", "oil"), sempre: ["potion-of-healing", "healers-kit", "holy-water"], magico: (x) => (x.grupo === "Poções" && !/philter|poison/.test(x.id)) || x.grupo === "Pergaminhos", magia: 0.7, gasta: 1,
     casa: ["Capela", "Santuário", "Altar"], fala: ["“A oferta é voluntária. O valor está na placa.”", "“Que a luz acompanhe vocês. E o troco também.”", "“Curamos primeiro, perguntamos depois.”"] },
-  negro: { nome: "Mercado negro", resumo: "Venenos, gazuas e itens raros que ninguém explica.", comum: so("poison-basic", "poisoners-kit", "thieves-tools", "disguise-kit", "forgery-kit", "crowbar", "lock", "manacles", "caltrops", "ball-bearings", "spyglass", "dagger", "hand-crossbow", "needles", "lantern-bullseye", "grappling-hook", "costume"), sempre: ["thieves-tools", "poison-basic"], magico: (x) => !!x.raridade, magia: 1.3, gasta: 0.4, acima: 2,
+  negro: { nome: "Mercado negro", resumo: "Venenos, gazuas e itens raros que ninguém explica.", comum: so("poison-basic", "poisoners-kit", "thieves-tools", "disguise-kit", "forgery-kit", "crowbar", "lock", "manacles", "caltrops", "ball-bearings", "spyglass", "dagger", "hand-crossbow", "needles", "lantern-bullseye", "grappling-hook", "costume"), venenos: true, sempre: ["thieves-tools", "poison-basic"], magico: (x) => !!x.raridade, magia: 1.3, gasta: 0.4, acima: 2,
     casa: ["Porão", "Beco", "Porta dos Fundos"], fala: ["“Você não me viu, e eu nunca vi isto.”", "“Não pergunte de quem era.”", "“Preço de amigo. Não temos amigos.”"] },
   taverna: { nome: "Taverna", resumo: "Comida e bebida para a viagem e para o descanso longo.", comum: grupo("Comida e bebida"), sempre: ["rations", "waterskin", "nosso-Filão de pão", "nosso-Cantil de água"], magico: grupo("Poções"), magia: 0.15, gasta: 1,
     casa: ["Taverna", "Caneca", "Cozinha"], fala: ["“O ensopado é de hoje. A panela, não.”", "“Cama lá em cima, briga lá fora.”", "“Paga antes, que eu conheço aventureiro.”"] },
-  viajante: { nome: "Mascate de estrada", resumo: "Um pouco de tudo, do que coube na carroça.", comum: (x) => x.preco <= 7500, sempre: ["rations"], magico: (x) => !!x.raridade, magia: 1, gasta: 0.6,
+  viajante: { nome: "Mascate de estrada", resumo: "Um pouco de tudo, do que coube na carroça.", comum: (x) => x.preco <= 7500 && !["Montarias e veículos", "Venenos"].includes(x.grupo), sempre: ["rations"], magico: (x) => !!x.raridade, magia: 1, gasta: 0.6,
     casa: ["Carroça", "Caravana", "Tenda"], fala: ["“Direto do outro lado do mundo. Ou da vila vizinha.”", "“Hoje aqui, amanhã em outra estrada.”", "“O burro não está à venda.”"] },
+  estabulo: { nome: "Estábulo", resumo: "Cavalos, mulas, selas, carroças e bardas.", comum: (x) => x.grupo === "Montarias e veículos" && !x.agua, sempre: ["mount-riding-horse", "mount-mule", "tack-riding-saddle", "tack-feed"], magico: so("horseshoes-of-speed", "horseshoes-of-a-zephyr"), magia: 0.1, gasta: 0,
+    casa: ["Estábulo", "Cocheira", "Haras"], fala: ["“Este não morde. Quase nunca.”", "“Dente bom, casco bom, gênio ruim.”", "“O burro aqui está à venda.”"] },
 };
 const GENTE = ["Nira", "Orlan", "Tessa", "Baltor", "Ilva", "Corvim", "Madalo", "Sunna", "Perrin", "Zoraide", "Hadrik", "Lume", "Iberê", "Quitéria", "Tovar", "Mirna"];
 
@@ -61,7 +63,7 @@ export function montarEstoque({ itens, magias }, { tipo, porte = 1, nivel = 1, p
   const quantos = (x) => (/^potion/.test(x.id) ? entre(2, 4) + porte + Math.floor(nivel / 4) : x.preco <= 500 ? null : x.preco <= 5000 ? entre(2, 5) : entre(1, 2));
   const cabe = (x) => x.preco != null && !fora.has(x.id) && !RARAS.has(x.id) && x.preco <= teto(nivel);
   for (const id of [...t.sempre, ...(t.extra || [])]) if (porId.has(id) && !fora.has(id)) por(porId.get(id), { qtd: quantos(porId.get(id)) });
-  const comuns = itens.filter((x) => !x.raridade && (t.comum(x) || x.sorteia) && (tipo !== "negro" || !RARAS.has(x.id)));
+  const comuns = itens.filter((x) => !x.raridade && (t.comum(x) || (t.venenos && x.grupo === "Venenos") || x.sorteia) && (tipo !== "negro" || !RARAS.has(x.id)));
   for (let falta = nComuns - (lista.length - ficam.length); falta > 0; falta--) {
     let cabem = comuns.filter(cabe);
     if (!cabem.length) break;

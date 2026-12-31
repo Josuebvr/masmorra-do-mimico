@@ -3,6 +3,7 @@
    já coberta; aqui a névoa só é desenhada para o mestre, meio transparente. */
 
 import { soltar, url } from "./arquivos.js";
+import { ePorta } from "./fechadura.js";
 import { corDe } from "./base.js";
 
 const CASA_M = 1.5;
@@ -41,6 +42,13 @@ function encaixar([x, y], n, grade, prop) {
   const c = casasDa(grade), meio = n % 2 ? 0.5 : 0;
   const um = (v, o) => (n % 2 ? Math.floor(v - o) : Math.round(v - o)) + meio + o;
   return [um(x * c, grade.x || 0) / c, um(y * prop * c, grade.y || 0) / c / prop];
+}
+/** A borda de casa mais perto, para portas: em pé na linha de lado, deitada na de cima. */
+export function naBorda([x, y], grade, prop) {
+  const c = casasDa(grade), [ox, oy] = grade?.ligada ? [grade.x || 0, grade.y || 0] : [0, 0], u = x * c - ox, v = y * prop * c - oy;
+  const falta = (n) => Math.abs(n - Math.round(n)), emPe = falta(u) <= falta(v);
+  const [a, b] = emPe ? [Math.round(u), Math.floor(v) + 0.5] : [Math.floor(u) + 0.5, Math.round(v)];
+  return { x: (a + ox) / c, y: (b + oy) / c / prop, larg: emPe ? 0.5 : 1, alt: emPe ? 1 : 0.5 };
 }
 /** Abre ou fecha uma sala: tira os gestos antigos dela e põe um novo por cima. */
 export function alternarSala(desenho, sala) {
@@ -197,6 +205,11 @@ export class Mapa {
     const { larg } = this.medidas(), c = casasDa(this.grade), meio = (n) => Math.max(n / 2 / c, 14 / larg);
     return (this.dados?.baus || []).findLast((b) => Math.abs(b.x - x) <= meio(b.larg || 1) && Math.abs(b.y - y) * this.prop <= meio(b.alt || 1));
   }
+  /** Quem encosta numa porta fechada cobre parte dela com a peça. Um clique parado nessa faixa é na porta; arrastar move a peça. */
+  portaEm([x, y]) {
+    const c = casasDa(this.grade);
+    return (this.dados?.baus || []).findLast((b) => ePorta(b) && !b.aberto && Math.abs(b.x - x) <= (b.larg || 1) / 2 / c && Math.abs(b.y - y) * this.prop <= (b.alt || 1) / 2 / c);
+  }
   descer(e) {
     if (!this.dados) return;
     this.tela.setPointerCapture(e.pointerId);
@@ -206,7 +219,7 @@ export class Mapa {
     const g = (this.gesto = { tipo: "andar", de: p, ate: p, inicio: this.local(e), vista: { ...this.vista } });
     if (f === "mover") {
       const peca = this.pecaEm(p);
-      if (peca) Object.assign(g, { tipo: peca.minha || this.mestre ? "peca" : "olhar", peca, dx: peca.x - p[0], dy: peca.y - p[1], de: [peca.x, peca.y], ate: [peca.x, peca.y] });
+      if (peca) Object.assign(g, { tipo: peca.minha || this.mestre ? "peca" : "olhar", peca, porta: this.portaEm(p), dx: peca.x - p[0], dy: peca.y - p[1], de: [peca.x, peca.y], ate: [peca.x, peca.y] });
       else {
         const m = (this.dados.marcadores || []).findIndex((m) => this.perto(m, p)), bau = this.bauEm(p);
         const a = this.mestre && [...(this.dados.areas || [])].reverse().find((a) => this.perto(a, p));
@@ -225,7 +238,7 @@ export class Mapa {
     if (!this.toques.has(e.pointerId)) {
       if (this.poligono) { this.cursor = this.ponto(e); this.desenhar(); }
       else if (this.ferramenta === "abrir" || this.ferramenta === "cobrir") { this.cursor = this.ponto(e); this.desenhar(); }
-      const p = this.ponto(e), sobre = this.ferramenta === "mover" && !this.pecaEm(p) ? this.bauEm(p)?.id : null;
+      const p = this.ponto(e), sobre = this.ferramenta === "mover" ? (this.pecaEm(p) ? this.portaEm(p) : this.bauEm(p))?.id : null;
       if (sobre !== this.sobre) { this.sobre = sobre; this.tela.style.cursor = sobre != null ? "pointer" : ""; this.desenhar(); }
       return;
     }
@@ -248,7 +261,9 @@ export class Mapa {
       this.vista = { z: g.vista.z, x: g.vista.x - (l[0] - g.inicio[0]) / m.larg, y: g.vista.y - (l[1] - g.inicio[1]) / m.alt };
     } else if (g.tipo === "peca") g.ate = encaixar([p[0] + g.dx, p[1] + g.dy], g.peca.casas || 1, this.grade, this.prop).map((n) => Math.min(1, Math.max(0, n)));
     else if (g.tipo === "bau") {
-      const [x, y] = [p[0] + g.dx, p[1] + g.dy], em = (n) => encaixar([x, y], n || 1, this.grade, this.prop);
+      const [x, y] = [p[0] + g.dx, p[1] + g.dy];
+      if (ePorta(g.bau)) { const { x: bx, y: by, ...medida } = naBorda([x, y], this.grade, this.prop); g.ate = [bx, by]; Object.assign(g.bau, medida); g.medida = medida; return this.desenhar(); }
+      const em = (n) => encaixar([x, y], n || 1, this.grade, this.prop);
       g.ate = [em(g.bau.larg)[0], em(g.bau.alt)[1]].map((n) => Math.min(1, Math.max(0, n)));
     } else if (g.tipo === "pincel" || g.tipo === "laco") {
       const u = g.pontos[g.pontos.length - 1];
@@ -271,12 +286,13 @@ export class Mapa {
           this.animadas.set(g.peca.id, { x: g.ate[0], y: g.ate[1] });
           [g.peca.x, g.peca.y] = g.ate; // já fica no lugar enquanto o servidor confirma
           a.mover?.(g.peca, ...g.ate);
-        } else { this.selecionada = g.peca.id; a.clicarPeca?.(g.peca); }
+        } else if (g.porta) a.clicarBau?.(g.porta);
+        else { this.selecionada = g.peca.id; a.clicarPeca?.(g.peca); }
         break;
-      case "olhar": if (!g.moveu) a.clicarPeca?.(g.peca); break;
+      case "olhar": if (!g.moveu) g.porta ? a.clicarBau?.(g.porta) : a.clicarPeca?.(g.peca); break;
       case "olharBau": if (!g.moveu) a.clicarBau?.(g.bau); break;
       case "bau":
-        if (g.moveu) { [g.bau.x, g.bau.y, g.bau.solto] = [...g.ate, true]; a.moverBau?.(g.bau, ...g.ate); } else a.clicarBau?.(g.bau);
+        if (g.moveu) { [g.bau.x, g.bau.y, g.bau.solto] = [...g.ate, true]; a.moverBau?.(g.bau, ...g.ate, g.medida); } else a.clicarBau?.(g.bau);
         break;
       case "marcador": if (!g.moveu) a.clicarMarcador?.(g.i); break;
       case "moverArea": a.moverArea?.(g.area, ...(g.moveu ? g.ate : [null, null])); break;
@@ -304,7 +320,7 @@ export class Mapa {
         }
       } break;
       case "marcadorNovo": a.novoMarcador?.(...p); break;
-      case "bauNovo": if (!g.moveu) a.novoBau?.(...encaixar(p, 1, this.grade, this.prop)); break;
+      case "bauNovo": if (!g.moveu) a.novoBau?.(...encaixar(p, 1, this.grade, this.prop), naBorda(p, this.grade, this.prop)); break;
     }
     this.desenhar();
   }
@@ -408,10 +424,13 @@ export class Mapa {
     const [x, y] = P(this.gesto?.tipo === "bau" && this.gesto.bau.id === b.id ? this.gesto.ate : [b.x, b.y]), l = (b.larg || 1) * casa, a = (b.alt || 1) * casa, sobre = this.sobre === b.id;
     c.save(); c.translate(x, y);
     if (b.oculto) c.globalAlpha = 0.5;
-    const o = b.solto && desenhoDoObjeto(b.tipo, () => this.desenhar());
+    if (ePorta(b)) this.porta(c, b, casa);
+    const o = b.solto && !ePorta(b) && desenhoDoObjeto(b.tipo, () => this.desenhar());
     if (o) { c.save(); c.scale(casa, casa); if (o.w !== b.larg) c.rotate(Math.PI / 2); c.sombra = () => {}; o.des(c, () => 0.5); c.restore(); }
     c.beginPath(); c.roundRect(-l / 2, -a / 2, l, a, Math.min(6, casa * 0.18));
-    if (b.aberto) {
+    if (b.aberto && ePorta(b)) {
+      if (sobre) { c.strokeStyle = "#f3d58a"; c.lineWidth = 2; c.stroke(); }
+    } else if (b.aberto) {
       const r = Math.min(9, casa * 0.28);
       c.fillStyle = "#07050d80"; c.fill();
       c.strokeStyle = "#cfc6e0"; c.lineWidth = Math.max(1.5, r * 0.28); c.lineCap = "round"; c.beginPath(); c.moveTo(-r * 0.6, 0); c.lineTo(-r * 0.1, r * 0.5); c.lineTo(r * 0.7, -r * 0.5); c.stroke();
@@ -420,11 +439,30 @@ export class Mapa {
       c.shadowColor = "#f3d58a"; c.shadowBlur = sobre ? 16 : 9; c.strokeStyle = "#f3d58a"; c.lineWidth = sobre ? 2.5 : 1.5;
       if (b.oculto) c.setLineDash([5, 4]);
       c.stroke(); c.setLineDash([]); c.shadowBlur = 0;
-      if (b.trancado) { // só o mestre recebe isto
+      if (b.trancado) { // o jogador só recebe isto depois de tentar abrir
         const r = Math.max(4, Math.min(8, casa * 0.2));
         c.translate(l / 2 - r * 0.6, -a / 2 + r * 0.6); c.fillStyle = c.strokeStyle = "#f87171"; c.lineWidth = r * 0.3;
         c.beginPath(); c.arc(0, -r * 0.2, r * 0.5, Math.PI, 0); c.stroke(); c.fillRect(-r * 0.75, -r * 0.2, r * 1.5, r * 1.1);
       }
+    }
+    c.restore();
+  }
+  /** A imagem do gerador já traz a porta fechada: aberta, a passagem é pintada por cima e a folha vira. */
+  porta(c, b, casa) {
+    if (!b.solto && !b.aberto) return;
+    c.save(); c.scale(casa, casa);
+    if (b.larg > b.alt) c.rotate(Math.PI / 2);
+    c.fillStyle = "#1b1622"; c.beginPath(); c.roundRect(-0.17, -0.4, 0.34, 0.8, 0.03); c.fill();
+    if (b.solto) { c.fillStyle = "#6b6474"; for (const y of [-0.53, 0.37]) { c.beginPath(); c.roundRect(-0.2, y, 0.4, 0.16, 0.03); c.fill(); } }
+    if (b.tipo === "grade") {
+      // Aberta, a grade subiu: só ficam as pontas.
+      c.fillStyle = "#98a2ac";
+      for (let y = -0.32; y < 0.34; y += 0.16) { c.beginPath(); c.arc(0, y, b.aberto ? 0.03 : 0.055, 0, 7); c.fill(); }
+    } else {
+      if (b.aberto) { c.translate(0.08, -0.38); c.rotate(-Math.PI / 2 + (b.arrombado ? 0.5 : 0.12)); c.translate(0, 0.38); }
+      c.fillStyle = "#875326"; c.strokeStyle = "#2c1809"; c.lineWidth = 0.04;
+      c.beginPath(); c.roundRect(-0.1, -0.38, 0.2, 0.76, 0.03); c.fill(); c.stroke();
+      c.fillStyle = "#4b4e54"; for (const y of [-0.27, 0.19]) c.fillRect(-0.1, y, 0.2, 0.07);
     }
     c.restore();
   }

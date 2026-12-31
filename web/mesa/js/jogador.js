@@ -12,9 +12,12 @@ import { som, regular } from "./som.js";
 import { Particulas } from "./particulas.js";
 import { teia } from "./teia.js";
 import { comSinal } from "./niveis.js";
+import { abrirMagias } from "./magias.js";
+import { classeDe } from "./equipamento.js";
 import { atacar, atacarAlvo, golpeDe, golpesDaFicha, naLutaPorId, oQueRola } from "./alvo.js";
 import { criarPersonagem } from "./criar.js";
 import { vitrine } from "./loja.js";
+import { ePorta, tentarAbrir } from "./fechadura.js";
 import { criarMimico } from "/assets/mimico.js";
 
 let aba = "ficha", celular = "cena", escolhido = null, mimico = null;
@@ -36,13 +39,19 @@ export function telaJogador(raiz, sairDaMesa) {
     clicarBau: abrirBau,
   });
   /** Abre quem está mais perto, entre os meus que estão no mapa. O servidor confere a distância e a vez. */
-  let tocado = 0;
+  let tocado = 0, forcando = null;
+  const pertoDe = (b) => { const longe = (p) => Math.hypot(p.x - b.x, (p.y - b.y) * mapa.prop); return (V.mapa?.pecas || []).filter((p) => p.minha && p.personagem != null).sort((x, y) => longe(x) - longe(y))[0]; };
+  const diante = (id) => { forcando = null; tentarAbrir(id, () => { const b = V.mapa?.baus?.find((x) => x.id === id), p = b && pertoDe(b); return p && (V.meus || []).find((x) => x.id === p.personagem); }); };
+  /** Descobriu agora que está trancado: a mesma tela já mostra como tentar. */
+  const conferirTranca = () => { const b = forcando && V.mapa?.baus?.find((x) => x.id === forcando.id); if (b?.trancado && Date.now() < forcando.ate) diante(b.id); };
   function abrirBau(b) {
     if (mesa.ver || Date.now() - tocado < 700) return; // dois toques seguidos valem um
     tocado = Date.now();
-    if (b.aberto) return avisar("Já está aberto, e não sobrou nada.");
-    const meus = V.mapa.pecas.filter((p) => p.minha && p.personagem != null), longe = (p) => Math.hypot(p.x - b.x, (p.y - b.y) * mapa.prop), p = meus.sort((x, y) => longe(x) - longe(y))[0];
+    if (b.aberto && !ePorta(b)) return avisar("Já está aberto, e não sobrou nada.");
+    const p = pertoDe(b);
     if (!p) return avisar("A sua peça não está neste mapa.");
+    if (b.trancado) return diante(b.id);
+    forcando = { id: b.id, ate: Date.now() + 5000 };
     enviar({ tipo: "personagem", id: p.personagem, acao: "abrir", bau: b.id });
   }
   /** O que saiu do baú, numa janela: é um momento, e não um aviso de canto. */
@@ -114,7 +123,7 @@ export function telaJogador(raiz, sairDaMesa) {
         : vazio("Você ainda não tem personagem. O mestre cria a ficha e entrega para você."),
       grupo: () => (V.grupo || []).map((c) => h("article", { classe: "companheiro", chave: "g" + c.id }, rosto(c.mini, c.nome, c.cor),
         h("div", null, h("b", null, c.nome), h("small", null, `${c.dono || "sem jogador"} · nível ${c.nivel}`), barraVida(c.vida / 100), condicoes(c.condicoes), c.morte && marcasMorte(c.morte)))),
-      livros: () => (V.biblioteca || []).length ? h("ul", { classe: "estante" }, V.biblioteca.map((b) => h("li", { chave: b.tipo + b.id }, h("button", { type: "button", onclick: () => abrirItem(b) }, icone(b.tipo === "imagem" ? "cena" : b.mime === "application/pdf" ? "livro" : "ficha"), h("span", null, b.nome))))) : vazio("O que o mestre entregar a você fica guardado aqui."),
+      livros: () => [h("ul", { classe: "estante" }, h("li", { chave: "magias" }, h("button", { type: "button", onclick: () => abrirMagias(classeDe(p?.ficha)) }, icone("livro"), h("span", null, "Livro de magias")))), (V.biblioteca || []).length ? h("ul", { classe: "estante" }, V.biblioteca.map((b) => h("li", { chave: b.tipo + b.id }, h("button", { type: "button", onclick: () => abrirItem(b) }, icone(b.tipo === "imagem" ? "cena" : b.mime === "application/pdf" ? "livro" : "ficha"), h("span", null, b.nome))))) : vazio("O que o mestre entregar a você fica guardado aqui.")],
       historia: () => historia(V.historia || {}),
     };
     pintar(lado, h("nav", { classe: "abas-lado", role: "tablist" }, Object.entries(abas).map(([k, t]) => h("button", { type: "button", role: "tab", "aria-selected": String(aba === k), onclick: () => { aba = k; pintarLado(); lado.querySelector(".lado-corpo").scrollTop = 0; } }, t))),
@@ -141,6 +150,7 @@ export function telaJogador(raiz, sairDaMesa) {
     achados.set(p.id, p.achado?.n);
   });
   const fins = [
+    ouvir("visao", conferirTranca),
     ouvir("visao", (t) => {
       const loja = V.palco?.modo === "loja" ? V.palco.loja : null;
       if (t.has("palco") || t.has("mapa") || (loja && (t.has("meus") || t.has("itens")))) pintarPalco();

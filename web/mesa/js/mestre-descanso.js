@@ -2,7 +2,7 @@
 
 import { enviar } from "./conexao.js";
 import { avisar, botao, campo, chave, dialogo, escolha, h, pintar } from "./base.js";
-import { pvDe } from "./ficha.js";
+import { dadosDeVida, pvDe } from "./ficha.js";
 import { vivos } from "./baus.js";
 import { dinheiro } from "./equipamento.js";
 import { ESTALAGENS, mantimentos, planejar } from "./comida.js";
@@ -12,14 +12,20 @@ const agir = (p, acao, extra) => enviar({ tipo: "personagem", id: p.id, acao, ..
 const contar = (texto) => enviar({ tipo: "conversar", para: null, como: null, texto });
 const nomes = (l) => l.map((p) => p.nome).join(", ").replace(/, ([^,]*)$/, " e $1");
 
+/** O que os dados de vida ainda podem fazer por alguém. */
+const vida = (p) => {
+  const falta = Math.min(p.ferimento || 0, p.ficha?.pv || 0), dados = Math.max(0, dadosDeVida(p.ficha) - (p.dados_gastos || 0));
+  return falta <= 0 ? "vida cheia" : `faltam ${falta} PV, ${dados === 0 ? "sem dados de vida" : dados === 1 ? "tem 1 dado" : `tem ${dados} dados`}`;
+};
+
 export function descansoCurto() {
   const gente = vivos(), porque = (p) => ((p.curtos || 0) >= CURTOS ? "já fez os dois: precisa de um descanso longo" : pvDe(p) === 0 ? "está a 0 PV: precisa de cura antes" : ""), vao = gente.filter((p) => !porque(p));
   if (!gente.length) return avisar("Ainda não há personagens.");
   return dialogo("Descanso curto", (fechar) => h("div", { classe: "secoes" },
-    h("p", null, "Uma hora de pausa. Voltam os recursos de descanso curto, e cada um pode gastar dados de vida na própria ficha para recuperar PV."),
-    h("ul", { classe: "simples" }, gente.map((p) => h("li", { classe: "linha" }, h("b", { classe: "cresce" }, p.nome), h("small", null, porque(p) || `${(p.curtos || 0) + 1}º de ${CURTOS}`)))),
+    h("p", null, "Uma hora de pausa. Voltam os recursos de descanso curto, e quem está ferido rola os dados de vida na hora, até encher a vida ou acabarem os dados."),
+    h("ul", { classe: "simples" }, gente.map((p) => h("li", { classe: "linha" }, h("b", { classe: "cresce" }, p.nome), h("small", null, porque(p) || `${vida(p)} · ${(p.curtos || 0) + 1}º de ${CURTOS}`)))),
     h("p", { classe: "dica" }, "São dois descansos curtos para cada descanso longo."),
-    h("div", { classe: "dialogo-botoes" }, botao("Cancelar", () => fechar()), botao("Descansar", () => { vao.forEach((p) => agir(p, "descanso_curto")); contar(`Descanso curto: ${nomes(vao)}. Na ficha, em Recursos, dá para rolar os dados de vida.`); fechar(); }, { classe: "principal", disabled: !vao.length }))));
+    h("div", { classe: "dialogo-botoes" }, botao("Cancelar", () => fechar()), botao("Descansar", () => { contar(`Descanso curto: ${nomes(vao)}.`); vao.forEach((p) => agir(p, "descanso_curto")); fechar(); }, { classe: "principal", disabled: !vao.length }))));
 }
 
 export function descansoLongo() {

@@ -725,11 +725,11 @@ impl Mesa {
         for aviso in &feito.avisos {
             self.anunciar(&json!({ "tipo": "aviso", "texto": aviso }), |a| a.tela().is_none());
         }
-        if let Some(texto) = feito.noticia {
-            self.publicar("noticia", &eu.nome, None, None, &texto, None)?;
-        }
         if let Some((nome, rotulo, r)) = feito.rolagem {
             self.publicar_rolagem(eu, Some(nome), &rotulo, r, false)?;
+        }
+        if let Some(texto) = feito.noticia {
+            self.publicar("noticia", &eu.nome, None, None, &texto, None)?;
         }
         Ok(Ok(()))
     }

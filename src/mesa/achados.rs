@@ -27,6 +27,14 @@ impl Nucleo {
         if let Papel::Jogador(_) = quem {
             self.alcanca(id, p, &b)?;
         }
+        // Só se descobre que está trancado tentando. Daí em diante, todos veem o cadeado.
+        if quem != Papel::Mestre && ligado(&b, "trancado") && !ligado(&b, "aberto") {
+            self.mudar("bau", bau, |b| b["sabido"] = true.into());
+            return Ok(Feito::default());
+        }
+        if fechadura::e_porta(&b) {
+            return self.mexer_na_porta(bau, &b);
+        }
         if ligado(&b, "aberto") {
             return Err("ja_aberto");
         }
@@ -62,7 +70,7 @@ impl Nucleo {
     }
 
     /// O jogador só abre o que ele vê, de perto, de pé e, na luta, na própria vez.
-    fn alcanca(&self, id: Id, p: &Value, b: &Value) -> Result<(), &'static str> {
+    pub(super) fn alcanca(&self, id: Id, p: &Value, b: &Value) -> Result<(), &'static str> {
         let (mapa, m) = self.mapa_ativo().filter(|_| !self.doc("palco", 0).is_some_and(|p| ligado(p, "escondido"))).ok_or(INEXISTENTE)?;
         let (desenho, prop) = (Desenho::de(&m["desenho"]), Self::prop(m));
         let ponto = |v: &Value| [numero(v, "x"), numero(v, "y")];
@@ -82,14 +90,15 @@ impl Nucleo {
         if desenho.grade.metros(ponto(peca), ponto(b), prop) > casas * CASA_M {
             return Err("longe");
         }
-        if ligado(b, "trancado") { Err("trancado") } else { Ok(()) }
+        Ok(())
     }
 
-    /// Sem conteúdo e sem dizer se está trancado: isso se descobre tentando.
+    /// Sem conteúdo. Que está trancado só aparece depois que alguém tentou abrir.
     pub(super) fn visao_baus(&self, mapa: Id, aberto: impl Fn(&Value) -> bool) -> Value {
         self.todos("bau")
             .filter(|(_, b)| id_em(b, "mapa") == Some(mapa) && !ligado(b, "oculto") && aberto(b))
-            .map(|(i, b)| json!({ "id": i, "tipo": b["tipo"], "x": b["x"], "y": b["y"], "larg": b["larg"], "alt": b["alt"], "solto": b["solto"], "aberto": ligado(b, "aberto") }))
+            .map(|(i, b)| json!({ "id": i, "tipo": b["tipo"], "x": b["x"], "y": b["y"], "larg": b["larg"], "alt": b["alt"], "solto": b["solto"], "aberto": ligado(b, "aberto"),
+                "trancado": ligado(b, "trancado") && ligado(b, "sabido"), "falhas": inteiro(b, "falhas"), "arrombado": ligado(b, "arrombado") }))
             .collect()
     }
 }

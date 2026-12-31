@@ -37,8 +37,8 @@ const mapa = new Mapa({
   novoMarcador: (x, y) => editarMarcador(null, { x, y, nome: "", texto: "", revelado: false }),
   clicarMarcador: (i) => editarMarcador(i, doc("imagem", atual).marcadores[i]),
   clicarBau: (b) => verBau(b.id),
-  moverBau: (b, x, y) => gravar("bau", b.id, { x, y, solto: true }),
-  novoBau: (x, y) => { usar("mover"); novoBau(atual, x, y); },
+  moverBau: (b, x, y, medida) => gravar("bau", b.id, { x, y, solto: true, ...medida }),
+  novoBau: (x, y, borda) => { usar("mover"); novoBau(atual, x, y, borda); },
 }, { mestre: true });
 ouvir("apontar", (e) => e.mapa === atual && mapa.ping(e.x, e.y, e.nome));
 ouvir("peca_volta", () => mapa.dados && mostrarDados());
@@ -136,7 +136,7 @@ export async function gerarMapa() {
         atual = id;
         const quantos = await porBaus(id, e.mapa);
         repintar();
-        avisar(["O mapa está pronto", nevoa ? ", coberto de névoa. Ela some em volta dos jogadores conforme eles andam." : ".", quantos > 0 && ` Baús, caixotes e afins para abrir: ${quantos}.`].filter(Boolean).join(""), 7000);
+        avisar(["O mapa está pronto", nevoa ? ", coberto de névoa. Ela some em volta dos jogadores conforme eles andam." : ".", quantos > 0 && ` Baús, caixotes e portas para abrir: ${quantos}.`].filter(Boolean).join(""), 7000);
         fechar(id);
       } catch (erro) { avisar(erro.message); enviando = false; e.atualizar(); }
     };
@@ -186,12 +186,12 @@ export function abaMapa(refazer) {
   const d = desenhoDe(atual), f = mapa.ferramenta;
   mostrarDados();
   const bt = ([id, ic, nome, t]) => h("button", { type: "button", chave: "f" + id, title: t, "aria-pressed": String(f === id), onclick: () => usar(f === id ? "mover" : id) }, icone(ic), h("span", null, nome));
-  const extras = [["cobrir", "semOlho", "Cobrir", "Cobrir de névoa com o pincel"], ["poligono", "poligono", "Nova sala", "Desenhar uma sala"], ["area", "chama", "Área", "Área de efeito"], ["bau", "bolsa", "Baú", "Pôr um baú, caixote ou barril"], ["marcador", "marca", "Marcador", "Pôr um marcador"], ["grade", "grade", "Grade", "Acertar a grade pelo desenho do mapa"]];
+  const extras = [["cobrir", "semOlho", "Cobrir", "Cobrir de névoa com o pincel"], ["poligono", "poligono", "Nova sala", "Desenhar uma sala"], ["area", "chama", "Área", "Área de efeito"], ["bau", "bolsa", "Baú ou porta", "Pôr um baú, caixote, barril, porta ou grade"], ["marcador", "marca", "Marcador", "Pôr um marcador"], ["grade", "grade", "Grade", "Acertar a grade pelo desenho do mapa"]];
   const abertas = todasFerramentas || extras.some(([id]) => id === f);
   const dicas = {
     sala: d.salas.length ? "Clique numa sala para abrir ou cobrir." : "Este mapa não tem salas. Desenhe uma em Mais, Nova sala.", poligono: "Clique nos cantos e feche no primeiro, ou arraste à mão livre.",
     abrir: "Pinte por onde o grupo passou.", cobrir: "Pinte o que deve voltar a ficar coberto.", regua: "Arraste para medir.", apontar: "Clique: todos veem o ponto piscar.",
-    marcador: "Clique onde fica o marcador.", bau: "Clique onde fica o baú, o caixote ou o barril.", area: "Clique na origem e arraste na direção.",
+    marcador: "Clique onde fica o marcador.", bau: "Clique onde fica o baú, o caixote ou a porta. A porta vai para a linha mais perto.", area: "Clique na origem e arraste na direção.",
   };
   return h("div", { classe: "aba-mapa", chave: "aba-mapa" },
     h("header", { classe: "mapa-topo" },

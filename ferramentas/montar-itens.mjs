@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { conta, frase, limpar, maiuscula } from "./termos.mjs";
 import { ARMADURAS, ARMAS, COISAS, coisa } from "../web/mesa/js/equipamento.js";
+import { MAIS } from "./mais-itens.mjs";
 
 const BASE = "https://raw.githubusercontent.com/5e-bits/5e-srd-api/main/packages/5e-database/src/2024";
 const pasta = process.argv[2];
@@ -127,8 +128,8 @@ const curas = [["maior", "4d4 + 4", "incomum"], ["superior", "8d4 + 8", "raro"],
 
 /* ---------- O arquivo ---------- */
 
-const ORDEM = ["Armas", "Armaduras", "Aventura", "Ferramentas", "Poções", "Pergaminhos", "Anéis", "Varinhas e cajados", "Itens maravilhosos"], NIVEIS = [undefined, "comum", "incomum", "raro", "muito raro", "lendário", "varia", "artefato"];
-const itens = [...comuns.filter((x) => !FORA_COMUNS.has(x.index)).map(comum), ...curas, ...magicos.filter((x) => !FORA.has(x.index)).map(magico)]
+const ORDEM = ["Armas", "Armaduras", "Aventura", "Ferramentas", "Montarias e veículos", "Venenos", "Poções", "Pergaminhos", "Anéis", "Varinhas e cajados", "Itens maravilhosos"], NIVEIS = [undefined, "comum", "incomum", "raro", "muito raro", "lendário", "varia", "artefato"];
+const itens = [...comuns.filter((x) => !FORA_COMUNS.has(x.index)).map(comum), ...curas, ...magicos.filter((x) => !FORA.has(x.index)).map(magico), ...MAIS]
   .sort((a, b) => ORDEM.indexOf(a.grupo) - ORDEM.indexOf(b.grupo) || NIVEIS.indexOf(a.raridade) - NIVEIS.indexOf(b.raridade) || a.nome.localeCompare(b.nome, "pt"));
 const repetidos = itens.filter((x, i) => itens.findIndex((y) => y.nome === x.nome || y.id === x.id) !== i);
 exigir(!repetidos.length, "nome repetido: " + repetidos.map((x) => x.nome));

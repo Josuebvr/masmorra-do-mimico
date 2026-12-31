@@ -5,6 +5,8 @@ import { doc, enviar, mesa } from "./conexao.js";
 import { botao, dialogo, h, sinal } from "./base.js";
 import { chegam } from "./escolhas.js";
 import { LIMIARES } from "./tabelas.js";
+import { maiorCirculo, quantasMagias } from "./magias.js";
+import { classeDe } from "./equipamento.js";
 export * from "./tabelas.js";
 
 export const mil = (n) => n.toLocaleString("pt-BR");
@@ -22,10 +24,11 @@ export function barraXp(p) {
 
 /** O que muda no nível novo, além do que o servidor já faz sozinho. */
 function lembretes(novo, f) {
-  const novas = chegam(f, novo);
+  const novas = chegam(f, novo), classe = classeDe(f), q = quantasMagias(classe, novo), antes = quantasMagias(classe, novo - 1), circulo = maiorCirculo(classe, novo);
   return [
     novas.length && `Entra sozinho na ficha: ${novas.join(", ")}.`,
-    "Escolha as novidades da sua classe neste nível: características, magias preparadas e espaços de magia.",
+    q && `Magias: ${q.truques ? `${q.truques} truques e ` : ""}${q.magias} preparadas${q.magias + q.truques > antes.magias + antes.truques ? `, ${q.magias + q.truques - antes.magias - antes.truques} a mais` : ""}. ${circulo > maiorCirculo(classe, novo - 1) ? `Chegou o ${circulo}º círculo!` : `Até o ${circulo}º círculo.`} Use Escolher magias, na ficha.`,
+    `Escolha as novidades da sua classe neste nível: características${q ? " e espaços de magia" : ""}.`,
     novo === 3 && !novas.length && "No nível 3 toda classe escolhe a subclasse.",
     [4, 8, 12, 16].includes(novo) && "Escolha um talento ou aumente atributos. Se o modificador de Constituição subir, some 1 PV por nível.",
     novo === 19 && "Escolha uma dádiva épica.",

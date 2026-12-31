@@ -34,6 +34,9 @@ mod achados;
 mod descanso;
 pub use descanso::Diaria;
 use descanso::EXAUSTO;
+#[path = "fechadura.rs"]
+mod fechadura;
+pub use fechadura::Jeito;
 pub use progresso::{AcaoXp, Premio};
 
 pub type Id = i64;
@@ -134,6 +137,8 @@ pub enum AcaoPersonagem {
     Foto { arquivo: Id },
     /// Pega o que está num baú, caixote ou barril do mapa.
     Abrir { bau: Id },
+    /// Testa para abrir o que está trancado: com ferramentas de ladrão ou na força.
+    Destrancar { bau: Id, jeito: Jeito, #[serde(default)] modo: Modo },
     DescansoCurto,
     DescansoLongo(Diaria),
     /// Níveis de exaustão, de 0 a 6.
@@ -252,6 +257,8 @@ pub struct Combate {
     /// Quantas vezes correu neste turno: cada uma soma o deslocamento de novo.
     pub corridas: u32,
     pub sem_limite: bool,
+    /// Já usou a ação deste turno tentando abrir algo trancado.
+    pub tentou: bool,
     /// Abre a rodada 1 assim que todos tiverem iniciativa.
     pub sozinho: bool,
     pub arena: Option<Arena>,
@@ -270,7 +277,7 @@ impl Combate {
         self.participantes.iter_mut().find(|p| p.personagem == Some(personagem))
     }
     fn abrir_vez(&mut self, id: Id) {
-        (self.vez, self.andou, self.corridas, self.sem_limite) = (id, 0.0, 0, false);
+        (self.vez, self.andou, self.corridas, self.sem_limite, self.tentou) = (id, 0.0, 0, false, false);
     }
     fn personagem_da_vez(&self) -> Option<Id> {
         (self.rodada > 0).then(|| self.participantes.iter().find(|p| p.id == self.vez)?.personagem).flatten()
@@ -463,18 +470,11 @@ impl Nucleo {
             }
             AcaoPersonagem::Exaustao { n } => feito.avisos = self.por_exaustao(id, n),
             AcaoPersonagem::DadoDeVida => {
-                // O dado de vida é do descanso curto. O mestre pode abrir exceção.
-                if !mestre && !ligado(&p, "respiro") {
+                // No descanso curto os dados rolam sozinhos. Fora dele, só o mestre abre exceção.
+                if !mestre {
                     return Err("so_no_descanso");
                 }
-                let (qtd, lados) = texto(&p["ficha"], "dv").split_once('d').and_then(|(q, l)| Some((q.trim().parse().ok()?, l.trim().parse().ok()?))).unwrap_or((1, 8));
-                if inteiro(&p, "dados_gastos") >= qtd || Self::morto(&p) {
-                    return Err("sem_recurso");
-                }
-                let lados: u32 = u32::clamp(lados, 2, 100);
-                let r = dados::rolar(&format!("1d{lados}{:+}", Self::modificador(&p, "CON")), Modo::Normal, false, dado).ok_or("dados_invalidos")?;
-                self.curar(id, r.total.max(1));
-                self.mudar("personagem", id, |p| p["dados_gastos"] = (inteiro(p, "dados_gastos") + 1).into());
+                let r = self.usar_dados_de_vida(id, 1, dado).ok_or("sem_recurso")?;
                 feito.rolagem = Some((nome, "Dado de vida".into(), r));
             }
             AcaoPersonagem::Morte => {
@@ -542,9 +542,10 @@ impl Nucleo {
             }
             AcaoPersonagem::Foto { arquivo } => self.mudar("personagem", id, |p| p["foto"] = arquivo.into()),
             AcaoPersonagem::DescansoCurto | AcaoPersonagem::DescansoLongo(_) | AcaoPersonagem::Reviver if !mestre => return Err(SEM_PERMISSAO),
-            AcaoPersonagem::DescansoCurto => return self.descanso_curto(id),
+            AcaoPersonagem::DescansoCurto => return self.descanso_curto(id, dado),
             AcaoPersonagem::DescansoLongo(d) => return self.descanso_longo(id, d),
             AcaoPersonagem::Abrir { bau } => return self.abrir_bau(quem, id, bau),
+            AcaoPersonagem::Destrancar { bau, jeito, modo } => return self.destrancar(quem, id, bau, jeito, modo, dado),
             AcaoPersonagem::Reviver => {
                 // Quem morreu de cansaço volta no limite, e não morto de novo.
                 self.por_exaustao(id, Self::exaustao(&p).min(5));
@@ -770,8 +771,6 @@ impl Nucleo {
             let musica_antes = self.doc("som", 0).map_or(Value::Null, |s| s["musica"].clone());
             let mut k = Combate { nome, encontro, sozinho, arena, clima, musica_antes, ..Default::default() };
             for id in personagens.into_iter().filter(|id| self.doc("personagem", *id).is_some()).collect::<Vec<_>>() {
-                // Começou a luta, acabou o descanso.
-                self.mudar("personagem", id, |p| p["respiro"] = false.into());
                 k.entrar(Participante { personagem: Some(id), ..Default::default() });
             }
             criaturas.into_iter().for_each(|(id, n)| self.incluir(&mut k, id, n));
@@ -1078,6 +1077,9 @@ impl Nucleo {
             if (self.sem_mestre || !desenho.segue()) && !desenho.aberto([x, y], prop) {
                 return Err("na_nevoa");
             }
+            if regra != "livre" && id_em(p, "mapa").is_some_and(|m| self.porta_no_caminho(m, &desenho, prop, de, [x, y])) {
+                return Err("porta_fechada");
+            }
         }
         // A névoa some em volta de quem é do grupo, no mapa que está na tela.
         let abre = personagem.is_some() && !self.sem_mestre && desenho.segue();
@@ -1181,7 +1183,7 @@ impl Nucleo {
         for campo in [
             "nome", "epiteto", "ganho", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
             "inventario", "dinheiro", "achado", "anotacoes", "sucessos", "falhas", "ficha_aberta",
-            "curtos", "respiro", "exaustao", "fome",
+            "curtos", "exaustao", "fome",
         ] {
             v[campo] = p[campo].clone();
         }

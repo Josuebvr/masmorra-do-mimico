@@ -52,7 +52,55 @@ impl Nucleo {
         vec![format!("{nome} morreu de exaustão")]
     }
 
-    pub(super) fn descanso_curto(&mut self, id: Id) -> Resposta {
+    /// Os dados de vida da ficha, na ordem em que se gastam: “3d8”, ou “3d8 + 2d6” com duas classes.
+    fn dados_de_vida(p: &Value) -> Vec<u32> {
+        let par = |t: &str| t.split_once('d').and_then(|(q, l)| Some((q.trim().parse::<usize>().ok()?, l.trim().parse::<u32>().ok()?)));
+        texto(&p["ficha"], "dv").split('+').filter_map(par).flat_map(|(q, l)| vec![l.clamp(2, 100); q.min(40)]).collect()
+    }
+
+    /// Rola até `quantos` dados de vida, um por um, e para quando a vida enche.
+    /// Cada dado soma a Constituição e devolve ao menos 1 PV.
+    pub(super) fn usar_dados_de_vida(&mut self, id: Id, quantos: usize, dado: Dado) -> Option<Rolagem> {
+        let p = self.doc("personagem", id).filter(|p| !Self::morto(p))?;
+        let (con, falta, gastos) = (Self::modificador(p, "CON"), Self::pv_max(p) - Self::pv(p), inteiro(p, "dados_gastos").max(0));
+        let (mut total, mut puro, mut rolados): (i32, i32, Vec<(u32, Vec<String>)>) = (0, 0, vec![]);
+        let mut usados = 0;
+        for lados in Self::dados_de_vida(p).into_iter().skip(gastos as usize).take(quantos) {
+            if total >= falta {
+                break;
+            }
+            let n = dado(lados);
+            total += (n as i32 + con).max(1);
+            puro += n as i32 + con;
+            usados += 1;
+            match rolados.last_mut() {
+                Some((l, v)) if *l == lados => v.push(n.to_string()),
+                _ => rolados.push((lados, vec![n.to_string()])),
+            }
+        }
+        if usados == 0 {
+            return None;
+        }
+        let mut detalhe = rolados.iter().map(|(l, v)| format!("{}d{l} [{}]", v.len(), v.join(", "))).collect::<Vec<_>>().join(" + ");
+        if con != 0 {
+            detalhe += &format!(" {} {}", if con < 0 { '−' } else { '+' }, (con * usados).abs());
+        }
+        if total != puro {
+            detalhe += ", mínimo 1 por dado";
+        }
+        // Traço do antecedente Robusto.
+        if lista(&p["ficha"], "caracteristicas").iter().any(|c| c[0] == "Mesa Farta") {
+            let prof = inteiro(&p["ficha"], "prof").clamp(0, 10);
+            total += prof;
+            detalhe += &format!(" + {prof} da Mesa Farta");
+        }
+        self.curar(id, total);
+        self.mudar("personagem", id, |p| p["dados_gastos"] = (gastos + usados).into());
+        Some(Rolagem { detalhe, total, natural: None })
+    }
+
+    /// Voltam os recursos, e quem está ferido já rola os dados de vida.
+    pub(super) fn descanso_curto(&mut self, id: Id, dado: Dado) -> Resposta {
         let p = self.doc("personagem", id).ok_or(INEXISTENTE)?;
         if Self::pv(p) == 0 {
             return Err("caido");
@@ -60,9 +108,9 @@ impl Nucleo {
         if inteiro(p, "curtos") >= CURTOS {
             return Err("sem_descanso_curto");
         }
+        let nome = texto(p, "nome").to_string();
         self.mudar("personagem", id, |p| {
             p["curtos"] = (inteiro(p, "curtos") + 1).into();
-            p["respiro"] = true.into();
             let recursos = lista(&p["ficha"], "recursos").to_vec();
             for r in recursos {
                 let (nome, volta) = (r[0].as_str().unwrap_or(""), r[2].as_str().unwrap_or(""));
@@ -72,7 +120,8 @@ impl Nucleo {
                 }
             }
         });
-        Ok(Feito::default())
+        let rolagem = self.usar_dados_de_vida(id, usize::MAX, dado).map(|r| (nome, "Dados de vida do descanso curto".into(), r));
+        Ok(Feito { rolagem, ..Default::default() })
     }
 
     pub(super) fn descanso_longo(&mut self, id: Id, d: Diaria) -> Resposta {
@@ -90,7 +139,6 @@ impl Nucleo {
             for campo in ["ferimento", "temporarios", "dados_gastos", "curtos"] {
                 p[campo] = 0.into();
             }
-            p["respiro"] = false.into();
             p["fome"] = fome.into();
         });
         self.acordar(id);

@@ -33,6 +33,8 @@ export const RARAS = new Set(["musket", "pistol", "blowgun", "lance"]);
 /** Cada item mágico vira { id, nome, raridade, base }, já com o tipo escolhido: "Espada longa +1", "Pergaminho de magia: Sono (1º círculo)". */
 export function concreto(x, { magias = [], raridade = x.raridade } = {}, acaso = Math.random) {
   const { um } = sortes(acaso), de = x.base ? um(x.base.filter((id) => !RARAS.has(id))) : undefined, base = de && coisa(de).nome;
+  // Quem escolheu a magia na lista já sabe qual é.
+  if (x.magia) return { id: x.id, nome: x.nome, raridade: x.raridade };
   if (x.id === "spell-scroll") {
     const circulos = { comum: [0, 1], incomum: [2, 3], raro: [4, 5], "muito raro": [6, 7, 8], "lendário": [9] }[raridade] || [0, 1], c = um(circulos), [magia] = um(magias.filter(([, n]) => n === c));
     return { id: x.id, nome: `${x.nome}: ${magia} (${c ? `${c}º círculo` : "truque"})`, raridade: RARIDADES.includes(raridade) ? raridade : "comum" };
