@@ -63,7 +63,7 @@ const mandar = (g, alvos, st = {}) => {
 };
 const modos = (atual, mudar) => h("div", { classe: "segmentos", role: "group", "aria-label": "Teste de ataque" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) => h("button", { type: "button", "aria-pressed": String(atual === m), onclick: () => mudar(m) }, t)));
 
-const ultimos = new Map(); // quem ataca -> alvos da última vez
+const ultimos = new Map(); // quem ataca -> [id, nome] dos alvos da última vez, só para o mestre
 
 /** Cura com calma, fora da luta: basta dizer quem recebe. */
 async function curarFora(golpe) {
@@ -74,20 +74,26 @@ async function curarFora(golpe) {
 }
 
 /** golpe: { nome, bonus?, efeito, cura?, modo?, magia?, personagem | participante }.
-    Fora de combate, rola o ataque e o dano juntos, sem alvo; a cura pergunta quem recebe.
+    O jogador só ataca quem está na luta: sem alvo, nada é rolado. O mestre pode rolar solto.
+    Fora de combate, a cura pergunta quem recebe.
     Devolve se o golpe saiu: quem desiste não gasta a poção. */
 export async function atacar(golpe) {
   if (mesa.ver) return;
   const quem = golpe.personagem != null ? `p${golpe.personagem}` : `c${golpe.participante}`, lista = naLuta();
-  if (!lista.length) return golpe.cura && golpe.personagem != null ? curarFora(golpe) : mandar(golpe, []);
+  if (!lista.length) {
+    if (golpe.cura && golpe.personagem != null) return curarFora(golpe);
+    if (mesa.mestre) return mandar(golpe, []);
+    avisar("Não há quem atacar: o alvo se escolhe quando o combate começa.", 5000);
+    return false;
+  }
   const eu = lista.find((p) => (golpe.personagem != null ? p.personagem === golpe.personagem : p.id === golpe.participante));
   const meuLado = eu ? eu.lado : golpe.personagem != null ? "Aliado" : "Inimigo";
   const st = { alvos: new Map(), modo: golpe.modo || "normal", critico: false, cura: !!golpe.cura, teste: testa(golpe) };
   const vale = (p) => st.cura || !p.caido;
-  for (const id of ultimos.get(quem) || []) { const p = lista.find((x) => x.id === id); if (p && vale(p) && !st.cura) st.alvos.set(id, 1); }
-  // Um inimigo só: já vem escolhido.
+  // O jogador sempre escolhe o alvo. Para o mestre, o da última vez, ou o único que há, já vem escolhido.
+  if (mesa.mestre && !st.cura) for (const [id, nome] of ultimos.get(quem) || []) { const p = lista.find((x) => x.id === id && x.nome === nome); if (p && vale(p)) st.alvos.set(id, 1); }
   const rivais = lista.filter((p) => p.lado !== meuLado && !p.caido);
-  if (!st.cura && !st.alvos.size && rivais.length === 1) st.alvos.set(rivais[0].id, 1);
+  if (mesa.mestre && !st.cura && !st.alvos.size && rivais.length === 1) st.alvos.set(rivais[0].id, 1);
   const partes = [[1, "Inteiro"], [0.5, "Metade"], [2, "Dobro"]];
 
   const foi = await dialogo(golpe.nome, (fechar) => {
@@ -107,7 +113,7 @@ export async function atacar(golpe) {
           !st.teste && chave("Acerto crítico, dobra os dados", st.critico, (v) => { st.critico = v; }),
           escolhidos.length > 0 && h("ul", { classe: "simples partes-alvo" }, escolhidos.map((p) => h("li", { chave: "f" + p.id, classe: "linha" }, h("span", { classe: "cresce" }, p.nome), escolha(st.alvos.get(p.id), partes, (v) => { st.alvos.set(p.id, +v); }, { "aria-label": `Quanto do dano ${p.nome} leva` })))),
           escolhidos.length > 0 && h("p", { classe: "dica" }, "Metade: passou no teste ou é resistente. Dobro: vulnerável."))),
-        h("div", { classe: "dialogo-botoes" }, botao("Rolar sem alvo", () => fechar("solto"), { classe: "esquerda" }),
+        h("div", { classe: "dialogo-botoes" }, mesa.mestre && botao("Rolar sem alvo", () => fechar("solto"), { classe: "esquerda" }),
           botao(st.teste ? "Atacar" : st.cura ? "Curar" : "Rolar o dano", () => {
             if (!escolhidos.length) return avisar(st.cura ? "Escolha quem recebe." : "Escolha o alvo.");
             fechar(escolhidos.map((p) => p.id));
@@ -118,7 +124,7 @@ export async function atacar(golpe) {
   }, { classe: "medio" });
   if (!foi) return false;
   if (foi === "solto") return mandar(golpe, [], st);
-  if (!st.cura) ultimos.set(quem, foi);
+  if (!st.cura) ultimos.set(quem, foi.map((id) => [id, lista.find((p) => p.id === id)?.nome]));
   return mandar(golpe, foi.map((id) => [id, st.alvos.get(id)]), st);
 }
 
@@ -133,7 +139,7 @@ export function atacarAlvo(alvo, quem, { aviso, resto } = {}) {
       algum && quem.some((q) => q.golpes.some((g) => testa(g) && !(amigo && !g.cura))) && modos(modo, (m) => { modo = m; repintar(); }),
       quem.map((q) => {
         const dono = { personagem: q.personagem, participante: q.participante };
-        const lista = (gs) => h("ul", { classe: "linhas armas" }, gs.map((g) => h("li", null, h("button", { type: "button", onclick: () => { ultimos.set(q.personagem != null ? `p${q.personagem}` : `c${q.participante}`, [alvo.id]); mandar({ ...g, ...dono }, [[alvo.id, 1]], { modo }); fechar(); } }, h("b", null, g.nome), h("span", null, g.cura ? `cura ${g.efeito}` : oQueRola(g)))))) ;
+        const lista = (gs) => h("ul", { classe: "linhas armas" }, gs.map((g) => h("li", null, h("button", { type: "button", onclick: () => { ultimos.set(q.personagem != null ? `p${q.personagem}` : `c${q.participante}`, [[alvo.id, alvo.nome]]); mandar({ ...g, ...dono }, [[alvo.id, 1]], { modo }); fechar(); } }, h("b", null, g.nome), h("span", null, g.cura ? `cura ${g.efeito}` : oQueRola(g)))))) ;
         const curas = q.golpes.filter((g) => g.cura), ataques = q.golpes.filter((g) => !g.cura);
         return h("section", { classe: "secoes", chave: "q" + (q.personagem ?? "c" + q.participante) }, (quem.length > 1 || mesa.mestre) && h("h3", null, `Com ${q.nome}`),
           amigo ? [curas.length > 0 && lista(curas), ataques.length > 0 && h("details", { classe: "mais-opcoes" }, h("summary", null, "Atacar mesmo assim"), lista(ataques))] : ataques.length ? lista(ataques) : h("p", { classe: "dica" }, "A ficha ainda não tem ataques."));

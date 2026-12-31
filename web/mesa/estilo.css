@@ -169,7 +169,7 @@ img.quebrada { visibility: hidden; }
 .duas.leitura { grid-template-columns: minmax(200px, 270px) minmax(0, 1fr); }
 .leitura > .caixa > .linha:first-child { flex-wrap: wrap; }
 .leitura > .caixa > .linha:first-child > h2 { flex: 1 1 11rem; overflow-wrap: anywhere; }
-.subabas { display: flex; gap: .2rem; border-bottom: 1px solid var(--linha); overflow-x: auto; }
+.subabas { display: flex; gap: .2rem; border-bottom: 1px solid var(--linha); overflow-x: auto; scrollbar-width: none; }
 .subabas button { padding: .5rem .8rem; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--texto-2); font-weight: 600; font-size: .88rem; white-space: nowrap; }
 .ficha .subabas button { flex: 1; padding: .5rem .3rem; }
 .subabas button[aria-selected="true"] { border-color: var(--ouro); color: var(--ouro-claro); }
@@ -708,3 +708,12 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .guia.curta .passo { flex: none; background: var(--ouro); color: #1a1029; }
 @container (max-width: 560px) { .na-cena li { flex-wrap: wrap; } .na-cena li > span.cresce { flex: 1 1 65%; } }
 @media (max-width: 600px) { .na-cena li { flex-wrap: wrap; } .na-cena li > span.cresce { flex: 1 1 65%; } }
+
+/* Baús e descansos */
+.achado li { padding: .5rem .7rem; border: 1px solid var(--linha); border-radius: 8px; background: var(--fundo-3); }
+.exaustao { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.exaustao p { margin: 0; flex: 1 1 200px; }
+.descanso .linha { flex-wrap: wrap; }
+.descanso .cresce { flex: 1 1 180px; }
+.descanso small { color: var(--texto-2); }
+.descanso small.faltou { color: var(--perigo); }

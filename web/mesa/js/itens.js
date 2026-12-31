@@ -9,6 +9,7 @@ import { VALOR, seGasta } from "./tesouros.js";
 import { redondo, valorDe as valorEmCobre } from "./lojas.js";
 import { mil } from "./niveis.js";
 import { golpesDeCura } from "./alvo.js";
+import { dentroDoPacote, mantimentos } from "./comida.js";
 
 const valorDe = (x) => (x.preco != null ? dinheiro(x.preco) + (x.junto ? ` (${x.junto})` : "") : VALOR[x.raridade] ? `vale perto de ${mil(VALOR[x.raridade] / (seGasta(x) ? 2 : 1))} PO` : "");
 /** Uma linha: o que o item faz em números, ou de que tipo é. */
@@ -31,7 +32,7 @@ export async function mostrarItem(x, { titulo = x.nome, base = x.id, acoes, rari
     v && h("p", null, h("b", null, resumoDe(v)), v.forca > 0 && ` · pede Força ${v.forca}, senão anda 3 m a menos`, v.barulho && " · desvantagem em Furtividade"),
     (x.texto || []).length > 0 && h("div", { classe: "texto-item" }, markdown(x.texto.join("\n\n"))),
     a && c?.maestrias[a.maestria] && h("p", { classe: "dica" }, h("b", null, `Maestria, ${a.maestria}: `), c.maestrias[a.maestria], " Só bárbaro, guerreiro, ladino, paladino e patrulheiro usam maestria."),
-    acoes?.(fechar), !x.meu && h("small", { classe: "credito" }, "SRD 5.2.1, Wizards of the Coast LLC, CC BY 4.0.")), { classe: "medio" });
+    acoes?.(fechar), !x.meu && !x.nosso && h("small", { classe: "credito" }, "SRD 5.2.1, Wizards of the Coast LLC, CC BY 4.0.")), { classe: "medio" });
 }
 export async function verItem(id, extra) {
   const x = (await itens())?.porId.get(id);
@@ -119,6 +120,7 @@ async function abrirDaBolsa(p, texto, { editar, golpear }) {
     const nome = item && r.n > 1 ? item.nome : r.nome;
     return [
       mesa.ver ? null : h("div", { classe: "linha acoes-item" },
+        editar && dentroDoPacote(texto) && faz("Abrir o pacote", () => { if (mexer(p, { tirar: [texto], por: dentroDoPacote(texto) })) avisar("O que havia no pacote está solto na bolsa."); }, { classe: "principal" }),
         cura && faz("Beber ou dar", () => { golpear({ nome: item.nome, efeito: cura, cura: true, bonus: null }).then((foi) => foi && tirarUm()); }, { classe: "principal" }),
         a && editar && !(f.ataques || []).some(([n]) => n === nome) && faz("Pôr nos ataques", () => {
           const monge = classe === "Monge" ? (f.ataques || []).find(([n]) => n === "Golpe desarmado")?.[2]?.match(/^1d\d+/)?.[0] : null;
@@ -138,10 +140,12 @@ async function abrirDaBolsa(p, texto, { editar, golpear }) {
 
 /** A parte de cima da aba Bolsa: dinheiro e equipamento. */
 export function bolsa(p, { editar, golpear }) {
+  const m = mantimentos(p.ficha?.equipamento), dias = (n) => (n === 1 ? "1 dia" : `${n} dias`);
   const lista = (p.ficha?.equipamento || []).filter((t) => p.dinheiro != null || !/^[\d.]+ (PO|PP|PC)\b/.test(t));
   return [
     h("div", { classe: "linha dinheiro" }, h("b", { classe: "cresce" }, dinheiro(dinheiroDe(p))), !mesa.ver && botao(editar ? "Gastar ou receber" : "Gastar", () => mudarDinheiro(p, editar), { classe: "pequeno" })),
     h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, "Equipamento"), !mesa.ver && editar && botao("Pôr item", () => porItem(p), { classe: "pequeno" })),
+    h("p", { classe: "dica" }, m.comida || m.bebida ? `Mantimentos: comida para ${dias(m.comida)}, bebida para ${dias(m.bebida)}. Gastam no descanso longo.` : "Sem comida nem bebida para o descanso longo."),
     lista.length ? h("ul", { classe: "simples bolsa" }, lista.map((t, i) => h("li", { chave: `${i}${t}` }, h("button", { type: "button", onclick: () => abrirDaBolsa(p, t, { editar, golpear }) }, t)))) : h("p", { classe: "dica" }, "A bolsa está vazia."),
   ];
 }

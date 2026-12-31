@@ -86,7 +86,7 @@ fn jogador_so_mexe_no_que_e_dele() {
     assert_eq!(n.mover(caio, 50, 0.2, 0.2).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(n.mover(caio, 51, 0.2, 0.2).unwrap_err(), SEM_PERMISSAO);
     let ana = Papel::Jogador("ana");
-    assert_eq!(n.agir(ana, 1, AcaoPersonagem::DescansoLongo, &mut seis).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.agir(ana, 1, AcaoPersonagem::DescansoLongo(Diaria::default()), &mut seis).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(n.agir(ana, 1, AcaoPersonagem::Ficha { ficha: json!({}) }, &mut seis).unwrap_err(), SEM_PERMISSAO);
     assert!(n.agir(ana, 1, AcaoPersonagem::Dano { n: 5, critico: false }, &mut seis).is_ok());
 }
@@ -233,7 +233,7 @@ fn descanso_devolve_o_que_a_ficha_diz() {
     }
     n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoCurto, &mut seis).unwrap();
     assert_eq!(p(&n, 1)["gastos"], json!({ "Fôlego": 1, "Fúria": 2 }));
-    n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoLongo, &mut seis).unwrap();
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoLongo(Diaria::default()), &mut seis).unwrap();
     assert_eq!(p(&n, 1)["gastos"], json!({}));
 }
 
@@ -534,12 +534,16 @@ fn jogador_cria_o_proprio_personagem() {
 }
 
 #[test]
-fn golpe_sem_alvo_rola_ataque_e_dano_juntos() {
+fn golpe_sem_alvo_so_o_mestre_rola() {
     let mut n = mesa();
     let golpe = |bonus| Ataque { personagem: Some(1), nome: "Espada".into(), bonus, efeito: "1d6+1".into(), ..Default::default() };
-    let g = n.atacar(Papel::Jogador("ana"), golpe(Some(5)), &mut seis).unwrap();
+    let nada = &mut |_| panic!("não era para rolar");
+    assert_eq!(n.atacar(Papel::Jogador("ana"), golpe(Some(5)), nada).unwrap_err(), "sem_alvo");
+    let mut luta = lutando();
+    assert_eq!(luta.atacar(Papel::Jogador("ana"), golpe(Some(5)), nada).unwrap_err(), "sem_alvo");
+    let g = n.atacar(Papel::Mestre, golpe(Some(5)), &mut seis).unwrap();
     assert_eq!(g.rolagens.iter().map(|r| r.1.total).collect::<Vec<_>>(), [11, 7]);
-    let g = n.atacar(Papel::Jogador("ana"), golpe(Some(5)), &mut |l| l).unwrap();
+    let g = n.atacar(Papel::Mestre, golpe(Some(5)), &mut |l| l).unwrap();
     assert_eq!((g.rolagens[0].0.as_str(), g.rolagens[1].1.total), ("Espada: crítico!", 13));
     assert_eq!(n.atacar(Papel::Jogador("caio"), golpe(None), &mut seis).unwrap_err(), SEM_PERMISSAO);
 }
@@ -553,7 +557,7 @@ fn cura_fora_da_luta_vale_na_hora() {
     assert!(g.rolagens[0].0.contains("4 PV recuperados"), "{g:?}");
     assert_eq!(n.doc("personagem", 2).unwrap()["ferimento"], 5);
     // Sem dizer que é cura, ninguém ganha vida; e só o dono do personagem faz o gesto.
-    n.atacar(Papel::Jogador("ana"), pocao(1, false), &mut |_| 1).unwrap();
+    assert_eq!(n.atacar(Papel::Jogador("ana"), pocao(1, false), &mut |_| 1).unwrap_err(), "sem_alvo");
     assert!(n.atacar(Papel::Jogador("caio"), pocao(1, true), &mut |_| 1).is_err());
     assert_eq!(n.doc("personagem", 2).unwrap()["ferimento"], 5);
 }
@@ -697,4 +701,106 @@ fn loja_vende_so_o_que_tem_a_quem_pode_pagar() {
     n.gravar("palco", 0, mapa_de(json!({ "modo": "nada" }))).unwrap();
     assert_eq!(n.visao("ana")["itens"][0]["texto"], "Corta névoa.");
     assert_eq!(n.visao("caio")["itens"], json!([]));
+}
+
+fn bau(n: &mut Nucleo, id: Id, v: Value) {
+    n.gravar("bau", id, mapa_de(json!({ "mapa": 40, "tipo": "bau", "x": 0.15, "y": 0.05, "larg": 1, "alt": 1 }))).unwrap();
+    n.gravar("bau", id, mapa_de(v)).unwrap();
+}
+fn abrir(n: &mut Nucleo, quem: Papel, id: Id, bau: Id) -> Resposta {
+    n.agir(quem, id, AcaoPersonagem::Abrir { bau }, &mut seis)
+}
+
+#[test]
+fn bau_entrega_o_que_tem_uma_vez_so() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    n.mudar("personagem", 1, |p| p["ficha"]["equipamento"] = json!(["Corda", "2 pães", "3 PO"]));
+    bau(&mut n, 90, json!({ "cobre": 1250, "itens": [{ "nome": "Pão", "plural": "pães", "n": 3 }, { "nome": "Rubi estrelado", "n": 1 }] }));
+    let v = json!(n.visao("ana")).to_string();
+    assert!(!v.contains("Rubi") && !v.contains("1250"), "{v}");
+    assert_eq!(n.visao("ana")["mapa"]["baus"], json!([{ "id": 90, "tipo": "bau", "x": 0.15, "y": 0.05, "larg": 1, "alt": 1, "solto": null, "aberto": false }]));
+    assert_eq!(abrir(&mut n, Papel::Jogador("caio"), 1, 90).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap().noticia.unwrap(), "Bruna achou no baú: 12 PO, 5 PP, 3 pães, Rubi estrelado");
+    assert_eq!(p(&n, 1)["ficha"]["equipamento"], json!(["Corda", "5 pães", "Rubi estrelado"]));
+    assert_eq!(p(&n, 1)["dinheiro"], 1550);
+    assert_eq!(p(&n, 1)["achado"]["lista"].as_array().unwrap().len(), 3);
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "ja_aberto");
+    assert_eq!(n.visao("ana")["mapa"]["baus"][0]["aberto"], true);
+    n.remover("imagem", 40).unwrap();
+    assert!(n.doc("bau", 90).is_none());
+}
+
+#[test]
+fn bau_so_abre_de_perto_e_a_vista() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    bau(&mut n, 90, json!({ "x": 0.45, "y": 0.45 }));
+    bau(&mut n, 91, json!({ "x": 0.95 }));
+    bau(&mut n, 92, json!({ "oculto": true }));
+    bau(&mut n, 93, json!({ "trancado": true }));
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "longe");
+    assert_eq!(abrir(&mut n, ana, 1, 91).unwrap_err(), INEXISTENTE, "está na névoa");
+    assert_eq!(abrir(&mut n, ana, 1, 92).unwrap_err(), INEXISTENTE);
+    assert_eq!(abrir(&mut n, ana, 1, 93).unwrap_err(), "trancado");
+    assert_eq!(n.visao("ana")["mapa"]["baus"].as_array().unwrap().len(), 2);
+    assert_eq!(abrir(&mut n, Papel::Jogador("caio"), 2, 93).unwrap_err(), "sem_peca");
+    // O mestre entrega de onde quiser, e vazio também conta.
+    assert_eq!(abrir(&mut n, Papel::Mestre, 2, 93).unwrap().noticia.unwrap(), "Dario procurou no baú e não achou nada");
+    n.mudar("personagem", 1, |p| p["ferimento"] = 20.into());
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "caido");
+    let mut luta = lutando();
+    bau(&mut luta, 90, json!({}));
+    luta.lutar(AcaoCombate::Proximo, &mut seis, 0).unwrap();
+    assert_eq!(abrir(&mut luta, ana, 1, 90).unwrap_err(), "fora_da_vez");
+}
+
+#[test]
+fn dois_descansos_curtos_por_longo() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    n.mudar("personagem", 1, |p| p["ferimento"] = 15.into());
+    assert_eq!(n.agir(ana, 1, AcaoPersonagem::DadoDeVida, &mut seis).unwrap_err(), "so_no_descanso");
+    let curto = |n: &mut Nucleo| n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoCurto, &mut seis).map(|_| ());
+    curto(&mut n).unwrap();
+    n.agir(ana, 1, AcaoPersonagem::DadoDeVida, &mut seis).unwrap();
+    assert_eq!(p(&n, 1)["ferimento"], 8);
+    curto(&mut n).unwrap();
+    assert_eq!(curto(&mut n).unwrap_err(), "sem_descanso_curto");
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoLongo(Diaria::default()), &mut seis).unwrap();
+    assert_eq!(n.agir(ana, 1, AcaoPersonagem::DadoDeVida, &mut seis).unwrap_err(), "so_no_descanso");
+    curto(&mut n).unwrap();
+    // A luta interrompe o descanso.
+    n.lutar(montar(vec![1], vec![(5, 1)]), &mut seis, 0).unwrap();
+    assert_eq!(p(&n, 1)["respiro"], false);
+}
+
+#[test]
+fn descanso_longo_gasta_comida_e_a_falta_cansa() {
+    let mut n = mesa();
+    n.mudar("personagem", 1, |p| p["ficha"]["equipamento"] = json!(["3 pães", "Corda", "2 PO"]));
+    let longo = |n: &mut Nucleo, d| n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoLongo(d), &mut seis);
+    let gasta = |pago: i64| Diaria { tirar: vec!["3 pães".into()], por: vec!["2 pães".into()], custo: pago, ..Default::default() };
+    assert_eq!(longo(&mut n, gasta(500)).unwrap_err(), "sem_dinheiro");
+    longo(&mut n, gasta(60)).unwrap();
+    assert_eq!((&p(&n, 1)["ficha"]["equipamento"], &p(&n, 1)["dinheiro"]), (&json!(["2 pães", "Corda"]), &json!(140)));
+    let jejum = |bebeu| Diaria { comeu: false, bebeu, ..Default::default() };
+    for _ in 0..4 {
+        longo(&mut n, jejum(true)).unwrap();
+    }
+    assert_eq!((&p(&n, 1)["fome"], &p(&n, 1)["exaustao"]), (&json!(4), &json!(0)));
+    longo(&mut n, jejum(true)).unwrap();
+    longo(&mut n, jejum(false)).unwrap();
+    assert_eq!((&p(&n, 1)["exaustao"], &p(&n, 1)["condicoes"]), (&json!(3), &json!(["Exausto"])));
+    longo(&mut n, Diaria::default()).unwrap();
+    assert_eq!((&p(&n, 1)["exaustao"], &p(&n, 1)["fome"]), (&json!(2), &json!(0)));
+    // Dois níveis: menos 4 no d20.
+    let r = n.agir(Papel::Jogador("ana"), 1, AcaoPersonagem::Iniciativa { modo: Modo::Normal }, &mut seis).unwrap().rolagem.unwrap().2;
+    assert_eq!(r.total, 6 + 2 - 4);
+    let f = n.agir(Papel::Mestre, 1, AcaoPersonagem::Exaustao { n: 6 }, &mut seis).unwrap();
+    assert_eq!(f.avisos, ["Bruna morreu de exaustão"]);
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Reviver, &mut seis).unwrap();
+    assert_eq!((&p(&n, 1)["falhas"], &p(&n, 1)["exaustao"]), (&json!(0), &json!(5)));
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Condicao { nome: "Exausto".into() }, &mut seis).unwrap();
+    assert_eq!((&p(&n, 1)["condicoes"], &p(&n, 1)["exaustao"]), (&json!([]), &json!(0)));
 }

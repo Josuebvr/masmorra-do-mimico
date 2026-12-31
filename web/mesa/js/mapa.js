@@ -9,7 +9,7 @@ const CASA_M = 1.5;
 export const FERRAMENTAS = {
   mover: "Mover", regua: "Medir", apontar: "Apontar",
   sala: "Abrir ou fechar sala", poligono: "Desenhar sala", abrir: "Abrir a névoa", cobrir: "Cobrir de névoa",
-  area: "Área de efeito", grade: "Acertar a grade", marcador: "Marcador",
+  area: "Área de efeito", grade: "Acertar a grade", marcador: "Marcador", bau: "Pôr um baú",
 };
 
 const lerPontos = (t = "") => t.trim().split(/\s+/).filter(Boolean).map((p) => p.split(",").map(Number));
@@ -84,6 +84,12 @@ export async function comporPublica(arquivo, desenho) {
   return tela.convertToBlob({ type: "image/webp", quality: 0.84 });
 }
 
+/* Os desenhos do gerador, para o baú posto à mão. Só vêm quando um deles aparece. */
+let objetos = null, pedidos = null;
+function desenhoDoObjeto(tipo, avisar) {
+  if (!objetos) pedidos ??= import("../../mapas/js/objetos.js").then((m) => { objetos = m.OBJETOS; avisar(); }).catch(() => { pedidos = null; });
+  return objetos?.[tipo];
+}
 const imagens = new Map();
 function carregar(id) {
   if (!imagens.has(id)) {
@@ -105,7 +111,8 @@ function imagemPronta(id, avisar) {
 
 export class Mapa {
   /** `acoes`: mover(peca,x,y), apontar(x,y), clicarPeca(peca), tocarSala(id), novaSala(pontos),
-      pincel(abre,raio,pontos), novaArea(a), medirGrade(casas,x,y), novoMarcador(x,y), clicarMarcador(i), moverArea(id,x,y) */
+      pincel(abre,raio,pontos), novaArea(a), medirGrade(casas,x,y), novoMarcador(x,y), clicarMarcador(i), moverArea(id,x,y),
+      clicarBau(bau), moverBau(bau,x,y), novoBau(x,y) */
   constructor(acoes, { mestre = false } = {}) {
     Object.assign(this, { acoes, mestre, dados: null, ferramenta: "mover", raio: 0.04, forma: "esfera", tamanho: 6, vista: { x: 0.5, y: 0.5, z: 1 }, toques: new Map(), gesto: null, pings: [], animadas: new Map(), fundo: null });
     const tela = (this.tela = document.createElement("canvas"));
@@ -127,7 +134,7 @@ export class Mapa {
     tela.onkeydown = (e) => this.tecla(e);
   }
 
-  /** dados: { id, arquivo, largura, altura, desenho, pecas, areas, marcadores } */
+  /** dados: { id, arquivo, largura, altura, desenho, pecas, areas, marcadores, baus } */
   mostrar(dados) {
     const mudouMapa = dados?.id !== this.dados?.id;
     if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.fundo = this.antes = null; this.selecionada = null; }
@@ -185,6 +192,11 @@ export class Mapa {
     const c = casasDa(this.grade);
     return [...(this.dados?.pecas || [])].reverse().find((p) => Math.hypot(p.x - x, (p.y - y) * this.prop) <= Math.max((p.casas || 1) / 2 / c, 14 / this.medidas().larg));
   }
+  /** O baú debaixo do dedo. Longe, com o mapa pequeno, ainda dá para acertar. */
+  bauEm([x, y]) {
+    const { larg } = this.medidas(), c = casasDa(this.grade), meio = (n) => Math.max(n / 2 / c, 14 / larg);
+    return (this.dados?.baus || []).findLast((b) => Math.abs(b.x - x) <= meio(b.larg || 1) && Math.abs(b.y - y) * this.prop <= meio(b.alt || 1));
+  }
   descer(e) {
     if (!this.dados) return;
     this.tela.setPointerCapture(e.pointerId);
@@ -196,14 +208,15 @@ export class Mapa {
       const peca = this.pecaEm(p);
       if (peca) Object.assign(g, { tipo: peca.minha || this.mestre ? "peca" : "olhar", peca, dx: peca.x - p[0], dy: peca.y - p[1], de: [peca.x, peca.y], ate: [peca.x, peca.y] });
       else {
-        const m = (this.dados.marcadores || []).findIndex((m) => this.perto(m, p));
+        const m = (this.dados.marcadores || []).findIndex((m) => this.perto(m, p)), bau = this.bauEm(p);
         const a = this.mestre && [...(this.dados.areas || [])].reverse().find((a) => this.perto(a, p));
         if (m >= 0) Object.assign(g, { tipo: "marcador", i: m });
+        else if (bau) Object.assign(g, { tipo: this.mestre ? "bau" : "olharBau", bau, dx: bau.x - p[0], dy: bau.y - p[1], ate: [bau.x, bau.y] });
         else if (a) Object.assign(g, { tipo: "moverArea", area: a, de: [a.x, a.y], ate: [a.x, a.y] });
       }
     } else if (f === "abrir" || f === "cobrir") Object.assign(g, { tipo: "pincel", abre: f === "abrir", pontos: [p] });
     else if (f === "poligono") Object.assign(g, { tipo: "laco", pontos: [p] });
-    else if (f !== "andar") g.tipo = f === "marcador" ? "marcadorNovo" : f;
+    else if (f !== "andar") g.tipo = { marcador: "marcadorNovo", bau: "bauNovo" }[f] || f;
     this.desenhar();
   }
   perto(m, p) { return Math.hypot(m.x - p[0], (m.y - p[1]) * this.prop) * this.medidas().larg < 16; }
@@ -212,6 +225,8 @@ export class Mapa {
     if (!this.toques.has(e.pointerId)) {
       if (this.poligono) { this.cursor = this.ponto(e); this.desenhar(); }
       else if (this.ferramenta === "abrir" || this.ferramenta === "cobrir") { this.cursor = this.ponto(e); this.desenhar(); }
+      const p = this.ponto(e), sobre = this.ferramenta === "mover" && !this.pecaEm(p) ? this.bauEm(p)?.id : null;
+      if (sobre !== this.sobre) { this.sobre = sobre; this.tela.style.cursor = sobre != null ? "pointer" : ""; this.desenhar(); }
       return;
     }
     this.toques.set(e.pointerId, this.local(e));
@@ -227,12 +242,15 @@ export class Mapa {
       return;
     }
     if (Math.hypot(l[0] - g.inicio[0], l[1] - g.inicio[1]) > 5) g.moveu = true;
-    if (g.tipo === "andar" || g.tipo === "sala" || g.tipo === "marcador" || g.tipo === "olhar") {
+    if (g.tipo === "andar" || g.tipo === "sala" || g.tipo === "marcador" || g.tipo === "olhar" || g.tipo === "olharBau") {
       if (!g.moveu) return;
       const m = this.medidas();
       this.vista = { z: g.vista.z, x: g.vista.x - (l[0] - g.inicio[0]) / m.larg, y: g.vista.y - (l[1] - g.inicio[1]) / m.alt };
     } else if (g.tipo === "peca") g.ate = encaixar([p[0] + g.dx, p[1] + g.dy], g.peca.casas || 1, this.grade, this.prop).map((n) => Math.min(1, Math.max(0, n)));
-    else if (g.tipo === "pincel" || g.tipo === "laco") {
+    else if (g.tipo === "bau") {
+      const [x, y] = [p[0] + g.dx, p[1] + g.dy], em = (n) => encaixar([x, y], n || 1, this.grade, this.prop);
+      g.ate = [em(g.bau.larg)[0], em(g.bau.alt)[1]].map((n) => Math.min(1, Math.max(0, n)));
+    } else if (g.tipo === "pincel" || g.tipo === "laco") {
       const u = g.pontos[g.pontos.length - 1];
       if (Math.hypot(u[0] - p[0], u[1] - p[1]) * this.medidas().larg > 5) g.pontos.push(p);
       this.cursor = p;
@@ -256,6 +274,10 @@ export class Mapa {
         } else { this.selecionada = g.peca.id; a.clicarPeca?.(g.peca); }
         break;
       case "olhar": if (!g.moveu) a.clicarPeca?.(g.peca); break;
+      case "olharBau": if (!g.moveu) a.clicarBau?.(g.bau); break;
+      case "bau":
+        if (g.moveu) { [g.bau.x, g.bau.y, g.bau.solto] = [...g.ate, true]; a.moverBau?.(g.bau, ...g.ate); } else a.clicarBau?.(g.bau);
+        break;
       case "marcador": if (!g.moveu) a.clicarMarcador?.(g.i); break;
       case "moverArea": a.moverArea?.(g.area, ...(g.moveu ? g.ate : [null, null])); break;
       case "apontar": a.apontar?.(...p); break;
@@ -282,6 +304,7 @@ export class Mapa {
         }
       } break;
       case "marcadorNovo": a.novoMarcador?.(...p); break;
+      case "bauNovo": if (!g.moveu) a.novoBau?.(...encaixar(p, 1, this.grade, this.prop)); break;
     }
     this.desenhar();
   }
@@ -332,6 +355,7 @@ export class Mapa {
       const cx = v.reduce((a, p) => a + p[0], 0) / v.length, cy = v.reduce((a, p) => a + p[1], 0) / v.length;
       this.rotulo(c, s.nome || "Sala", cx, cy);
     }
+    for (const b of d.baus || []) this.bau(c, b, P, casa);
     for (const a of d.areas || []) this.area(c, a, P, casa);
     (d.marcadores || []).forEach((m) => this.marcador(c, m, P([m.x, m.y])));
     let anima = false;
@@ -378,6 +402,31 @@ export class Mapa {
     c.fillStyle = m.revelado === false ? "#74688e" : "#d4a857"; c.strokeStyle = "#07050d"; c.lineWidth = 2;
     c.beginPath(); c.arc(x, y - 9, 7, Math.PI * 0.85, Math.PI * 0.15); c.lineTo(x, y + 4); c.closePath(); c.fill(); c.stroke();
     this.rotulo(c, m.nome, x, y + 16);
+  }
+  /** O que dá para abrir brilha; o que já foi aberto escurece. O desenho em si já está no mapa, menos no posto à mão. */
+  bau(c, b, P, casa) {
+    const [x, y] = P(this.gesto?.tipo === "bau" && this.gesto.bau.id === b.id ? this.gesto.ate : [b.x, b.y]), l = (b.larg || 1) * casa, a = (b.alt || 1) * casa, sobre = this.sobre === b.id;
+    c.save(); c.translate(x, y);
+    if (b.oculto) c.globalAlpha = 0.5;
+    const o = b.solto && desenhoDoObjeto(b.tipo, () => this.desenhar());
+    if (o) { c.save(); c.scale(casa, casa); if (o.w !== b.larg) c.rotate(Math.PI / 2); c.sombra = () => {}; o.des(c, () => 0.5); c.restore(); }
+    c.beginPath(); c.roundRect(-l / 2, -a / 2, l, a, Math.min(6, casa * 0.18));
+    if (b.aberto) {
+      const r = Math.min(9, casa * 0.28);
+      c.fillStyle = "#07050d80"; c.fill();
+      c.strokeStyle = "#cfc6e0"; c.lineWidth = Math.max(1.5, r * 0.28); c.lineCap = "round"; c.beginPath(); c.moveTo(-r * 0.6, 0); c.lineTo(-r * 0.1, r * 0.5); c.lineTo(r * 0.7, -r * 0.5); c.stroke();
+    } else {
+      if (sobre) { c.fillStyle = "#f3d58a40"; c.fill(); }
+      c.shadowColor = "#f3d58a"; c.shadowBlur = sobre ? 16 : 9; c.strokeStyle = "#f3d58a"; c.lineWidth = sobre ? 2.5 : 1.5;
+      if (b.oculto) c.setLineDash([5, 4]);
+      c.stroke(); c.setLineDash([]); c.shadowBlur = 0;
+      if (b.trancado) { // só o mestre recebe isto
+        const r = Math.max(4, Math.min(8, casa * 0.2));
+        c.translate(l / 2 - r * 0.6, -a / 2 + r * 0.6); c.fillStyle = c.strokeStyle = "#f87171"; c.lineWidth = r * 0.3;
+        c.beginPath(); c.arc(0, -r * 0.2, r * 0.5, Math.PI, 0); c.stroke(); c.fillRect(-r * 0.75, -r * 0.2, r * 1.5, r * 1.1);
+      }
+    }
+    c.restore();
   }
   area(c, a, P, casa) {
     const [x, y] = P([a.x, a.y]), r = (a.metros / CASA_M) * casa, g = ((a.angulo || 0) * Math.PI) / 180;

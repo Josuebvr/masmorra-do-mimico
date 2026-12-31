@@ -47,7 +47,8 @@ export function menuCondicoes(tem, aplicar, extra = "") {
 export function ficha(p, repintar, { mestre = false } = {}) {
   const f = p.ficha || {}, eu = mestre ? null : p.nome;
   const pode = !mesa.ver;
-  const d20 = (rotulo, bonus) => { if (!pode) return; rolar(rotulo, `1d20${bonus >= 0 ? "+" : ""}${bonus}`, { modo, personagem: p.id }); modo = "normal"; repintar(); };
+  const exausto = p.exaustao || 0;
+  const d20 = (rotulo, puro) => { if (!pode) return; const bonus = puro - 2 * exausto; rolar(rotulo, `1d20${bonus >= 0 ? "+" : ""}${bonus}`, { modo, personagem: p.id }); modo = "normal"; repintar(); };
   const teste = (rotulo, bonus, classe, treinado) => h("button", { type: "button", classe, "data-treinado": treinado, title: `Rolar ${rotulo}`, onclick: () => d20(rotulo, bonus) }, h("span", null, rotulo), h("b", null, sinal(bonus)));
   /** Na luta, escolhe o alvo e já tira a vida. Fora dela, rola o ataque e o dano. */
   const golpear = async (g) => { const foi = await atacar({ personagem: p.id, modo, ...g }); if (modo !== "normal") { modo = "normal"; repintar(); } return foi; };
@@ -74,7 +75,10 @@ export function ficha(p, repintar, { mestre = false } = {}) {
     (p.testes || []).length > 0 && h("div", { classe: "alerta-morte" }, h("b", null, `Concentração: CD ${p.testes[0]}`), pode && botao("Rolar Constituição", () => { agir(p, "concentracao", { modo }); modo = "normal"; repintar(); }, { classe: "principal" })),
     h("div", { classe: "ficha-condicoes" },
       cond.map((c) => h("button", { type: "button", classe: "condicao", title: "Clique para tirar", onclick: () => pode && agir(p, "condicao", { nome: c }) }, c, " ×")),
-      pode && menuCondicoes(cond, (nome) => agir(p, "condicao", { nome }))));
+      pode && menuCondicoes(cond, (nome) => agir(p, "condicao", { nome }))),
+    (exausto > 0 || p.fome > 0) && h("div", { classe: "exaustao" },
+      h("p", { classe: "dica" }, exausto > 0 && [h("b", null, `Exaustão ${exausto} de 6: `), `−${2 * exausto} em todo d20 e anda ${(1.5 * exausto).toLocaleString("pt-BR")} m a menos. Um descanso longo, com comida e bebida, tira 1. `], p.fome > 0 && `Sem comer há ${p.fome} ${p.fome === 1 ? "dia" : "dias"}.`),
+      mestre && exausto > 0 && h("span", { classe: "contador" }, botao("−", () => agir(p, "exaustao", { n: exausto - 1 }), { "aria-label": "Tirar um nível de exaustão" }), h("b", null, exausto), botao("+", () => agir(p, "exaustao", { n: exausto + 1 }), { "aria-label": "Pôr um nível de exaustão" }))));
 
   const modos = pode && h("div", { classe: "segmentos", role: "group", "aria-label": "Próximo d20" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) =>
     h("button", { type: "button", "aria-pressed": String(modo === m), onclick: () => { modo = m; repintar(); } }, t)));
@@ -105,8 +109,8 @@ export function ficha(p, repintar, { mestre = false } = {}) {
       (f.ataques || []).length > 0 && [h("h3", null, "Ataques"), h("ul", { classe: "linhas" }, f.ataques.map((a) => ataque(a)))],
       h("h3", null, "Recursos"),
       h("ul", { classe: "linhas" }, (f.recursos || []).map(recurso),
-        dvTotal > 0 && h("li", { classe: "recurso" }, h("div", null, h("b", null, `Dados de vida, ${f.dv}`), h("small", null, "gaste no descanso curto")),
-          h("span", { classe: "contador" }, h("b", null, `${Math.max(0, dvTotal - (p.dados_gastos || 0))}/${dvTotal}`), pode && botao("Rolar", () => agir(p, "dado_de_vida"))))),
+        dvTotal > 0 && h("li", { classe: "recurso" }, h("div", null, h("b", null, `Dados de vida, ${f.dv}`), h("small", null, p.respiro ? "descansando: role quantos quiser" : `só no descanso curto · feitos ${p.curtos || 0} de 2`)),
+          h("span", { classe: "contador" }, h("b", null, `${Math.max(0, dvTotal - (p.dados_gastos || 0))}/${dvTotal}`), pode && (mestre || p.respiro) && (p.dados_gastos || 0) < dvTotal && botao("Rolar", () => agir(p, "dado_de_vida"))))),
       f.magia && [
         h("h3", null, `Magias, ${f.magia.atributo}`), h("p", { classe: "dica" }, `CD ${f.magia.cd} · ataque ${f.magia.ataque}`),
         ataqueMagico != null && pode && botao(`Atacar com magia ${f.magia.ataque}`, () => golpear({ nome: "Ataque mágico", bonus: ataqueMagico, efeito: "" })),

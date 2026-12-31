@@ -28,6 +28,12 @@ mod progresso;
 mod bolsa;
 #[path = "loja.rs"]
 mod loja;
+#[path = "achados.rs"]
+mod achados;
+#[path = "descanso.rs"]
+mod descanso;
+pub use descanso::Diaria;
+use descanso::EXAUSTO;
 pub use progresso::{AcaoXp, Premio};
 
 pub type Id = i64;
@@ -35,7 +41,7 @@ pub type Id = i64;
 /// Tipos que o mestre grava livremente. O `combate` fica de fora: só muda pelas ações.
 pub const TIPOS: &[&str] = &[
     "config", "palco", "som", "personagem", "peca", "area", "imagem", "arquivo", "texto", "clima", "ambiente", "efeito",
-    "cena", "npc", "criatura", "encontro", "acontecimento", "caminho", "laco", "relogio", "sessao", "nota", "xp", "item", "loja",
+    "cena", "npc", "criatura", "encontro", "acontecimento", "caminho", "laco", "relogio", "sessao", "nota", "xp", "item", "loja", "bau",
     "oferenda", // não tem mais tela; fica para as cópias de segurança antigas
 ];
 
@@ -126,8 +132,12 @@ pub enum AcaoPersonagem {
     Comprar { loja: Id, item: Id, quantos: i64, preco: i64 },
     Ficha { ficha: Value },
     Foto { arquivo: Id },
+    /// Pega o que está num baú, caixote ou barril do mapa.
+    Abrir { bau: Id },
     DescansoCurto,
-    DescansoLongo,
+    DescansoLongo(Diaria),
+    /// Níveis de exaustão, de 0 a 6.
+    Exaustao { n: i32 },
     Reviver,
     SubirNivel { #[serde(default)] rolar: bool },
 }
@@ -342,8 +352,8 @@ impl Nucleo {
             return Err("pedido_invalido");
         }
         self.tirar(tipo, id);
-        // Peças e áreas não sobrevivem ao mapa nem ao personagem delas.
-        let presas: Vec<(&str, Id)> = ["peca", "area"]
+        // Peças, áreas e baús não sobrevivem ao mapa nem ao personagem delas.
+        let presas: Vec<(&str, Id)> = ["peca", "area", "bau"]
             .into_iter()
             .flat_map(|t| self.todos(t).map(move |(i, v)| (t, i, v)))
             .filter(|(_, _, v)| match tipo {
@@ -426,7 +436,8 @@ impl Nucleo {
         let nome = texto(&p, "nome").to_string();
         let mestre = quem == Papel::Mestre;
         let mut feito = Feito::default();
-        let bonus = |n: i32| format!("d20{n:+}");
+        let cansaco = Self::cansaco(&p);
+        let bonus = |n: i32| if n + cansaco == 0 { "d20".into() } else { format!("d20{:+}", n + cansaco) };
         match acao {
             AcaoPersonagem::Dano { n, critico } => feito.avisos = self.ferir(id, n.min(9999), critico),
             AcaoPersonagem::Cura { n } => self.curar(id, n.min(9999)),
@@ -450,7 +461,12 @@ impl Nucleo {
                 }
                 self.condicao_do_personagem(id, &nome);
             }
+            AcaoPersonagem::Exaustao { n } => feito.avisos = self.por_exaustao(id, n),
             AcaoPersonagem::DadoDeVida => {
+                // O dado de vida é do descanso curto. O mestre pode abrir exceção.
+                if !mestre && !ligado(&p, "respiro") {
+                    return Err("so_no_descanso");
+                }
                 let (qtd, lados) = texto(&p["ficha"], "dv").split_once('d').and_then(|(q, l)| Some((q.trim().parse().ok()?, l.trim().parse().ok()?))).unwrap_or((1, 8));
                 if inteiro(&p, "dados_gastos") >= qtd || Self::morto(&p) {
                     return Err("sem_recurso");
@@ -465,11 +481,11 @@ impl Nucleo {
                 if Self::pv(&p) > 0 || Self::morto(&p) || inteiro(&p, "sucessos") >= 3 {
                     return Err("sem_recurso");
                 }
-                let r = dados::rolar("d20", Modo::Normal, false, dado).ok_or("dados_invalidos")?;
+                let r = dados::rolar(&bonus(0), Modo::Normal, false, dado).ok_or("dados_invalidos")?;
                 let marcar = |campo: &'static str, n: i32| move |p: &mut Value| p[campo] = (inteiro(p, campo) + n).min(3).into();
                 match r.natural.unwrap_or(0) {
                     20 => self.curar(id, 1),
-                    10.. => self.mudar("personagem", id, marcar("sucessos", 1)),
+                    _ if r.total >= 10 => self.mudar("personagem", id, marcar("sucessos", 1)),
                     1 => self.mudar("personagem", id, marcar("falhas", 2)),
                     _ => self.mudar("personagem", id, marcar("falhas", 1)),
                 }
@@ -525,28 +541,13 @@ impl Nucleo {
                 self.mudar("personagem", id, |p| p["ficha"] = ficha);
             }
             AcaoPersonagem::Foto { arquivo } => self.mudar("personagem", id, |p| p["foto"] = arquivo.into()),
-            AcaoPersonagem::DescansoCurto | AcaoPersonagem::DescansoLongo | AcaoPersonagem::Reviver if !mestre => return Err(SEM_PERMISSAO),
-            AcaoPersonagem::DescansoCurto => self.mudar("personagem", id, |p| {
-                let recursos = lista(&p["ficha"], "recursos").to_vec();
-                for r in recursos {
-                    let (nome, volta) = (r[0].as_str().unwrap_or(""), r[2].as_str().unwrap_or(""));
-                    let gasto = p["gastos"][nome].as_i64().unwrap_or(0);
-                    if gasto > 0 && volta.contains("curto") {
-                        p["gastos"][nome] = if volta.starts_with("1 no curto") { gasto - 1 } else { 0 }.into();
-                    }
-                }
-            }),
-            AcaoPersonagem::DescansoLongo if Self::morto(&p) => {}
-            AcaoPersonagem::DescansoLongo => {
-                self.mudar("personagem", id, |p| {
-                    p["gastos"] = json!({});
-                    for campo in ["ferimento", "temporarios", "dados_gastos"] {
-                        p[campo] = 0.into();
-                    }
-                });
-                self.acordar(id);
-            }
+            AcaoPersonagem::DescansoCurto | AcaoPersonagem::DescansoLongo(_) | AcaoPersonagem::Reviver if !mestre => return Err(SEM_PERMISSAO),
+            AcaoPersonagem::DescansoCurto => return self.descanso_curto(id),
+            AcaoPersonagem::DescansoLongo(d) => return self.descanso_longo(id, d),
+            AcaoPersonagem::Abrir { bau } => return self.abrir_bau(quem, id, bau),
             AcaoPersonagem::Reviver => {
+                // Quem morreu de cansaço volta no limite, e não morto de novo.
+                self.por_exaustao(id, Self::exaustao(&p).min(5));
                 self.mudar("personagem", id, |p| p["ferimento"] = (Self::pv_max(p) - 1).into());
                 self.acordar(id);
             }
@@ -621,6 +622,14 @@ impl Nucleo {
     }
     /// Liga ou desliga. Uma condição que incapacita leva a concentração junto.
     fn condicao_do_personagem(&mut self, id: Id, condicao: &str) {
+        if condicao == EXAUSTO {
+            let n = self.doc("personagem", id).map_or(0, Self::exaustao);
+            self.por_exaustao(id, i32::from(n == 0));
+            return;
+        }
+        self.trocar_condicao(id, condicao);
+    }
+    fn trocar_condicao(&mut self, id: Id, condicao: &str) {
         let Some(p) = self.doc("personagem", id) else { return };
         let mut v = textos(p, "condicoes");
         if v.iter().any(|c| c == condicao) {
@@ -638,6 +647,9 @@ impl Nucleo {
     fn tirar_condicao(&mut self, id: Id, condicao: &str) {
         self.mudar("personagem", id, |p| {
             p["condicoes"] = json!(textos(p, "condicoes").into_iter().filter(|c| c != condicao).collect::<Vec<_>>());
+            if condicao == EXAUSTO {
+                p["exaustao"] = 0.into();
+            }
         });
         if let Some(mut k) = self.combate() {
             if let Some(x) = k.do_personagem(id) {
@@ -757,7 +769,9 @@ impl Nucleo {
             self.soltar_pecas(false);
             let musica_antes = self.doc("som", 0).map_or(Value::Null, |s| s["musica"].clone());
             let mut k = Combate { nome, encontro, sozinho, arena, clima, musica_antes, ..Default::default() };
-            for id in personagens.into_iter().filter(|id| self.doc("personagem", *id).is_some()) {
+            for id in personagens.into_iter().filter(|id| self.doc("personagem", *id).is_some()).collect::<Vec<_>>() {
+                // Começou a luta, acabou o descanso.
+                self.mudar("personagem", id, |p| p["respiro"] = false.into());
                 k.entrar(Participante { personagem: Some(id), ..Default::default() });
             }
             criaturas.into_iter().for_each(|(id, n)| self.incluir(&mut k, id, n));
@@ -1016,11 +1030,15 @@ impl Nucleo {
     /// Quantos metros quem está na vez pode andar neste turno, contando as corridas.
     fn limite(&self, k: &Combate) -> f64 {
         let Some(p) = k.participantes.iter().find(|p| p.id == k.vez) else { return 0.0 };
-        let (ficha, condicoes) = match p.personagem.and_then(|id| self.doc("personagem", id)) {
-            Some(x) => (&x["ficha"], textos(x, "condicoes")),
-            None => (&p.ficha, p.condicoes.clone()),
+        let (ficha, condicoes, exaustao) = match p.personagem.and_then(|id| self.doc("personagem", id)) {
+            Some(x) => (&x["ficha"], textos(x, "condicoes"), Self::exaustao(x)),
+            None => (&p.ficha, p.condicoes.clone(), 0),
         };
-        if condicoes.iter().any(|c| PRENDEM.contains(&c.as_str())) { 0.0 } else { metros_da_ficha(&ficha["desl"]) * f64::from(1 + k.corridas) }
+        if condicoes.iter().any(|c| PRENDEM.contains(&c.as_str())) {
+            return 0.0;
+        }
+        // Cada nível de exaustão tira 1,5 m.
+        (metros_da_ficha(&ficha["desl"]) - 1.5 * f64::from(exaustao)).max(0.0) * f64::from(1 + k.corridas)
     }
     /// Quem está na vez corre: ganha o deslocamento mais uma vez. Zero desiste.
     pub fn correr(&mut self, quem: Papel, vezes: u32) -> Resposta {
@@ -1163,6 +1181,7 @@ impl Nucleo {
         for campo in [
             "nome", "epiteto", "ganho", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
             "inventario", "dinheiro", "achado", "anotacoes", "sucessos", "falhas", "ficha_aberta",
+            "curtos", "respiro", "exaustao", "fome",
         ] {
             v[campo] = p[campo].clone();
         }
@@ -1238,7 +1257,7 @@ impl Nucleo {
             .collect();
         json!({
             "id": id, "nome": m["nome"], "arquivo": arquivo, "largura": m["largura"], "altura": m["altura"],
-            "grade": m["desenho"]["grade"], "pecas": pecas, "areas": areas, "marcadores": marcadores,
+            "grade": m["desenho"]["grade"], "pecas": pecas, "areas": areas, "marcadores": marcadores, "baus": self.visao_baus(id, aberto),
         })
     }
     /// Ocultos não entram nem deixam rastro: na vez de um deles, a marca continua em quem agiu antes.

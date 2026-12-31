@@ -4,6 +4,7 @@ import { doc, enviar, gravar, gravarVarios, mesa, ouvir, todos } from "./conexao
 import { avisar, depois, novoId } from "./base.js";
 import { subir } from "./arquivos.js";
 import { comporPublica } from "./mapa.js";
+import { prepararBaus } from "./baus.js";
 
 export const palco = () => doc("palco", 0) || {};
 export const comPalco = (campos) => gravar("palco", 0, { vez: Date.now(), escondido: false, ...campos });
@@ -13,6 +14,7 @@ export async function mostrarMapa(id) {
     // A cópia coberta vai primeiro: nunca se mostra o mapa antes de ela estar em dia.
     try { await garantirPublica(id); } catch { return avisar("Não consegui preparar o mapa. Tente de novo."); }
   }
+  prepararBaus(id);
   comPalco({ modo: "mapa", mapa: id, titulo: "" });
 }
 export function mostrarImagem(id, titulo = "") {

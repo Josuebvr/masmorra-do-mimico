@@ -1,7 +1,7 @@
 //! O mercador. O mestre monta a loja e a põe na tela dos jogadores; aqui se confere a compra:
 //! loja aberta, preço, estoque e moedas, tudo de uma vez.
 
-use super::bolsa::dizer_moedas;
+use super::bolsa::{dizer_moedas, somar};
 use super::*;
 
 const DE_UMA_VEZ: i64 = 99;
@@ -47,7 +47,6 @@ impl Nucleo {
     pub(super) fn comprar(&mut self, quem: Papel, id: Id, loja: Id, item: Id, quantos: i64, preco: i64) -> Resposta {
         let p = self.conferir_dono(quem, id)?;
         let comprador = texto(p, "nome").to_string();
-        let equipamento: Vec<String> = textos(&p["ficha"], "equipamento");
         let (_, l) = self.loja_aberta().filter(|(i, _)| *i == loja).ok_or("loja_fechada")?;
         let x = lista(l, "itens").iter().find(|x| id_em(x, "k") == Some(item)).ok_or("sem_estoque")?;
         let nome = texto(x, "nome").trim().to_string();
@@ -64,21 +63,13 @@ impl Nucleo {
         let total = preco.checked_mul(quantos).ok_or("pedido_invalido")?;
         let varios = texto(x, "plural").trim().to_string();
         let unidades = quantos * x["lote"].as_i64().unwrap_or(1).clamp(1, 1000);
-        // O que é igual soma na mesma linha: "Poção de cura" vira "2 poções de cura".
-        let (tirar, por) = if varios.is_empty() {
-            (vec![], vec![nome.clone(); unidades.min(DE_UMA_VEZ) as usize])
-        } else {
-            let conta = |t: &str| {
-                if t.to_lowercase() == nome.to_lowercase() { Some(1) } else { t.split_once(' ').filter(|(_, r)| r.to_lowercase() == varios.to_lowercase())?.0.parse::<i64>().ok() }
-            };
-            let ja = equipamento.into_iter().find_map(|t| conta(&t).map(|n| (t, n)));
-            let soma = unidades + ja.as_ref().map_or(0, |(_, n)| (*n).clamp(0, 100_000));
-            (ja.into_iter().map(|(t, _)| t).collect(), vec![if soma == 1 { nome.clone() } else { format!("{soma} {varios}") }])
-        };
         let o_que = if unidades == 1 { nome.clone() } else if varios.is_empty() { format!("{quantos} × {nome}") } else { format!("{unidades} {varios}") };
         let por_quanto = if total == 0 { "de graça".into() } else { format!("por {}", dizer_moedas(total)) };
         let aviso = format!("{comprador} comprou {o_que} {por_quanto} em {}", ou(texto(l, "nome"), "uma loja"));
-        self.trocar_na_bolsa(id, por, tirar, -total)?;
+        self.na_bolsa(id, -total, |bolsa| {
+            somar(bolsa, &nome, &varios, unidades);
+            Ok(())
+        })?;
         self.mudar("loja", loja, |l| {
             if let Some(x) = l["itens"].as_array_mut().and_then(|v| v.iter_mut().find(|x| id_em(x, "k") == Some(item)))
                 && let Some(tem) = x["qtd"].as_i64()

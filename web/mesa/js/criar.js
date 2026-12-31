@@ -79,7 +79,7 @@ export function criarPersonagem({ nivel = 1, donos } = {}) {
   return dialogo(donos ? "Novo personagem" : "Criar meu personagem", (fechar) => {
     const caixa = h("div", { classe: "secoes criar" });
     const ir = (n) => { passo = n; repintar(); caixa.closest(".dialogo-corpo").scrollTop = 0; if (n === NOME) caixa.querySelector("#criar-nome input")?.focus(); };
-    const cartoes = (lista, atual, f, rotulo) => h("div", { classe: "escolhas", role: "group", "aria-label": rotulo }, Object.entries(lista).map(([nome, x]) => h("button", { type: "button", chave: nome, "aria-pressed": String(atual === nome), onclick: () => f(nome) }, h("b", null, nome, x.facil && h("small", { classe: "selo" }, "fácil")), h("small", null, x.resumo))));
+    const cartoes = (lista, atual, f, rotulo) => h("div", { classe: "escolhas", role: "group", "aria-label": rotulo }, Object.entries(lista).map(([nome, x]) => h("button", { type: "button", chave: nome, "aria-pressed": String(atual === nome), onclick: () => f(nome) }, h("b", null, nome), h("small", null, x.resumo))));
     /** Mudar a origem refaz bônus e perícias, mas guarda o que a pessoa já distribuiu. */
     const origem = (campos) => { const antes = s; s = { ...sugestao(s.classe, campos.especie ?? s.especie, campos.antecedente ?? s.antecedente, { opcoes: s.opcoes, livre: s.livre, nivel }), pontos: antes.pontos, bonus: campos.antecedente ? undefined : antes.bonus, equipo: antes.equipo }; if (!s.bonus) s.bonus = bonusDoAntecedente(s.antecedente, s.classe); repintar(); };
     const largar = (grupos) => { for (const g of grupos) { delete s.opcoes[g.id]; delete s.livre[g.id]; delete s.livre[g.id + "-nome"]; } };
@@ -93,7 +93,7 @@ export function criarPersonagem({ nivel = 1, donos } = {}) {
       repintar();
     };
     const paginas = [
-      () => [h("p", { classe: "dica" }, "O que o seu personagem sabe fazer? As marcadas como fáceis são boas para começar."), cartoes(CLASSES, s?.classe, (c) => { if (s?.classe !== c) { if (s) largar(gruposDaClasse(s, 20)); s = sugestao(c, s?.especie, undefined, { opcoes: s?.opcoes, livre: s?.livre, nivel }); } ir(1); }, "Classe"),
+      () => [h("p", { classe: "dica" }, "O que o seu personagem sabe fazer?"), cartoes(CLASSES, s?.classe, (c) => { if (s?.classe !== c) { if (s) largar(gruposDaClasse(s, 20)); s = sugestao(c, s?.especie, undefined, { opcoes: s?.opcoes, livre: s?.livre, nivel }); } ir(1); }, "Classe"),
         donos && h("div", null, botao("Prefiro uma ficha em branco", () => { branco = true; ir(NOME); }, { classe: "pequeno" }))],
       () => [h("p", { classe: "dica" }, "Já vem tudo marcado. Pode seguir, ou escolher do seu jeito."), escolhas(s, nivel, gruposDaClasse(s, nivel), mudar)],
       () => [h("h3", null, "Espécie"), cartoes(ESPECIES, s.especie, (especie) => { if (especie !== s.especie) largar(gruposDaEspecie(s)); origem({ especie }); }, "Espécie"), escolhas(s, nivel, gruposDaEspecie(s), mudar), h("h3", null, "O que fazia antes de se aventurar"), cartoes(ANTECEDENTES, s.antecedente, (antecedente) => origem({ antecedente }), "Antecedente")],

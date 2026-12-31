@@ -22,7 +22,7 @@ const JOIAS = [["quartzo rosado", "quartzos rosados", 10], ["olho de tigre", "ol
 const ARTE = [["par de dados de osso entalhado", 10], ["pente de prata", 15], ["caneca de estanho com brasão", 15], ["lenço de seda bordado", 25], ["broche de cobre em forma de folha", 25], ["estatueta de lobo em marfim", 40], ["castiçal de prata", 50], ["máscara de festa com penas", 60], ["caixinha de música", 75], ["cálice de prata com inscrições", 100], ["tapeçaria com uma caçada", 120], ["adaga cerimonial sem fio", 150], ["colar de prata e turquesa", 200], ["espelho com moldura de ouro", 250], ["harpa pequena de madeira nobre", 300], ["bracelete de ouro trançado", 400], ["ídolo de jade", 500], ["tiara com pérolas", 750], ["relicário de ouro", 1000], ["jogo de taças de cristal", 1200], ["máscara funerária dourada", 1800], ["coroa de um reino esquecido", 2500], ["cetro cravejado", 4000], ["trono em miniatura, de ouro maciço", 7500]];
 const CURIOSIDADES = ["uma chave sem dono", "uma carta de amor sem assinatura", "um mapa rasgado ao meio", "um dente grande demais", "um diário com páginas arrancadas", "um anel com um nome gravado", "um retrato de alguém conhecido", "uma lista de dívidas", "um frasco vazio que ainda cheira a rosas", "um brinquedo de madeira gasto", "um selo de cera quebrado", "uma moeda de um reino que não existe mais", "um apito que não faz som", "uma pena que nunca suja", "um bilhete: “não confie no guia”", "meia dúzia de botões iguais", "um cachimbo ainda morno", "uma pedra que parece um rosto"];
 
-const sortes = (acaso) => {
+export const sortes = (acaso) => {
   const tirar = (n) => Math.floor(acaso() * n);
   return { tirar, um: (l) => l[tirar(l.length)], entre: (a, b) => a + acaso() * (b - a), chance: (p) => acaso() < p,
     peso: (pares) => { let r = acaso() * pares.reduce((s, [, p]) => s + p, 0); return pares.find(([, p]) => (r -= p) < 0)?.[0] ?? pares.at(-1)[0]; } };
@@ -57,9 +57,9 @@ export function sortearItem({ itens, magias }, { nivel, classes = [], gasta, rar
 }
 
 const pausado = (valor) => { const passo = valor >= 1000 ? 50 : valor >= 200 ? 10 : valor >= 50 ? 5 : 1; return Math.max(1, Math.round(valor / passo) * passo); };
-/** { cobre, valiosos: [{ nome, valor }], itens: [{ id, nome, raridade }], curiosidade, total }. Os valores dos objetos são em PO. */
-export function sortearTesouro(catalogo, { niveis, tamanho = 1, magia = true }, acaso = Math.random) {
-  const { tirar, um, entre, chance } = sortes(acaso), nivel = Math.round(niveis.reduce((s, n) => s + n, 0) / niveis.length), m = MEDIDAS[tamanho];
+/** `medida` troca a do tamanho. { cobre, valiosos: [{ nome, valor }], itens: [{ id, nome, raridade }], curiosidade, total }. Os valores dos objetos são em PO. */
+export function sortearTesouro(catalogo, { niveis, tamanho = 1, magia = true, medida }, acaso = Math.random) {
+  const { tirar, um, entre, chance } = sortes(acaso), nivel = Math.round(niveis.reduce((s, n) => s + n, 0) / niveis.length), m = medida || MEDIDAS[tamanho];
   const total = ouroPorPessoa(nivel) * niveis.length * m.ouro * entre(0.75, 1.25), valiosos = [];
   // Parte vem em moedas e parte em objetos, que o grupo guarda, vende ou descobre de quem eram.
   let resta = tamanho === 0 ? (chance(0.3) ? total * 0.5 : 0) : total * entre(0.25, 0.6);

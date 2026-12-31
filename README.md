@@ -175,10 +175,16 @@ por minuto e seis por dia para cada endereço.
 - A bolsa guarda nomes de itens em `ficha.equipamento` e o dinheiro em `dinheiro`, em peças de cobre (`src/mesa/bolsa.rs`).
 - Lojas (`js/loja.js`, sorteio em `js/lojas.js`): o mestre mostra pelo palco, e `src/mesa/loja.rs` confere preço, estoque e
   moedas. Tesouros: `js/tesouro.js` e `js/tesouros.js`. As medidas e os preços dos sorteios são nossos.
+- Baús, caixotes, barris, sarcófagos, estantes, suportes de armas e carroças são documentos `bau`, um por objeto do mapa
+  (`js/baus.js` os cria, `js/achados.js` sorteia o que há dentro pelo nível do grupo). O jogador só recebe a posição; o que há
+  dentro fica com o mestre até alguém abrir de perto (`src/mesa/achados.rs`). Mapas antigos do gerador ganham os seus pelo código.
+- Descansos (`src/mesa/descanso.rs`, `js/mestre-descanso.js`): dois curtos por longo. O longo gasta comida e bebida da bolsa
+  (`js/comida.js`) ou o preço de uma estalagem; quem fica sem comer ou beber ganha exaustão.
 - As criaturas, os itens e as classes, espécies e antecedentes (`js/classes.js`) vêm do System Reference Document 5.2.1, da
   Wizards of the Coast LLC, licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode). Só entra o que
   está nele: o resto dos livros oficiais não pode ser publicado. Licenças em `web/mesa/bestiario-licenca.txt`.
-- Em combate, tocar num inimigo no mapa, ou em "Atacar" numa arma, escolhe o golpe e o alvo, e o servidor já tira a vida. No turno, cada um anda até
+- Em combate, tocar num inimigo no mapa, ou em "Atacar" numa arma, escolhe o golpe e o alvo, e o servidor já tira a vida.
+  Sem alvo, o jogador não rola nada; só o mestre pode rolar solto. No turno, cada um anda até
   o deslocamento da ficha (sem nada escrito, 9 m). O mestre pode soltar o limite no painel da luta.
 - Limites (`src/mesas.rs` e `src/mesa/mod.rs`): 2 mesas e 100 MB por pessoa; 20 mesas e 1500 MB para o admin;
   12 jogadores por mesa; 40 MB por arquivo.

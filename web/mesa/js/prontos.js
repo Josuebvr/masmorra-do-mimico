@@ -5,6 +5,7 @@
 import { avisar, normal } from "./base.js";
 import { doc, mesa, todos } from "./conexao.js";
 import { indice } from "./equipamento.js";
+import { PARA_O_CATALOGO } from "./comida.js";
 
 export const CREDITO = "Criaturas, itens, classes e magias prontas usam material do System Reference Document 5.2.1 e do 5.1, da Wizards of the Coast LLC, disponíveis em dndbeyond.com/srd sob a licença Creative Commons Atribuição 4.0 (CC BY 4.0), com adaptações nossas. A tradução das criaturas e dos itens parte do projeto 5e-bits (licença MIT).";
 
@@ -23,7 +24,7 @@ export const bestiario = guardar("bestiario.json", "O bestiário", ({ criaturas,
 });
 const buscavel = (x) => normal(`${x.nome} ${x.en} ${x.grupo} ${x.raridade || ""}`);
 let livre = null, junto = null, chave = "";
-const abrir = guardar("itens.json", "O catálogo de itens", (c) => { for (const x of c.itens) x.busca = buscavel(x); return (livre = c); });
+const abrir = guardar("itens.json", "O catálogo de itens", (c) => { c.itens.push(...PARA_O_CATALOGO); for (const x of c.itens) x.busca = buscavel(x); return (livre = c); });
 /** Um item criado pelo mestre, com a mesma cara dos do catálogo. */
 const doMestre = (x) => ({ id: `meu-${x.id}`, meu: x.id, nome: x.nome || "Item sem nome", en: "", grupo: x.grupo || "Itens maravilhosos", raridade: x.raridade || undefined, preco: x.preco ?? undefined, sintonia: !!x.sintonia,
   base: x.base ? [x.base] : undefined, bonus: x.bonus || 0, texto: x.texto ? [x.texto] : [], arte: x.arte ?? (x.retrato != null ? doc("imagem", x.retrato)?.arquivo : null), sorteia: !!x.sorteia });

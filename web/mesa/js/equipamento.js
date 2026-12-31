@@ -56,7 +56,7 @@ export const coisa = (id) => ARMAS[id] || ARMADURAS[id] || COISAS[id];
 /** "Adaga" vira "adagas"; "Poção de cura", "poções de cura"; "Espada longa", "espadas longas". */
 export const plural = (nome) => {
   const uma = (p) => (/ão$/.test(p) ? p.replace(/ão$/, "ões") : /m$/.test(p) ? p.replace(/m$/, "ns") : /al$/.test(p) ? p.replace(/l$/, "is") : /[rz]$/.test(p) ? p + "es" : /s$/.test(p) ? p : p + "s");
-  const p = nome.toLowerCase().split(" "), ate = p.findIndex((x) => /^d[eoa]s?$/.test(x));
+  const p = nome.toLowerCase().split(" "), ate = p.findIndex((x) => /^(d[eoa]s?|para|com)$/.test(x));
   return p.map((x, i) => (ate < 0 || i < ate ? x.replace(/^[^-]+/, uma) : x)).join(" ");
 };
 export const comQuantos = (id, n) => { const c = coisa(id), total = n * (c.junto || 1); return total === 1 ? c.nome : `${total} ${plural(c.nome)}`; };

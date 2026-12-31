@@ -48,6 +48,12 @@ fn nome_do_golpe(nome: &str) -> String {
 }
 
 impl Nucleo {
+    /// O bônus de ataque já com o peso da exaustão de quem ataca.
+    fn bonus_do_golpe(&self, ataque: &Ataque) -> Option<i32> {
+        let cansaco = ataque.personagem.and_then(|id| self.doc("personagem", id)).map_or(0, Self::cansaco);
+        ataque.bonus.map(|b| (b + cansaco).clamp(-99, 99))
+    }
+
     /// Sem alvo, dentro ou fora da luta: rola o ataque e o dano de uma vez. O 20 já dobra os dados.
     fn golpe_solto(&self, quem: Papel, ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
         let mut golpe = Golpe::default();
@@ -62,8 +68,8 @@ impl Nucleo {
         }
         let nome = nome_do_golpe(&ataque.nome);
         let mut critico = ataque.critico;
-        if let Some(bonus) = ataque.bonus {
-            let r = dados::rolar(&format!("1d20{:+}", bonus.clamp(-99, 99)), ataque.modo, false, dado).ok_or("dados_invalidos")?;
+        if let Some(bonus) = self.bonus_do_golpe(&ataque) {
+            let r = dados::rolar(&format!("1d20{bonus:+}"), ataque.modo, false, dado).ok_or("dados_invalidos")?;
             critico = r.natural == Some(20);
             let como_foi = if critico { ": crítico!" } else { "" };
             golpe.rolagens.push((format!("{nome}{como_foi}"), r));
@@ -77,7 +83,14 @@ impl Nucleo {
 
     pub fn atacar(&mut self, quem: Papel, ataque: Ataque, dado: Dado) -> Result<Golpe, &'static str> {
         if ataque.alvos.is_empty() {
-            let Some(id) = ataque.recebe.filter(|_| ataque.cura) else { return self.golpe_solto(quem, ataque, dado) };
+            let Some(id) = ataque.recebe.filter(|_| ataque.cura) else {
+                // Jogador sem alvo não ataca: nada é rolado. O mestre pode rolar solto.
+                if let Papel::Jogador(_) = quem {
+                    self.conferir_dono(quem, ataque.personagem.ok_or(SEM_PERMISSAO)?)?;
+                    return Err("sem_alvo");
+                }
+                return self.golpe_solto(quem, ataque, dado);
+            };
             // O jogador só alcança quem ele vê no grupo.
             let alvo = self.doc("personagem", id).filter(|p| quem == Papel::Mestre || !texto(p, "dono").is_empty()).ok_or(INEXISTENTE)?;
             let alvo = texto(alvo, "nome").to_string();
@@ -119,9 +132,9 @@ impl Nucleo {
         let quantia = |r: &dados::Rolagem, parte: f64| (f64::from(r.total.clamp(0, 9_999)) * parte) as i32;
         let mut resumo = vec![];
         let mut aplicar = vec![];
-        if let Some(bonus) = ataque.bonus {
+        if let Some(bonus) = self.bonus_do_golpe(&ataque) {
             for (id, parte, alvo, ca) in alvos {
-                let r = dados::rolar(&format!("1d20{:+}", bonus.clamp(-99, 99)), ataque.modo, false, dado).ok_or("dados_invalidos")?;
+                let r = dados::rolar(&format!("1d20{bonus:+}"), ataque.modo, false, dado).ok_or("dados_invalidos")?;
                 // 20 sempre acerta, 1 sempre erra. Sem CA anotada, quem decide é o mestre: conta como acerto.
                 let critico = r.natural == Some(20);
                 let acertou = critico || (r.natural != Some(1) && (ca <= 0 || r.total >= ca));

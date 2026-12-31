@@ -1,11 +1,12 @@
 /* Personagens dos jogadores, NPCs e criaturas. */
 
 import { doc, enviar, gravar, mesa, todos } from "./conexao.js";
-import { avisar, botao, botaoIcone, campo, chave, confirmar, corDe, escolha, h, normal, novoId, vazio } from "./base.js";
+import { avisar, botao, botaoIcone, campo, chave, corDe, escolha, h, normal, novoId, vazio } from "./base.js";
 import { escolherArquivos, imagem, rosto, subirImagem } from "./arquivos.js";
 import { barraVida, condicoes, ficha, pvDe, pvMax } from "./ficha.js";
 import { mostrarImagem, rostoDe } from "./palco.js";
 import { editarDoc } from "./form.js";
+import { descansoCurto, descansoLongo } from "./mestre-descanso.js";
 import { encarnar } from "./conversa.js";
 import { NDS, XP_POR_ND, mil, nivelDe } from "./niveis.js";
 import { abaNivel } from "./mestre-nivel.js";
@@ -63,10 +64,6 @@ async function novoPersonagem() {
 }
 const donos = () => [["", "Sem jogador"], ...mesa.jogadores.map((n) => [n, n])];
 const agir = (id, acao) => enviar({ tipo: "personagem", id, acao });
-async function descansar(tipo) {
-  const longo = tipo === "descanso_longo";
-  if (await confirmar(longo ? "Descanso longo" : "Descanso curto", longo ? "Todo o grupo recupera PV, recursos e dados de vida." : "O grupo recupera os recursos de descanso curto. Os dados de vida cada um rola na própria ficha.", "Descansar", false)) todos("personagem").forEach((p) => agir(p.id, tipo));
-}
 
 function personagens(refazer) {
   const lista = todos("personagem"), p = lista.find((x) => x.id === aberto) || lista[0];
@@ -74,7 +71,7 @@ function personagens(refazer) {
   const carta = p.carta || {};
   return h("div", { classe: "duas gente" },
     h("section", null,
-      h("div", { classe: "pilha linha" }, botao("Novo personagem", novoPersonagem), botao("Descanso curto", () => descansar("descanso_curto")), botao("Descanso longo", () => descansar("descanso_longo"))),
+      h("div", { classe: "pilha linha" }, botao("Novo personagem", novoPersonagem), botao("Descanso curto", descansoCurto), botao("Descanso longo", descansoLongo)),
       h("ul", { classe: "cartoes" }, lista.map((x) => h("li", { chave: "p" + x.id, classe: "cartao" + (x.id === p.id ? " atual" : "") }, h("button", { type: "button", classe: "companheiro", onclick: () => { aberto = x.id; refazer(); } }, rosto(rostoDe(x), x.nome, x.cor), h("div", null, h("b", null, x.nome), h("small", null, `${x.dono || "sem jogador"} · nível ${nivelDe(x)}`), barraVida(pvDe(x) / pvMax(x), `${pvDe(x)}/${pvMax(x)}`), condicoes(x.condicoes)))))),
       h("section", { classe: "caixa", chave: "c" + p.id }, h("h3", null, `Só o mestre: ${p.nome}`),
         campo("Quem joga", escolha(p.dono, p.dono && !mesa.jogadores.includes(p.dono) ? [...donos(), [p.dono, `${p.dono} (não entrou ainda)`]] : donos(), (x) => gravar("personagem", p.id, { dono: x || null }))),

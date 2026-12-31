@@ -13,7 +13,7 @@ export const MAGIA = [[0, "Nenhum"], [1, "Alguns"], [2, "Muitos"]];
 const so = (...ids) => { const s = new Set(ids); return (x) => s.has(x.id); }, grupo = (...g) => (x) => g.includes(x.grupo);
 /** `comum` e `magico` dizem o que ele vende; `sempre` nunca falta; `magia` multiplica os mágicos; `gasta` é a chance de um mágico ser de usar uma vez. */
 export const TIPOS_LOJA = {
-  geral: { nome: "Armazém", resumo: "Mochila, corda, tochas, ferramentas e uma ou outra poção.", comum: (x) => (x.grupo === "Aventura" && !/^(poison|rod|orb|crystal|wand|yew|bullets-firearm|needles)/.test(x.id)) || x.grupo === "Ferramentas", sempre: ["backpack", "rope", "torch", "rations"], magico: grupo("Poções", "Itens maravilhosos"), magia: 0.34, gasta: 0.8,
+  geral: { nome: "Armazém", resumo: "Mochila, corda, tochas, ferramentas e uma ou outra poção.", comum: (x) => (x.grupo === "Aventura" && !/^(poison|rod|orb|crystal|wand|yew|bullets-firearm|needles)/.test(x.id)) || x.grupo === "Ferramentas" || (x.grupo === "Comida e bebida" && x.preco < 1000), sempre: ["backpack", "rope", "torch", "rations"], magico: grupo("Poções", "Itens maravilhosos"), magia: 0.34, gasta: 0.8,
     casa: ["Armazém", "Empório", "Venda"], fala: ["“Se não está aqui, é porque ninguém precisa.”", "“Leve duas cordas. Sempre falta uma.”", "“Tocha boa não se empresta.”"] },
   ferreiro: { nome: "Ferreiro", resumo: "Armas, armaduras e escudos. Às vezes, uma peça mágica.", comum: grupo("Armas", "Armaduras"), sempre: ["shield"], extra: ["arrows", "bolts"], magico: grupo("Armas", "Armaduras"), magia: 0.7, gasta: 0.2,
     casa: ["Forja", "Bigorna", "Arsenal"], fala: ["“Pegue pelo cabo. O outro lado é para os outros.”", "“Aço bom canta quando bate.”", "“Amassado eu conserto. Morto, não.”"] },
@@ -25,6 +25,8 @@ export const TIPOS_LOJA = {
     casa: ["Capela", "Santuário", "Altar"], fala: ["“A oferta é voluntária. O valor está na placa.”", "“Que a luz acompanhe vocês. E o troco também.”", "“Curamos primeiro, perguntamos depois.”"] },
   negro: { nome: "Mercado negro", resumo: "Venenos, gazuas e itens raros que ninguém explica.", comum: so("poison-basic", "poisoners-kit", "thieves-tools", "disguise-kit", "forgery-kit", "crowbar", "lock", "manacles", "caltrops", "ball-bearings", "spyglass", "dagger", "hand-crossbow", "needles", "lantern-bullseye", "grappling-hook", "costume"), sempre: ["thieves-tools", "poison-basic"], magico: (x) => !!x.raridade, magia: 1.3, gasta: 0.4, acima: 2,
     casa: ["Porão", "Beco", "Porta dos Fundos"], fala: ["“Você não me viu, e eu nunca vi isto.”", "“Não pergunte de quem era.”", "“Preço de amigo. Não temos amigos.”"] },
+  taverna: { nome: "Taverna", resumo: "Comida e bebida para a viagem e para o descanso longo.", comum: grupo("Comida e bebida"), sempre: ["rations", "waterskin", "nosso-Filão de pão", "nosso-Cantil de água"], magico: grupo("Poções"), magia: 0.15, gasta: 1,
+    casa: ["Taverna", "Caneca", "Cozinha"], fala: ["“O ensopado é de hoje. A panela, não.”", "“Cama lá em cima, briga lá fora.”", "“Paga antes, que eu conheço aventureiro.”"] },
   viajante: { nome: "Mascate de estrada", resumo: "Um pouco de tudo, do que coube na carroça.", comum: (x) => x.preco <= 7500, sempre: ["rations"], magico: (x) => !!x.raridade, magia: 1, gasta: 0.6,
     casa: ["Carroça", "Caravana", "Tenda"], fala: ["“Direto do outro lado do mundo. Ou da vila vizinha.”", "“Hoje aqui, amanhã em outra estrada.”", "“O burro não está à venda.”"] },
 };

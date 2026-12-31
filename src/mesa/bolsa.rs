@@ -27,6 +27,22 @@ pub(super) fn dizer_moedas(cobre: i64) -> String {
     partes.iter().filter(|(n, _)| *n > 0).map(|(n, m)| format!("{n} {m}")).collect::<Vec<_>>().join(", ")
 }
 
+/// O que é igual soma na mesma linha: "Poção de cura" vira "2 poções de cura". Sem plural, cada um na sua.
+pub(super) fn somar(itens: &mut Vec<Value>, nome: &str, plural: &str, n: i64) {
+    if plural.is_empty() {
+        return itens.extend((0..n.clamp(0, 99)).map(|_| Value::from(nome)));
+    }
+    let igual = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let conta = |t: &str| if igual(t, nome) { Some(1) } else { t.split_once(' ').filter(|(_, r)| igual(r, plural))?.0.parse::<i64>().ok() };
+    let ja = itens.iter().enumerate().find_map(|(i, x)| Some((i, conta(x.as_str()?)?)));
+    let soma = n + ja.map_or(0, |(_, n)| n.clamp(0, 100_000));
+    let linha = Value::from(if soma == 1 { nome.to_string() } else { format!("{soma} {plural}") });
+    match ja {
+        Some((i, _)) => itens[i] = linha,
+        None => itens.push(linha),
+    }
+}
+
 impl Nucleo {
     pub(super) fn mexer_na_bolsa(&mut self, quem: Papel, id: Id, por: Vec<String>, tirar: Vec<String>, cobre: i64, anunciar: bool) -> Resposta {
         let p = self.conferir_dono(quem, id)?.clone();
@@ -58,8 +74,23 @@ impl Nucleo {
         Ok(feito)
     }
 
-    /// A conta em si, ou inteira ou nada: tira, põe e acerta o dinheiro.
+    /// Tira umas coisas e põe outras no lugar delas.
     pub(super) fn trocar_na_bolsa(&mut self, id: Id, por: Vec<String>, tirar: Vec<String>, cobre: i64) -> Result<(), &'static str> {
+        self.na_bolsa(id, cobre, |itens| {
+            // O que muda de quantidade continua no mesmo lugar da lista.
+            let mut lugar = itens.len();
+            for t in &tirar {
+                let i = itens.iter().position(|x| x.as_str() == Some(t)).ok_or("sem_recurso")?;
+                itens.remove(i);
+                lugar = lugar.min(i);
+            }
+            itens.splice(lugar..lugar, por.iter().map(|t| Value::from(t.as_str())));
+            Ok(())
+        })
+    }
+
+    /// A conta em si, ou inteira ou nada: muda a lista e acerta o dinheiro.
+    pub(super) fn na_bolsa(&mut self, id: Id, cobre: i64, muda: impl FnOnce(&mut Vec<Value>) -> Result<(), &'static str>) -> Result<(), &'static str> {
         let p = self.doc("personagem", id).ok_or(INEXISTENTE)?;
         let mut itens: Vec<Value> = lista(&p["ficha"], "equipamento").to_vec();
         // Na primeira vez, o dinheiro que estava escrito no equipamento passa a ser número.
@@ -72,18 +103,11 @@ impl Nucleo {
             }
         };
         let tem = tinha.checked_add(cobre).filter(|n| *n >= 0).ok_or("sem_dinheiro")?.min(COFRE);
-        // O que muda de quantidade continua no mesmo lugar da lista.
-        let mut lugar = itens.len();
-        for t in &tirar {
-            let i = itens.iter().position(|x| x.as_str() == Some(t)).ok_or("sem_recurso")?;
-            itens.remove(i);
-            lugar = lugar.min(i);
-        }
-        if itens.len() + por.len() > ITENS {
+        let antes = itens.len();
+        muda(&mut itens)?;
+        if itens.len() > ITENS.max(antes) {
             return Err("bolsa_cheia");
         }
-        let lugar = lugar.min(itens.len());
-        itens.splice(lugar..lugar, por.iter().map(|t| Value::from(t.as_str())));
         self.mudar("personagem", id, |p| {
             p["dinheiro"] = tem.into();
             if !p["ficha"].is_object() {

@@ -33,7 +33,22 @@ export function telaJogador(raiz, sairDaMesa) {
     mover: (p, x, y) => enviar({ tipo: "mover", peca: p.id, x, y }),
     apontar: (x, y) => V.mapa && enviar({ tipo: "apontar", mapa: V.mapa.id, x, y }),
     clicarPeca: tocarPeca,
+    clicarBau: abrirBau,
   });
+  /** Abre quem está mais perto, entre os meus que estão no mapa. O servidor confere a distância e a vez. */
+  let tocado = 0;
+  function abrirBau(b) {
+    if (mesa.ver || Date.now() - tocado < 700) return; // dois toques seguidos valem um
+    tocado = Date.now();
+    if (b.aberto) return avisar("Já está aberto, e não sobrou nada.");
+    const meus = V.mapa.pecas.filter((p) => p.minha && p.personagem != null), longe = (p) => Math.hypot(p.x - b.x, (p.y - b.y) * mapa.prop), p = meus.sort((x, y) => longe(x) - longe(y))[0];
+    if (!p) return avisar("A sua peça não está neste mapa.");
+    enviar({ tipo: "personagem", id: p.personagem, acao: "abrir", bau: b.id });
+  }
+  /** O que saiu do baú, numa janela: é um momento, e não um aviso de canto. */
+  const mostrarAchado = (p) => dialogo(p.achado.lista.length ? `${p.nome} achou ${p.achado.onde}` : "Nada", (fechar) => h("div", { classe: "secoes achado" },
+    p.achado.lista.length ? [h("ul", { classe: "simples" }, p.achado.lista.map((t) => h("li", null, t))), h("p", { classe: "dica" }, "Já está na aba Bolsa da ficha.")] : h("p", null, `${p.nome} procurou ${p.achado.onde}, mas não havia nada.`),
+    h("div", { classe: "dialogo-botoes" }, botao(p.achado.lista.length ? "Guardar" : "Fechar", () => fechar(), { classe: "principal" }))));
   /** Meus personagens que estão na luta e de pé. O da vez vem primeiro. */
   const lutando = () => (V.combate?.lista || []).filter((x) => x.meu && !x.caido).sort((a, b) => !!b.ativo - !!a.ativo).map((x) => (V.meus || []).find((p) => p.id === x.personagem)).filter(Boolean);
   /** Na luta, tocar em alguém é escolher com que arma atacar, ou como curar. */
@@ -121,7 +136,8 @@ export function telaJogador(raiz, sairDaMesa) {
     const g = p.ganho;
     if (g && g.quando !== ganhos.get(p.id) && !mesa.ver) avisar(`${p.nome}: ${comSinal(g.n)} XP${g.motivo ? `, ${g.motivo}` : ""}`, 5000);
     ganhos.set(p.id, g?.quando);
-    if (p.achado && p.achado.n !== achados.get(p.id) && !mesa.ver) avisar(`${p.nome} recebeu ${p.achado.texto}. Está na aba Bolsa.`, 7000);
+    if (p.achado?.lista && p.achado.n !== achados.get(p.id) && !mesa.ver) mostrarAchado(p);
+    else if (p.achado && p.achado.n !== achados.get(p.id) && !mesa.ver) avisar(`${p.nome} recebeu ${p.achado.texto}. Está na aba Bolsa.`, 7000);
     achados.set(p.id, p.achado?.n);
   });
   const fins = [
