@@ -18,6 +18,10 @@ pub struct Desenho {
     /// Do mais antigo ao mais novo: em cada ponto vale o último.
     pub passos: Vec<Passo>,
     pub grade: Grade,
+    /// A névoa some em volta de quem anda. Sem nada escolhido, some.
+    pub segue: Option<bool>,
+    /// Até onde ela some, em casas.
+    pub visao: Option<f64>,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -75,7 +79,48 @@ fn distancia(p: P, a: P, b: P, prop: f64) -> f64 {
     (px - t * dx).hypot(py - t * dy)
 }
 
+/// O desenho com os pontos já lidos, para perguntar por muitos lugares de uma vez.
+struct Lido {
+    nevoa: bool,
+    /// (sala, abre, raio, pontos)
+    passos: Vec<(bool, bool, f64, Vec<P>)>,
+}
+impl Lido {
+    fn aberto(&self, p: P, prop: f64) -> bool {
+        let atinge = |(sala, _, raio, v): &&(bool, bool, f64, Vec<P>)| {
+            let fim = v.len().saturating_sub(1);
+            if *sala { dentro(v, p) } else { (0..v.len().min(fim.max(1))).any(|i| distancia(p, v[i], v[(i + 1).min(fim)], prop) <= *raio) }
+        };
+        !self.nevoa || self.passos.iter().rev().find(atinge).is_some_and(|s| s.1)
+    }
+}
+
 impl Desenho {
+    fn ler(&self) -> Lido {
+        let sala = |id: i64| self.salas.iter().find(|x| x.id == id).map(|x| pontos(&x.pontos)).unwrap_or_default();
+        let passos = self.passos.iter().map(|s| (s.sala.is_some(), s.abre, s.raio, s.sala.map_or_else(|| pontos(&s.pontos), sala))).collect();
+        Lido { nevoa: self.nevoa, passos }
+    }
+    pub fn segue(&self) -> bool {
+        self.nevoa && self.segue != Some(false)
+    }
+    /// O raio a abrir para quem anda de `de` até `ate`. Nenhum: já dava para ver tudo em volta.
+    pub fn abrir_caminho(&self, de: P, ate: P, prop: f64) -> Option<f64> {
+        let raio = self.visao.unwrap_or(4.0).clamp(1.0, 20.0) / self.grade.casas();
+        let (lido, n) = (self.ler(), ((distancia(ate, de, de, prop) / raio * 2.0).ceil() as u32).clamp(1, 60));
+        let em_volta = |c: P| {
+            (0..24).map(move |k| {
+                let (r, a) = (raio * if k % 3 == 0 { 0.5 } else { 0.96 }, f64::from(k) * std::f64::consts::TAU / 24.0);
+                [c[0] + r * a.cos(), c[1] + r * a.sin() / prop]
+            })
+        };
+        let no_mapa = |p: &P| p.iter().all(|v| (0.0..=1.0).contains(v));
+        let coberto = (0..=n)
+            .map(|i| f64::from(i) / f64::from(n))
+            .map(|t| [de[0] + (ate[0] - de[0]) * t, de[1] + (ate[1] - de[1]) * t])
+            .any(|c| !lido.aberto(c, prop) || em_volta(c).filter(no_mapa).any(|p| !lido.aberto(p, prop)));
+        coberto.then_some(raio)
+    }
     pub fn de(valor: &Value) -> Desenho {
         // Um desenho que não se entende vira névoa total: na dúvida, nada aparece.
         match valor {
@@ -86,18 +131,7 @@ impl Desenho {
 
     /// Os jogadores enxergam este ponto?
     pub fn aberto(&self, p: P, prop: f64) -> bool {
-        if !self.nevoa {
-            return true;
-        }
-        let atinge = |s: &Passo| match s.sala {
-            Some(id) => self.salas.iter().any(|x| x.id == id && dentro(&pontos(&x.pontos), p)),
-            None => {
-                let v = pontos(&s.pontos);
-                let fim = v.len().saturating_sub(1);
-                (0..v.len().min(fim.max(1))).any(|i| distancia(p, v[i], v[(i + 1).min(fim)], prop) <= s.raio)
-            }
-        };
-        self.passos.iter().rev().find(|s| atinge(s)).is_some_and(|s| s.abre)
+        !self.nevoa || self.ler().aberto(p, prop)
     }
 
     /// Uma peça aparece quando pelo menos metade das casas dela está fora da névoa.
@@ -179,6 +213,16 @@ mod testes {
     fn desenho_ilegivel_cobre_tudo() {
         assert!(!Desenho::de(&json!({ "salas": 5 })).aberto([0.5, 0.5], 1.0));
         assert!(Desenho::de(&Value::Null).aberto([0.5, 0.5], 1.0));
+    }
+
+    #[test]
+    fn o_caminho_so_abre_o_que_falta() {
+        let m = mapa();
+        assert_eq!(m.abrir_caminho([0.55, 0.5], [0.8, 0.5], 1.0), Some(0.4));
+        assert!(m.abrir_caminho([0.4, 0.9], [0.4, 0.8], 1.0).is_some(), "alcança a sala coberta");
+        let perto = Desenho { visao: Some(1.0), ..mapa() };
+        assert_eq!(perto.abrir_caminho([0.1, 0.05], [0.35, 0.05], 1.0), None, "tudo em volta já estava aberto");
+        assert_eq!(perto.abrir_caminho([0.1, 0.5], [0.35, 0.5], 1.0), Some(0.1), "o pincel cobriu no meio do caminho");
     }
 
     #[test]

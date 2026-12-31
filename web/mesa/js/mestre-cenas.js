@@ -7,7 +7,7 @@ import { escolherArquivos, imagem, rosto, subirImagem } from "./arquivos.js";
 import { comPalco, mostrarImagem, mostrarMapa, mostrarTexto, rostoDe } from "./palco.js";
 import { novoClima, porAmbientes, tocarClima, tocarEfeito } from "./mestre-som.js";
 import { comecarEncontro, editarCombate, resumoDoCombate } from "./mestre-combate.js";
-import { novoMapa } from "./mestre-mapa.js";
+import { gerarMapa, novoMapa } from "./mestre-mapa.js";
 import { editarNpc } from "./mestre-gente.js";
 import { dialogoTesouro, resumoDoTesouro } from "./tesouro.js";
 import { encarnar } from "./conversa.js";
@@ -75,7 +75,7 @@ async function enviarImagem() {
   } catch (e) { avisar(e.message); }
 }
 async function porImagem(id) {
-  const nova = await escolherUm("Imagem ou mapa da cena", "É o que os jogadores veem quando a cena começa. No mapa dá para mover as peças e lutar.", [["Enviar um mapa", novoMapa], ["Enviar uma imagem", enviarImagem]],
+  const nova = await escolherUm("Imagem ou mapa da cena", "É o que os jogadores veem quando a cena começa. No mapa dá para mover as peças e lutar.", [["Gerar um mapa", gerarMapa], ["Enviar um mapa", novoMapa], ["Enviar uma imagem", enviarImagem]],
     todos("imagem").filter((i) => ["Mapa", "Cena"].includes(i.tipo)).sort((a, b) => (b.tipo === "Mapa") - (a.tipo === "Mapa")).map((i) => ({ id: i.id, nome: i.nome, nota: i.tipo === "Mapa" ? "mapa" : "imagem", foto: imagem(i.mini ?? i.arquivo, "") })));
   if (nova != null) mudar(id, { imagem: nova });
 }

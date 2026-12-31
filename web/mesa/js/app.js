@@ -55,6 +55,7 @@ async function telaMesas() {
     h("div", { classe: "mesas-novo" },
       r.pode_criar && h("form", { classe: "caixa", onsubmit: tentar(async () => { location.hash = (await api("POST", "/api/mesas", { nome: nome.value })).id; }) }, h("h2", null, "Mestrar"), h("p", { classe: "dica" }, "Você prepara tudo e convida os jogadores."), nome, h("button", { classe: "botao principal" }, "Criar mesa")),
       h("form", { classe: "caixa", onsubmit: tentar(() => aceitar(codigo.value.trim().split("convite=").pop())) }, h("h2", null, "Jogar"), h("p", { classe: "dica" }, "O mestre manda o convite."), codigo, h("button", { classe: "botao principal" }, "Entrar na mesa"))),
+    h("p", { classe: "dica" }, "Precisa de um mapa? ", h("a", { href: "/mapas/" }, "Abra o gerador de mapas"), "."),
     !r.pode_criar && h("p", { classe: "dica" }, "Quer mestrar? Só quem tem a tag de mestre cria campanhas. Peça a um admin."), obra()));
 }
 async function aceitar(c) {

@@ -278,6 +278,8 @@ pub struct Nucleo {
     docs: BTreeMap<String, BTreeMap<Id, Value>>,
     /// O que mudou desde a última gravação.
     mudados: BTreeSet<(String, Id)>,
+    /// Sem o mestre na mesa, ninguém explora a névoa: é o navegador dele que refaz a cópia coberta.
+    pub sem_mestre: bool,
 }
 
 impl Nucleo {
@@ -1055,11 +1057,13 @@ impl Nucleo {
                 "vez" if k.is_some() && !na_vez => return Err("fora_da_vez"),
                 _ => {}
             }
-            // Ninguém entra na névoa para descobrir o que há nela: quem abre é o mestre.
-            if !desenho.aberto([x, y], prop) {
+            if (self.sem_mestre || !desenho.segue()) && !desenho.aberto([x, y], prop) {
                 return Err("na_nevoa");
             }
         }
+        // A névoa some em volta de quem é do grupo, no mapa que está na tela.
+        let abre = personagem.is_some() && !self.sem_mestre && desenho.segue();
+        let caminho = id_em(p, "mapa").filter(|m| abre && self.mapa_ativo().is_some_and(|a| a.0 == *m)).and_then(|m| Some((m, desenho.abrir_caminho(de, [x, y], prop)?)));
         if na_vez && let Some(k) = &mut k {
             let andou = k.andou + desenho.grade.metros(de, [x, y], prop);
             // A folga é para a conta com vírgula, não para andar mais.
@@ -1070,6 +1074,9 @@ impl Nucleo {
             self.guardar_combate(Some(k.clone()));
         }
         self.mudar("peca", peca, |p| (p["x"], p["y"]) = (x.into(), y.into()));
+        if let Some((m, raio)) = caminho {
+            self.mudar("imagem", m, |v| andar_na_nevoa(&mut v["desenho"], peca, raio, de, [x, y]));
+        }
         Ok(Feito::default())
     }
 
@@ -1369,6 +1376,29 @@ impl Nucleo {
 }
 
 /// Os jogadores veem “Ferido” quando a vida cai à metade.
+/// Estica a trilha desta peça ou começa outra. Uma trilha só cresce enquanto nada foi coberto depois dela.
+fn andar_na_nevoa(desenho: &mut Value, peca: Id, raio: f64, de: [f64; 2], ate: [f64; 2]) {
+    let ponto = |p: [f64; 2]| format!("{:.4},{:.4}", p[0], p[1]);
+    if !desenho["passos"].is_array() {
+        desenho["passos"] = json!([]);
+    }
+    let Some(passos) = desenho["passos"].as_array_mut() else { return };
+    let livres = passos.iter().rev().take_while(|s| ligado(s, "abre")).count();
+    let minha = passos.iter().rposition(|s| id_em(s, "peca") == Some(peca)).filter(|i| i + livres >= passos.len());
+    let segue = minha.filter(|i| {
+        let s = &passos[*i];
+        (numero(s, "raio") - raio).abs() < 1e-9 && texto(s, "pontos").len() < 6000 && texto(s, "pontos").ends_with(&ponto(de))
+    });
+    let trilha = match segue {
+        Some(i) => {
+            let mut s = passos.remove(i);
+            s["pontos"] = format!("{} {}", texto(&s, "pontos"), ponto(ate)).into();
+            s
+        }
+        None => json!({ "sala": null, "abre": true, "raio": raio, "peca": peca, "pontos": format!("{} {}", ponto(de), ponto(ate)) }),
+    };
+    passos.push(trilha);
+}
 fn ferido(p: &Participante) -> bool {
     p.ficha["mostrar_ferido"].as_bool().unwrap_or(true) && p.pv_max() > 0 && p.pv() > 0 && p.pv() * 2 <= p.pv_max()
 }

@@ -95,7 +95,13 @@ fn jogador_so_mexe_no_que_e_dele() {
 fn a_peca_anda_na_vez_e_fora_da_nevoa() {
     let mut n = mesa();
     let ana = Papel::Jogador("ana");
-    assert_eq!(n.mover(ana, 50, 0.8, 0.5).unwrap_err(), "na_nevoa");
+    n.sem_mestre = true;
+    assert_eq!(n.mover(ana, 50, 0.8, 0.5).unwrap_err(), "na_nevoa", "sem o mestre ninguém explora");
+    n.sem_mestre = false;
+    let mut desenho = n.doc("imagem", 40).unwrap()["desenho"].clone();
+    desenho["segue"] = false.into();
+    n.gravar("imagem", 40, mapa_de(json!({ "desenho": desenho }))).unwrap();
+    assert_eq!(n.mover(ana, 50, 0.8, 0.5).unwrap_err(), "na_nevoa", "o mestre desligou");
     assert!(n.mover(ana, 50, 0.25, 0.05).is_ok(), "fora de combate anda livre");
     n.gravar("config", 0, mapa_de(json!({ "movimento": "travado" }))).unwrap();
     assert_eq!(n.mover(ana, 50, 0.1, 0.1).unwrap_err(), "movimento_travado");
@@ -108,9 +114,44 @@ fn a_peca_anda_na_vez_e_fora_da_nevoa() {
     assert_eq!(n.mover(ana, 50, 0.1, 0.1).unwrap_err(), "fora_da_vez");
     assert_eq!(n.proximo_turno(ana).unwrap_err(), SEM_PERMISSAO);
     assert!(n.mover(Papel::Mestre, 50, 0.9, 0.9).is_ok(), "o mestre move sempre");
-    // Mesmo na névoa, cada um enxerga a própria peça, e só ela.
+    // Onde a peça do grupo chega, a névoa some para todos. Coberta de novo, cada um enxerga só a própria.
+    assert_eq!(n.visao("caio")["mapa"]["pecas"].as_array().unwrap().len(), 2, "a peça da Ana e o vulto ao alcance dela");
+    let mut desenho = n.doc("imagem", 40).unwrap()["desenho"].clone();
+    desenho["passos"] = json!([]);
+    n.gravar("imagem", 40, mapa_de(json!({ "desenho": desenho }))).unwrap();
     let da = |quem: &str| n.visao(quem)["mapa"]["pecas"].as_array().unwrap().len();
     assert_eq!((da("ana"), da("caio")), (1, 0));
+}
+
+#[test]
+fn a_nevoa_some_em_volta_de_quem_anda() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    let passos = |n: &Nucleo| n.doc("imagem", 40).unwrap()["desenho"]["passos"].as_array().unwrap().clone();
+    let vulto = |n: &Nucleo| json!(n.visao("caio")["mapa"]).to_string().contains("Vulto");
+    n.mover(ana, 50, 0.45, 0.45).unwrap();
+    assert_eq!(passos(&n).len(), 2);
+    assert!(!vulto(&n), "o vulto está longe");
+    n.mover(ana, 50, 0.75, 0.45).unwrap();
+    n.mover(ana, 50, 0.75, 0.65).unwrap();
+    assert_eq!(passos(&n).len(), 2, "a mesma trilha cresce");
+    assert!(vulto(&n), "agora está ao alcance");
+    // Voltar por onde já passou não muda o desenho.
+    let antes = passos(&n);
+    n.mover(ana, 50, 0.75, 0.45).unwrap();
+    assert_eq!(passos(&n), antes);
+    // O que o mestre cobre depois fica coberto até alguém passar de novo.
+    let mut desenho = n.doc("imagem", 40).unwrap()["desenho"].clone();
+    desenho["passos"].as_array_mut().unwrap().push(json!({ "abre": false, "raio": 2, "pontos": "0.5,0.5" }));
+    n.gravar("imagem", 40, mapa_de(json!({ "desenho": desenho }))).unwrap();
+    assert!(!vulto(&n));
+    n.mover(ana, 50, 0.65, 0.45).unwrap();
+    assert_eq!(passos(&n).len(), 4);
+    assert!(vulto(&n));
+    // Peça que não é do grupo não abre nada.
+    n.mover(Papel::Mestre, 51, 0.05, 0.95).unwrap();
+    assert_eq!(passos(&n).len(), 4);
+    assert!(!vulto(&n));
 }
 
 #[test]

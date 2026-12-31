@@ -11,7 +11,7 @@ export function guia(refazer, irPara, fazer) {
   const cenas = todos("cena").length > 0, passos = [
     [cenas, "Escreva a primeira cena", "Onde a história começa? Duas frases já bastam.", "Escrever", fazer.escrever],
     [todos("encontro").length > 0, "Ponha um combate nela", "Escolha os inimigos, ou deixe o site sortear.", "Pôr combate", cenas && fazer.combate],
-    [todos("imagem").some((i) => i.tipo === "Mapa"), "Ponha um mapa", "Qualquer imagem serve.", "Pôr mapa", cenas && fazer.mapa],
+    [todos("imagem").some((i) => i.tipo === "Mapa"), "Ponha um mapa", "Gere um na hora, ou envie uma imagem.", "Pôr mapa", cenas && fazer.mapa],
     [mesa.jogadores.length > 0, "Convide os jogadores", "Eles abrem o link e entram.", "Convidar", convidar],
     [todos("personagem").length > 0, "Tenha os personagens", "Cada jogador cria o seu, ou você cria.", "Criar personagem", () => irPara("gente", "personagens")],
     [(doc("palco", 0)?.modo || "nada") !== "nada", "Comece a cena", "O mapa, a imagem ou o texto aparece na tela deles.", "Começar", cenas && fazer.comecar],

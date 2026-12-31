@@ -634,6 +634,8 @@ impl Mesa {
                 feito
             }
             Pedido::Mover { peca, x, y } => {
+                let sem_mestre = !self.conexoes().iter().any(|(_, a)| a.mestre && a.ver.is_none());
+                self.nucleo.borrow_mut().sem_mestre = sem_mestre;
                 let feito = self.nucleo.borrow_mut().mover(papel, peca, x, y);
                 if feito.is_err() {
                     // A tela já mostrou a peça no lugar novo: diz para voltar.

@@ -14,6 +14,7 @@ Op. 0011 do [Opifício](https://josuebvr.github.io/opificio/). A marca está em 
 | `/`             | Página inicial: cartas no estilo TCG, o Mímico e as redes |
 | `/comunidade/`  | Chat da comunidade, no estilo Discord: salas, tempo real, membros online |
 | `/mesa/`        | Mesas de RPG online: tela do mestre e tela do jogador, com mapa, turnos, fichas, sons, voz e conversa |
+| `/mapas/`       | Gerador de mapas: masmorras, cavernas, florestas, estradas e acampamentos para baixar ou usar na mesa. Funciona sem conta |
 
 ## Como funciona
 
@@ -38,6 +39,7 @@ web/                 tudo que o navegador baixa
   assets/            ícones, base.css (estilo comum da comunidade e das mesas) e o Mímico (mimico.js e mimico.css)
   comunidade/        interface do chat (index.html, estilo.css, app.js)
   mesa/              mesas de RPG (index.html, estilo.css, js/, a aventura de exemplo em exemplo/ e o pdf.js em vendor/)
+  mapas/             gerador de mapas (index.html, estilo.css, js/)
 src/                 servidor em Rust
   lib.rs             entrada: repassa /api e /ws para a Comunidade
   comunidade.rs      banco, contas, conexões e protocolo do chat
@@ -144,6 +146,9 @@ por minuto e seis por dia para cada endereço.
 - **O que é segredo fica no servidor.** O mestre recebe a campanha inteira; cada jogador recebe só a visão dele,
   montada em `Nucleo::visao` (`src/mesa/nucleo.rs`). Campo novo só chega ao jogador se for posto ali.
   O mapa com névoa que o jogador baixa já vem pintado: o original nunca é enviado.
+- A névoa some em volta das peças do grupo conforme elas andam no mapa que está na tela (`mover`, em `src/mesa/nucleo.rs`, põe a trilha em `desenho.passos`).
+  Quem refaz a cópia coberta é o navegador do mestre; por isso, sem ele na mesa, ninguém entra na névoa. Paredes não seguram a visão.
+  O alcance e o botão de desligar ficam na aba Mapa, em Peças e névoa.
 - **A campanha não entra neste repositório.** Tudo em `web/` é público. O mestre traz o conteúdo pela aba
   Ajustes, "Trazer da Mesa do Mestre", escolhendo a pasta do aplicativo. É uma via só: nada volta para lá.
 - XP e nível seguem as regras de 2024: o XP das criaturas vencidas é dividido igual entre quem participou. O mestre dá
@@ -154,6 +159,10 @@ por minuto e seis por dia para cada endereço.
   O texto se salva sozinho. A cena inteira só vai para o mestre. As abas Aventura e Diário se chamam `cenas` e `historia` no código.
 - A mesa nova mostra os primeiros passos e pode carregar uma aventura de exemplo (`web/mesa/exemplo/`), que sai inteira por Ajustes.
 - Jogador sem personagem cria o próprio em seis passos (`js/criar.js`). As escolhas dentro da raça e da classe (cor do dragão, linhagem, patrono, deus, domínio, estilo) estão em `js/escolhas.js`; o que só chega num nível maior fica na ficha como “Nível 3 · …”, e o servidor entrega ao subir (`src/mesa/progresso.rs`). O equipamento inicial de cada classe está em `js/equipamento.js`. O mestre pode desligar isso em Ajustes.
+- Gerador de mapas (`web/mapas/js/`): `gerar.js` decide salas, corredores e portas a partir do código, `natureza.js` faz as cavernas, florestas, estradas e acampamentos (com trilhas e rios), `lugares.js` escolhe o que há em cada
+  sala, `objetos.js` tem os objetos, `desenhar.js` pinta e `editor.js` é a tela, usada na página `/mapas/` e na janela da mesa.
+  O mesmo código dá sempre o mesmo mapa: mudar o sorteio muda os mapas dos códigos antigos (os que já estão numa mesa são imagens e não mudam).
+  `paraMesa` devolve o campo `desenho` com a grade e o contorno de cada sala para a névoa. Porta secreta aparece como parede na imagem.
 - "Começar a luta" põe as peças no mapa, rola pelos inimigos e pelos personagens sem jogador e troca a música.
   A luta fica ao lado do mapa. No fim, a música volta e os derrotados saem do mapa.
 - O bestiário (`web/mesa/bestiario.json`) tem 329 criaturas com a ficha inteira, das regras de 2024. Ele é gerado por

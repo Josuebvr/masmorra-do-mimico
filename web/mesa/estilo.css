@@ -104,6 +104,7 @@ img.quebrada { visibility: hidden; }
 .dialogo:is(.medio, .grande) { margin-top: 5dvh; }
 .dialogo.medio { width: min(680px, calc(100% - 1.5rem)); }
 .dialogo.grande { width: min(960px, calc(100% - 1rem)); }
+.dialogo.gigante { width: min(1280px, calc(100% - 1rem)); max-width: none; max-height: 96dvh; margin-block: auto; }
 .dialogo-botoes { flex-wrap: wrap; }
 .dialogo-botoes .esquerda { margin-right: auto; }
 .dialogo form.linha { display: flex; }

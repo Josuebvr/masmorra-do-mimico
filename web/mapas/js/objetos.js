@@ -1,0 +1,116 @@
+/* Os objetos vistos de cima. Cada um ocupa w por h casas e é desenhado em volta do próprio centro,
+   em medidas de casa, com as costas para cima (é o lado que encosta na parede). */
+
+const ret = (c, x, y, w, h, r, cor) => { c.beginPath(); c.roundRect(x, y, w, h, r); if (cor) { c.fillStyle = cor; c.fill(); } };
+const circ = (c, x, y, r, cor) => { c.beginPath(); c.arc(x, y, r, 0, 7); if (cor) { c.fillStyle = cor; c.fill(); } };
+const borda = (c, cor = "#1a1210", l = 0.045) => { c.strokeStyle = cor; c.lineWidth = l; c.stroke(); };
+const riscos = (c, cor, l, ...linhas) => { c.beginPath(); for (const [a, b, x, y] of linhas) { c.moveTo(a, b); c.lineTo(x, y); } c.strokeStyle = cor; c.lineWidth = l; c.stroke(); };
+const poli = (c, v, cor) => { c.beginPath(); v.forEach((p) => c.lineTo(p[0], p[1])); c.closePath(); if (cor) { c.fillStyle = cor; c.fill(); } };
+/** Só a silhueta faz sombra; os detalhes vêm depois, sem ela. */
+const corpo = (c, f) => { c.sombra(true); f(); c.sombra(false); };
+const fogo = (c, x, y, r) => { const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, "#fff7cf"); g.addColorStop(0.35, "#ffc64a"); g.addColorStop(0.75, "#e8611a"); g.addColorStop(1, "#8c2a0a00"); circ(c, x, y, r, g); };
+const pedra = (c, x, y, r, tom, rnd) => { const n = 7, v = Array.from({ length: n }, (_, i) => { const a = (i / n) * 6.283 + rnd() * 0.5, d = r * (0.75 + rnd() * 0.35); return [x + Math.cos(a) * d, y + Math.sin(a) * d]; }); corpo(c, () => poli(c, v, tom)); borda(c, "#0008", 0.03); poli(c, v.map(([a, b]) => [x + (a - x) * 0.55 - r * 0.12, y + (b - y) * 0.55 - r * 0.12]), "#ffffff2a"); };
+
+/** Panos de barraca: lado claro, lado na sombra e costura. */
+const PANOS = [["#c9b489", "#a5906a", "#6d5a3a"], ["#8f9a6a", "#6f7a50", "#454d30"], ["#b0785a", "#8d5b42", "#5a3626"], ["#8fa0ad", "#6c7d8a", "#414e58"]];
+
+/* ---------- Árvores ---------- */
+
+/** As copas de cada tema: [jeito, cor]. f: frondosa; p: pinheiro; s: sem folhas. */
+export const COPAS = {
+  V: [["f", [104, 36, 27]], ["f", [92, 38, 31]], ["f", [120, 32, 24]], ["p", [142, 30, 23]]],
+  O: [["f", [28, 70, 40]], ["f", [14, 60, 36]], ["f", [43, 70, 44]], ["f", [62, 36, 33]]],
+  N: [["p", [165, 20, 30]], ["p", [158, 22, 35]], ["p", [175, 18, 33]], ["s", [25, 12, 32]]],
+  S: [["f", [152, 18, 17]], ["f", [125, 16, 19]], ["p", [168, 20, 15]], ["s", [30, 10, 25]]],
+};
+const copaDe = (tema, r) => { const v = (COPAS[tema] || COPAS.V).filter((q) => q[0] !== "s"); return v[Math.floor(r() * v.length)]; };
+/** Uma árvore vista de cima, de raio R. A sombra faz parte dela, para a mata ficar funda. */
+export function arvore(c, x, y, R, jeito, [a, s, l], r, tema) {
+  const cor = (dl, op = 1) => "hsl(" + a + " " + s + "% " + Math.max(3, l + dl) + "% / " + op + ")", neve = tema === "N";
+  c.save();
+  c.translate(x, y);
+  if (jeito === "s") {
+    const galho = (px, py, g, t, q) => { const m = [], f = (d, n) => { const v = [d[0] + Math.cos(d[2]) * n, d[1] + Math.sin(d[2]) * n, d[2] + (r() - 0.5) * 0.7]; m.push([d[0], d[1], v[0], v[1], d[3]]); return v; }; let d = [px, py, g, q]; for (let k = 0; k < 3; k++) { const v = f(d, t / 3); d = [...v, d[3] * 0.72]; if (t > R * 0.4) m.push(...galho(v[0], v[1], v[2] + (r() < 0.5 ? 0.8 : -0.8), t * 0.45, d[3] * 0.7)); } return m; };
+    const v = [], n = 6, fase = r() * 6;
+    for (let k = 0; k < n; k++) v.push(...galho(0, 0, fase + (k / n) * 6.283 + r() * 0.5, R * (0.75 + r() * 0.25), R * 0.15));
+    for (const [dx, dy, tom, e] of [[R * 0.13, R * 0.2, "rgb(0 0 0 / .3)", 1], [0, 0, cor(-8), 1.25], [0, 0, cor(6), 0.7]]) for (const [p, q, u, w, g] of v) riscos(c, tom, g * e, [p + dx, q + dy, u + dx, w + dy]);
+    if (neve) for (const [p, q, u, w, g] of v) riscos(c, "rgb(255 255 255 / .8)", g * 0.3, [p - 0.02, q - 0.03, u - 0.02, w - 0.03]);
+    circ(c, 0, 0, R * 0.13, cor(10));
+    return c.restore();
+  }
+  const g = c.createRadialGradient(R * 0.14, R * 0.2, R * 0.6, R * 0.14, R * 0.2, R * 1.14);
+  g.addColorStop(0, "rgb(4 6 8 / .6)");
+  g.addColorStop(1, "rgb(4 6 8 / 0)");
+  circ(c, R * 0.14, R * 0.2, R * 1.14, g);
+  if (jeito === "p") {
+    for (let k = 0; k < 5; k++) {
+      const t = R * (1 - k * 0.19), n = 11 - k, fase = r() * 6, v = [];
+      for (let q = 0; q < n * 2; q++) { const h = fase + (q / n) * 3.1416, d = t * (q % 2 ? 0.7 : 0.92 + r() * 0.12); v.push([Math.cos(h) * d - k * R * 0.02, Math.sin(h) * d - k * R * 0.03]); }
+      poli(c, v, cor(-9 + k * 4.5));
+      borda(c, "rgb(0 0 0 / .28)", R * 0.03);
+      if (neve) poli(c, v.map(([p, q]) => [p * 0.78 - R * 0.05, q * 0.78 - R * 0.07]), "rgb(240 247 252 / " + (0.34 + k * 0.1) + ")");
+    }
+    circ(c, -R * 0.08, -R * 0.12, R * 0.07, neve ? "#ffffff" : cor(16));
+    return c.restore();
+  }
+  // Folhagem em três alturas, com a luz vindo de cima e da esquerda.
+  const n = 11, fase = r() * 6, base = new Path2D(), junta = (p, q, t) => { base.moveTo(p + t, q); base.arc(p, q, t, 0, 7); };
+  junta(0, 0, R * 0.76);
+  for (let k = 0; k < n; k++) { const h = fase + (k / n) * 6.283, d = R * (0.66 + r() * 0.08); junta(Math.cos(h) * d, Math.sin(h) * d, R * (0.24 + r() * 0.1)); }
+  c.fillStyle = cor(-11);
+  c.fill(base);
+  for (const [quantas, longe, menor, maior, dl, op] of [[15, 0.7, 0.19, 0.12, -4, 1], [15, 0.6, 0.13, 0.1, 3, 0.9], [18, 0.62, 0.05, 0.06, 10, 0.75]]) for (let k = 0; k < quantas; k++) {
+    const h = r() * 6.283, d = Math.sqrt(r()) * longe * R, p = Math.cos(h) * d - R * dl * 0.012, q = Math.sin(h) * d - R * dl * 0.016;
+    circ(c, p, q, R * (menor + r() * maior), cor(dl - ((p + q) / R) * 5 + r() * 3, op));
+  }
+  c.restore();
+}
+
+export const OBJETOS = {
+  caixa: { nome: "Caixa", w: 1, h: 1, des(c, r) { const g = r() * 0.3 - 0.15; c.rotate(g); corpo(c, () => ret(c, -0.36, -0.36, 0.72, 0.72, 0.04, "#8a5e34")); riscos(c, "#5c3b1d", 0.03, [-0.12, -0.36, -0.12, 0.36], [0.12, -0.36, 0.12, 0.36]); ret(c, -0.36, -0.36, 0.72, 0.72, 0.04); borda(c, "#3b2410", 0.05); ret(c, -0.29, -0.29, 0.58, 0.58, 0.02); borda(c, "#b98a55", 0.04); riscos(c, "#b98a55", 0.06, [-0.27, -0.27, 0.27, 0.27]); } },
+  barril: { nome: "Barril", w: 1, h: 1, des(c) { corpo(c, () => circ(c, 0, 0, 0.35, "#7a4e2a")); borda(c, "#2f1c0d", 0.05); circ(c, 0, 0, 0.27, "#9a6a3c"); borda(c, "#56585c", 0.05); riscos(c, "#6b4323", 0.025, [-0.15, -0.21, -0.15, 0.21], [0, -0.26, 0, 0.26], [0.15, -0.21, 0.15, 0.21]); circ(c, 0.1, 0.02, 0.04, "#2f1c0d"); } },
+  bau: { nome: "Baú", w: 1, h: 1, des(c) { corpo(c, () => ret(c, -0.38, -0.32, 0.76, 0.54, 0.07, "#7c4a22")); borda(c, "#2b170a", 0.05); for (const x of [-0.27, 0.19]) ret(c, x, -0.32, 0.08, 0.54, 0, "#c9a14a"); riscos(c, "#2b170a", 0.035, [-0.38, 0, 0.38, 0]); ret(c, -0.07, -0.06, 0.14, 0.16, 0.03, "#f0cf74"); borda(c, "#5a3d10", 0.025); } },
+  mesa: { nome: "Mesa com bancos", w: 2, h: 1, des(c, r) { for (const x of [-0.62, 0, 0.62]) for (const y of [-0.42, 0.42]) corpo(c, () => circ(c, x, y, 0.12, "#6d4524")); corpo(c, () => ret(c, -0.88, -0.29, 1.76, 0.58, 0.05, "#916238")); borda(c, "#3b2410", 0.05); riscos(c, "#6f4826", 0.025, [-0.86, -0.1, 0.86, -0.1], [-0.86, 0.1, 0.86, 0.1]); circ(c, -0.5 + r() * 0.2, -0.05, 0.09, "#d8cdb4"); circ(c, 0.45, 0.08, 0.06, "#8d9299"); fogo(c, 0.05, 0, 0.1); } },
+  cama: { nome: "Cama", w: 1, h: 2, des(c, r) { const cor = ["#7b2f35", "#2f4f7b", "#4c6b3a", "#6b4a7d"][Math.floor(r() * 4)]; corpo(c, () => ret(c, -0.4, -0.92, 0.8, 1.84, 0.05, "#6d4524")); borda(c, "#2f1c0d", 0.05); ret(c, -0.33, -0.84, 0.66, 1.68, 0.06, "#d9cfba"); ret(c, -0.24, -0.78, 0.48, 0.34, 0.1, "#f2ecdd"); borda(c, "#a89c80", 0.025); ret(c, -0.34, -0.32, 0.68, 1.16, 0.06, cor); ret(c, -0.34, -0.32, 0.68, 0.16, 0.05, "#ffffff40"); } },
+  estante: { nome: "Estante", w: 2, h: 1, des(c, r) { corpo(c, () => ret(c, -0.95, -0.48, 1.9, 0.5, 0.03, "#5f3c1e")); borda(c, "#2b190a", 0.05); for (let x = -0.88; x < 0.8; ) { const l = 0.06 + r() * 0.08; ret(c, x, -0.4 + r() * 0.06, l, 0.32, 0.01, ["#8c3030", "#2f5d73", "#7a6a2c", "#4d3a68", "#3f6b43", "#a3754a"][Math.floor(r() * 6)]); x += l + 0.015; } } },
+  armas: { nome: "Suporte de armas", w: 2, h: 1, des(c) { corpo(c, () => ret(c, -0.92, -0.45, 1.84, 0.26, 0.03, "#6d4524")); borda(c, "#2b190a", 0.045); for (const [x, t] of [[-0.68, 0], [-0.34, 1], [0, 0], [0.34, 2], [0.68, 0]]) { riscos(c, t ? "#7d5530" : "#c3cad2", 0.06, [x, -0.42, x, 0.22]); if (!t) { riscos(c, "#b48a3a", 0.05, [x - 0.1, -0.2, x + 0.1, -0.2]); poli(c, [[x - 0.03, 0.2], [x + 0.03, 0.2], [x, 0.32]], "#e4e9ee"); } else if (t === 1) poli(c, [[x - 0.02, -0.02], [x + 0.2, -0.08], [x + 0.2, 0.2], [x - 0.02, 0.12]], "#aab2bb"); else circ(c, x, 0.2, 0.1, "#8f98a2"); } } },
+  jaula: { nome: "Jaula", w: 2, h: 2, des(c) { ret(c, -0.92, -0.92, 1.84, 1.84, 0.04, "#0005"); corpo(c, () => { ret(c, -0.92, -0.92, 1.84, 1.84, 0.04); borda(c, "#3d434b", 0.1); }); for (let k = -0.92; k <= 0.93; k += 0.23) for (const [x, y] of [[k, -0.92], [k, 0.92], [-0.92, k], [0.92, k]]) circ(c, x, y, 0.05, "#7d8791"); ret(c, -0.6, -0.65, 0.7, 0.35, 0.08, "#a08a4d99"); } },
+  altar: { nome: "Altar", w: 2, h: 1, des(c) { corpo(c, () => ret(c, -0.92, -0.44, 1.84, 0.88, 0.04, "#8f8a88")); borda(c, "#2a2628", 0.05); ret(c, -0.8, -0.33, 1.6, 0.66, 0.03, "#aba6a2"); ret(c, -0.3, -0.44, 0.6, 0.88, 0, "#7b2436"); riscos(c, "#d8ae4e", 0.04, [-0.27, -0.44, -0.27, 0.44], [0.27, -0.44, 0.27, 0.44]); circ(c, 0, 0, 0.14); borda(c, "#e6c469", 0.05); fogo(c, -0.6, 0, 0.13); fogo(c, 0.6, 0, 0.13); } },
+  estatua: { nome: "Estátua", w: 1, h: 1, des(c) { corpo(c, () => ret(c, -0.4, -0.4, 0.8, 0.8, 0.06, "#77746f")); borda(c, "#26231f", 0.05); ret(c, -0.31, -0.31, 0.62, 0.62, 0.05, "#908c86"); corpo(c, () => { c.beginPath(); c.ellipse(0, 0, 0.27, 0.16, 0, 0, 7); c.fillStyle = "#bcb8b0"; c.fill(); }); borda(c, "#55514b", 0.03); circ(c, 0, 0, 0.11, "#d6d2c9"); borda(c, "#55514b", 0.03); } },
+  coluna: { nome: "Coluna", w: 1, h: 1, des(c) { corpo(c, () => circ(c, 0, 0, 0.36, "#6f6a66")); borda(c, "#211d1b", 0.05); circ(c, 0, 0, 0.28, "#a29c95"); circ(c, -0.05, -0.05, 0.18, "#bfb9b0"); } },
+  sarcofago: { nome: "Sarcófago", w: 1, h: 2, des(c) { const v = (e) => [[-0.26 * e, -0.9 * e], [0.26 * e, -0.9 * e], [0.4 * e, -0.5 * e], [0.28 * e, 0.9 * e], [-0.28 * e, 0.9 * e], [-0.4 * e, -0.5 * e]]; corpo(c, () => poli(c, v(1), "#7c7a7d")); borda(c, "#232126", 0.05); poli(c, v(0.8), "#a19ea0"); borda(c, "#5b585d", 0.03); circ(c, 0, -0.45, 0.13, "#c4c1c0"); riscos(c, "#6b686d", 0.05, [0, -0.2, 0, 0.55], [-0.16, 0.02, 0.16, 0.02]); } },
+  trono: { nome: "Trono", w: 1, h: 1, des(c) { corpo(c, () => ret(c, -0.36, -0.44, 0.72, 0.8, 0.08, "#9a7430")); borda(c, "#33230a", 0.05); ret(c, -0.24, -0.26, 0.48, 0.54, 0.06, "#7d1f33"); ret(c, -0.36, -0.46, 0.72, 0.18, 0.06, "#d8ae4e"); borda(c, "#33230a", 0.035); for (const x of [-0.26, 0, 0.26]) circ(c, x, -0.37, 0.04, "#8b2a4a"); } },
+  tapete: { nome: "Tapete", w: 2, h: 1, des(c) { ret(c, -0.94, -0.38, 1.88, 0.76, 0.02, "#6d1f31"); borda(c, "#3c0e19", 0.03); ret(c, -0.84, -0.29, 1.68, 0.58, 0.02); borda(c, "#cfa14b", 0.035); poli(c, [[-0.5, 0], [0, -0.2], [0.5, 0], [0, 0.2]], "#a8443f"); borda(c, "#cfa14b", 0.025); for (let y = -0.34; y < 0.36; y += 0.09) riscos(c, "#cfa14b", 0.02, [-0.94, y, -1, y], [0.94, y, 1, y]); } },
+  poco: { nome: "Poço", w: 2, h: 2, des(c) { corpo(c, () => circ(c, 0, 0, 0.86, "#77716b")); borda(c, "#211d1b", 0.05); for (let k = 0; k < 12; k++) { const a = k * 0.5236; riscos(c, "#3a3531", 0.035, [Math.cos(a) * 0.58, Math.sin(a) * 0.58, Math.cos(a) * 0.86, Math.sin(a) * 0.86]); } const g = c.createRadialGradient(0.1, 0.1, 0.1, 0, 0, 0.58); g.addColorStop(0, "#04080d"); g.addColorStop(1, "#17303d"); circ(c, 0, 0, 0.58, g); borda(c, "#14110f", 0.05); riscos(c, "#7a5230", 0.1, [-0.84, 0, 0.84, 0]); circ(c, 0, 0, 0.09, "#b98f5a"); } },
+  braseiro: { nome: "Braseiro", w: 1, h: 1, luz: 3.4, des(c) { corpo(c, () => circ(c, 0, 0, 0.27, "#3c3836")); borda(c, "#14110f", 0.05); fogo(c, 0, 0, 0.24); } },
+  velas: { nome: "Velas", w: 1, h: 1, luz: 2, des(c, r) { for (const [x, y] of [[-0.18, 0.02], [0.1, -0.16], [0.16, 0.16]]) { const t = 0.07 + r() * 0.03; corpo(c, () => circ(c, x, y, t, "#e9dfc3")); borda(c, "#8f8261", 0.02); fogo(c, x, y, 0.07); } } },
+  fogueira: { nome: "Fogueira", w: 1, h: 1, luz: 4, des(c, r) { for (let k = 0; k < 8; k++) pedra(c, Math.cos(k * 0.785) * 0.38, Math.sin(k * 0.785) * 0.38, 0.1, "#6d6863", r); riscos(c, "#4c2e16", 0.09, [-0.22, -0.16, 0.22, 0.16], [-0.2, 0.18, 0.2, -0.18]); fogo(c, 0, 0, 0.28); } },
+  caldeirao: { nome: "Caldeirão", w: 1, h: 1, luz: 1.8, des(c) { corpo(c, () => circ(c, 0, 0, 0.39, "#2b2a2e")); borda(c, "#0c0b0d", 0.05); const g = c.createRadialGradient(0, 0, 0, 0, 0, 0.3); g.addColorStop(0, "#c8f58a"); g.addColorStop(1, "#3f8a3a"); circ(c, 0, 0, 0.3, g); circ(c, -0.1, 0.06, 0.05, "#e6ffc2"); circ(c, 0.1, -0.08, 0.035, "#e6ffc2"); } },
+  escada: { nome: "Escada", w: 2, h: 2, des(c) { for (let k = 0; k < 6; k++) { const t = 1 - k / 6; ret(c, -0.92, -0.95 + k * 0.32, 1.84, 0.32, 0, `hsl(30 6% ${18 + k * 9}%)`); riscos(c, "#0007", 0.05, [-0.92, -0.95 + k * 0.32 + 0.3, 0.92, -0.95 + k * 0.32 + 0.3]); riscos(c, `rgb(255 255 255 / ${0.1 + 0.12 * (1 - t)})`, 0.03, [-0.92, -0.93 + k * 0.32, 0.92, -0.93 + k * 0.32]); } ret(c, -0.92, -0.95, 1.84, 1.92, 0.02); borda(c, "#14100e", 0.06); } },
+  ossos: { nome: "Ossos", w: 1, h: 1, des(c, r) { c.lineCap = "round"; for (let k = 0; k < 5; k++) { const a = r() * 6, x = r() * 0.5 - 0.25, y = r() * 0.5 - 0.25, l = 0.14 + r() * 0.1, p = [x - Math.cos(a) * l, y - Math.sin(a) * l, x + Math.cos(a) * l, y + Math.sin(a) * l]; riscos(c, "#0006", 0.09, p); riscos(c, "#ddd3bb", 0.06, p); } corpo(c, () => circ(c, 0.08, -0.05, 0.14, "#e8dfc9")); borda(c, "#7c7259", 0.02); circ(c, 0.03, -0.04, 0.035, "#2a251c"); circ(c, 0.13, -0.04, 0.035, "#2a251c"); } },
+  entulho: { nome: "Entulho", w: 1, h: 1, des(c, r) { for (let k = 0; k < 7; k++) pedra(c, r() * 0.7 - 0.35, r() * 0.7 - 0.35, 0.07 + r() * 0.11, `hsl(30 6% ${38 + r() * 16}%)`, r); } },
+  estalagmite: { nome: "Estalagmite", w: 1, h: 1, des(c, r) { const n = 1 + Math.floor(r() * 2.5); for (let k = 0; k < n; k++) { const x = n > 1 ? r() * 0.5 - 0.25 : 0, y = n > 1 ? r() * 0.5 - 0.25 : 0, t = (n > 1 ? 0.16 : 0.27) + r() * 0.07; for (const [e, cor] of [[1, "#4f473f"], [0.66, "#75695d"], [0.33, "#a39584"]]) { if (e === 1) pedra(c, x, y, t, cor, r); else circ(c, x - t * 0.1 * (1 - e), y - t * 0.16 * (1 - e), t * e, cor); } } } },
+  cristais: { nome: "Cristais", w: 1, h: 1, luz: 1.8, fria: true, des(c, r) { for (let k = 0; k < 6; k++) { const a = (k / 6) * 6.283 + r() * 0.6, l = 0.24 + r() * 0.18, g = 0.08 + r() * 0.04, [dx, dy] = [Math.cos(a), Math.sin(a)]; const v = [[-dy * g, dx * g], [dx * l * 0.7 - dy * g, dy * l * 0.7 + dx * g], [dx * l, dy * l], [dx * l * 0.7 + dy * g, dy * l * 0.7 - dx * g], [dy * g, -dx * g]]; corpo(c, () => poli(c, v, k % 2 ? "#7fc7e8" : "#a5dcf2")); borda(c, "#2b6a8c", 0.025); riscos(c, "#eefaff", 0.025, [0, 0, dx * l * 0.9, dy * l * 0.9]); } circ(c, 0, 0, 0.09, "#e9fbff"); } },
+  cogumelos: { nome: "Cogumelos", w: 1, h: 1, luz: 1.4, fria: true, des(c, r) { const cor = ["#8a4fb0", "#3f9c8f", "#b0563f"][Math.floor(r() * 3)]; for (let k = 0; k < 5; k++) { const x = r() * 0.6 - 0.3, y = r() * 0.6 - 0.3, t = 0.08 + r() * 0.12; corpo(c, () => circ(c, x, y, t, cor)); borda(c, "#0007", 0.025); circ(c, x - t * 0.3, y - t * 0.2, t * 0.22, "#ffffffb0"); circ(c, x + t * 0.35, y + t * 0.25, t * 0.16, "#ffffff90"); } } },
+
+  arvore: { nome: "Árvore", w: 2, h: 2, fora: true, alto: true, des(c, r, tema) { const [jeito, cor] = copaDe(tema, r); arvore(c, 0, 0, 1.02 + r() * 0.2, jeito, cor, r, tema); } },
+  anciao: { nome: "Árvore antiga", w: 3, h: 3, fora: true, alto: true, des(c, r, tema) { const [jeito, cor] = copaDe(tema, r); arvore(c, 0, 0, 1.8, jeito, cor, r, tema); } },
+  seca: { nome: "Árvore seca", w: 2, h: 2, fora: true, alto: true, des(c, r, tema) { arvore(c, 0, 0, 1.05, "s", [28, 16, 27], r, tema); } },
+  arbusto: { nome: "Arbusto", w: 1, h: 1, fora: true, des(c, r, tema) { arvore(c, 0, 0, 0.36 + r() * 0.1, "f", copaDe(tema, r)[1], r, tema); } },
+  flores: { nome: "Flores", w: 1, h: 1, fora: true, des(c, r) { const cor = ["#e8d25a", "#e5e1f2", "#c96fb0", "#d9584f", "#7f8fe0"][Math.floor(r() * 5)]; for (let k = 0; k < 9; k++) { const x = r() * 0.8 - 0.4, y = r() * 0.8 - 0.4, t = 0.035 + r() * 0.02; circ(c, x + 0.03, y + 0.05, t * 2, "#0003"); for (let q = 0; q < 5; q++) circ(c, x + Math.cos(q * 1.257) * t, y + Math.sin(q * 1.257) * t, t * 0.8, cor); circ(c, x, y, t * 0.6, "#fff3c4"); } } },
+  toco: { nome: "Toco", w: 1, h: 1, fora: true, des(c, r) { const t = 0.22 + r() * 0.08; for (let k = 0; k < 5; k++) { const a = k * 1.257 + r() * 0.6; riscos(c, "#4a3220", 0.1, [0, 0, Math.cos(a) * t * 1.35, Math.sin(a) * t * 1.35]); } corpo(c, () => circ(c, 0, 0, t, "#5b3d24")); circ(c, 0, 0, t * 0.8, "#c49a63"); for (const e of [0.55, 0.3]) { circ(c, 0.01, 0, t * e); borda(c, "#8a6236", 0.02); } } },
+  tronco: { nome: "Tronco caído", w: 3, h: 1, fora: true, des(c, r) { corpo(c, () => ret(c, -1.35, -0.2, 2.7, 0.4, 0.1, "#5d4027")); borda(c, "#2a1a0c", 0.04); for (let k = 0; k < 7; k++) { const x = -1.25 + r() * 2, y = -0.14 + r() * 0.28; riscos(c, k % 2 ? "#7c5a39" : "#3f2a17", 0.03, [x, y, x + 0.3 + r() * 0.3, y]); } for (const [x, s] of [[-0.6, -1], [0.5, 1]]) { riscos(c, "#5d4027", 0.12, [x, 0.12 * s, x + 0.22, 0.42 * s]); } c.beginPath(); c.ellipse(1.32, 0, 0.1, 0.2, 0, 0, 7); c.fillStyle = "#c49a63"; c.fill(); borda(c, "#2a1a0c", 0.03); } },
+  pedra: { nome: "Pedra", w: 1, h: 1, fora: true, des(c, r) { pedra(c, 0, 0, 0.26 + r() * 0.12, "hsl(35 5% " + (42 + r() * 12) + "%)", r); if (r() < 0.6) pedra(c, 0.28, 0.24, 0.12, "hsl(35 5% 46%)", r); } },
+  rochedo: { nome: "Rochedo", w: 2, h: 2, fora: true, des(c, r) { for (const [x, y, t, l] of [[0.1, 0.12, 0.8, 34], [-0.12, -0.08, 0.58, 44], [-0.2, -0.2, 0.32, 54]]) pedra(c, x, y, t, "hsl(35 6% " + l + "%)", r); pedra(c, 0.68, 0.62, 0.2, "hsl(35 5% 44%)", r); } },
+  menir: { nome: "Pedra em pé", w: 1, h: 1, fora: true, des(c, r) { c.rotate(r() * 0.5 - 0.25); corpo(c, () => ret(c, -0.3, -0.2, 0.6, 0.42, 0.13, "#6d6f70")); borda(c, "#232526", 0.045); ret(c, -0.24, -0.16, 0.48, 0.26, 0.1, "#989b99"); riscos(c, "#5ec8b4", 0.035, [-0.1, -0.1, 0, 0.04], [0, 0.04, 0.1, -0.1], [0, -0.12, 0, 0.04]); } },
+  muro: { nome: "Muro em ruínas", w: 2, h: 1, fora: true, des(c, r) { for (let k = 0; k < 9; k++) { const x = -0.88 + (k % 5) * 0.37 + (k > 4 ? 0.18 : 0), y = k > 4 ? 0.02 : -0.3; if (r() < 0.16) continue; corpo(c, () => ret(c, x, y, 0.33, 0.28, 0.04, "hsl(35 6% " + (46 + r() * 14) + "%)")); borda(c, "#2c2824", 0.03); } pedra(c, 0.7, 0.36, 0.1, "#77716a", r); pedra(c, -0.4, 0.4, 0.08, "#77716a", r); } },
+  barraca: { nome: "Barraca", w: 2, h: 2, fora: true, des(c, r) { const [a, b, d] = PANOS[Math.floor(r() * PANOS.length)]; riscos(c, "#cbbd9a", 0.025, [-0.7, -0.7, -0.95, -0.92], [0.7, -0.7, 0.95, -0.92], [-0.7, 0.72, -0.95, 0.95], [0.7, 0.72, 0.95, 0.95]); corpo(c, () => ret(c, -0.76, -0.8, 1.52, 1.6, 0.05, a)); poli(c, [[0, -0.8], [0.76, -0.8], [0.76, 0.8], [0, 0.8]], b); poli(c, [[-0.3, 0.81], [0, 0.3], [0.3, 0.81]], "#17100c"); riscos(c, d, 0.05, [0, -0.82, 0, 0.32]); riscos(c, "#0003", 0.025, [-0.38, -0.78, -0.42, 0.78], [0.38, -0.78, 0.42, 0.78]); ret(c, -0.76, -0.8, 1.52, 1.6, 0.05); borda(c, "#1d130d", 0.04); } },
+  tenda: { nome: "Tenda grande", w: 3, h: 3, fora: true, des(c, r) { const [a, b, d] = PANOS[Math.floor(r() * PANOS.length)], n = 10, p = (k, t) => { const g = (k / n) * 6.283 + 1.571; return [Math.cos(g) * t, Math.sin(g) * t]; }; corpo(c, () => poli(c, Array.from({ length: n }, (_, k) => p(k + 0.5, 1.3)), a)); for (let k = 0; k < n; k++) { poli(c, [[0, 0], p(k - 0.5, 1.3), p(k + 0.5, 1.3)], k % 2 ? a : b); riscos(c, "#0004", 0.025, [0, 0, ...p(k + 0.5, 1.3)]); } poli(c, Array.from({ length: n }, (_, k) => p(k + 0.5, 1.3))); borda(c, "#1d130d", 0.05); poli(c, [[-0.26, 1.24], [0, 0.72], [0.26, 1.24]], "#17100c"); circ(c, 0, 0, 0.16, d); borda(c, "#1d130d", 0.03); circ(c, 0, 0, 0.05, "#1d130d"); } },
+  dormir: { nome: "Saco de dormir", w: 1, h: 2, fora: true, des(c, r) { const cor = ["#6b4a34", "#4a5a3a", "#3f4f66", "#6d3540"][Math.floor(r() * 4)]; c.rotate(r() * 0.2 - 0.1); corpo(c, () => ret(c, -0.32, -0.82, 0.64, 1.6, 0.18, cor)); borda(c, "#1d130d", 0.04); ret(c, -0.23, -0.76, 0.46, 0.3, 0.1, "#d9cfba"); ret(c, -0.32, -0.36, 0.64, 0.14, 0.04, "#ffffff38"); riscos(c, "#0004", 0.025, [0, -0.2, 0, 0.7]); } },
+  lenha: { nome: "Lenha", w: 1, h: 1, fora: true, des(c) { for (const [x, y] of [[0, -0.27], [0, -0.09], [0, 0.09], [0, 0.27], [0.04, -0.18], [-0.03, 0], [0.03, 0.18]]) { corpo(c, () => ret(c, -0.4 + x, -0.08 + y, 0.76, 0.16, 0.05, "#6f4b2b")); borda(c, "#2a1a0c", 0.025); circ(c, 0.33 + x, y, 0.06, "#c99f68"); } } },
+  carroca: { nome: "Carroça", w: 3, h: 2, fora: true, des(c) { riscos(c, "#4a3018", 0.08, [0.7, -0.3, 1.42, -0.22], [0.7, 0.3, 1.42, 0.22]); for (const x of [-0.75, 0.3]) for (const y of [-0.72, 0.56]) corpo(c, () => ret(c, x, y, 0.56, 0.16, 0.05, "#3a2614")); corpo(c, () => ret(c, -1.05, -0.56, 1.8, 1.12, 0.05, "#80562f")); borda(c, "#2a1a0c", 0.05); riscos(c, "#5f3e20", 0.025, [-1.02, -0.28, 0.72, -0.28], [-1.02, 0, 0.72, 0], [-1.02, 0.28, 0.72, 0.28]); ret(c, -0.97, -0.48, 1.64, 0.96, 0.03); borda(c, "#a97a48", 0.05); corpo(c, () => { c.beginPath(); c.ellipse(-0.55, -0.12, 0.27, 0.22, 0.4, 0, 7); c.fillStyle = "#c2ab7d"; c.fill(); }); borda(c, "#6d5a35", 0.03); corpo(c, () => ret(c, -0.1, -0.05, 0.44, 0.4, 0.03, "#94683c")); borda(c, "#2a1a0c", 0.03); } },
+  placa: { nome: "Placa", w: 1, h: 1, fora: true, des(c, r) { c.rotate(r() * 0.4 - 0.2); corpo(c, () => circ(c, 0, 0.02, 0.09, "#4a3018")); for (const [y, s, g] of [[-0.12, 1, -0.12], [0.1, -1, 0.14]]) { c.save(); c.rotate(g); corpo(c, () => poli(c, [[-0.3 * s, y - 0.09], [0.28 * s, y - 0.09], [0.42 * s, y], [0.28 * s, y + 0.09], [-0.3 * s, y + 0.09]], "#a5763f")); borda(c, "#2a1a0c", 0.03); riscos(c, "#5a3a1a", 0.025, [-0.2 * s, y, 0.2 * s, y]); c.restore(); } } },
+  cerca: { nome: "Cerca", w: 2, h: 1, fora: true, des(c) { corpo(c, () => { ret(c, -0.98, -0.24, 1.96, 0.08, 0.02, "#8a6236"); ret(c, -0.98, -0.08, 1.96, 0.08, 0.02, "#7a5530"); }); for (const x of [-0.9, 0, 0.9]) { corpo(c, () => circ(c, x, -0.12, 0.11, "#5d4027")); circ(c, x, -0.12, 0.07, "#b08450"); } } },
+  estacas: { nome: "Estacas", w: 2, h: 1, fora: true, des(c, r) { riscos(c, "#4a3018", 0.08, [-0.95, -0.1, 0.95, -0.1]); for (let x = -0.85; x < 0.95; x += 0.243) { const g = r() * 0.12 - 0.06; corpo(c, () => poli(c, [[x - 0.09, 0.28], [x - 0.09, -0.26], [x + g, -0.46], [x + 0.09, -0.26], [x + 0.09, 0.28]], "#85603a")); borda(c, "#2a1a0c", 0.03); poli(c, [[x - 0.07, -0.26], [x + g, -0.44], [x + 0.07, -0.26]], "#d0a870"); } riscos(c, "#c9b184", 0.04, [-0.92, 0.08, 0.92, 0.08]); } },
+  alvo: { nome: "Alvo de treino", w: 1, h: 1, fora: true, des(c) { riscos(c, "#4a3018", 0.09, [-0.26, -0.3, 0.26, 0.36], [0.26, -0.3, -0.26, 0.36]); for (const [t, cor] of [[0.34, "#d8c58e"], [0.25, "#b03a32"], [0.16, "#e9e0c8"], [0.07, "#b03a32"]]) t === 0.34 ? corpo(c, () => circ(c, 0, 0, t, cor)) : circ(c, 0, 0, t, cor); circ(c, 0, 0, 0.34); borda(c, "#3a2a14", 0.035); riscos(c, "#33363a", 0.035, [0.05, -0.04, 0.24, -0.26]); } },
+};

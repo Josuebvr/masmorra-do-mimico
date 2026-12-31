@@ -1,0 +1,36 @@
+/* O gerador de mapas, na página dele e na janela dentro da mesa. */
+.g-pagina { display: grid; gap: 1rem; max-width: 1500px; margin: 0 auto; padding: 1.2rem 1.2rem 2rem; }
+.g-pagina h1 { margin: 0; color: var(--ouro-claro); font: 700 1.6rem var(--titulo); }
+.g-pagina > header { flex-wrap: wrap; }
+.g-pagina > header > .cresce { flex: 1 1 17rem; }
+.g-pagina > header p { margin: .2rem 0 0; }
+.g-pagina a.botao { text-decoration: none; }
+.g-pagina .obra { justify-self: center; }
+
+.gerador { container-type: inline-size; min-width: 0; }
+.g-medida { display: grid; grid-template: "criar mapa" auto "ajustar mapa" 1fr / 290px minmax(0, 1fr); gap: 1rem 1.2rem; align-items: start; }
+.g-criar { grid-area: criar; }
+.g-ajustar { grid-area: ajustar; }
+.g-mapa { grid-area: mapa; display: grid; gap: .6rem; min-width: 0; position: sticky; top: .5rem; }
+.g-rolo { overflow: auto; max-height: min(72dvh, 900px); border: 1px solid var(--linha); border-radius: 12px; background: var(--abismo); }
+.g-tela { display: block; width: 100%; height: auto; cursor: pointer; touch-action: manipulation; }
+.g-pe { display: grid; gap: .6rem; }
+.g-nota, .g-erro { color: var(--texto-2); font-size: .82rem; }
+.g-erro { color: var(--perigo); }
+.g-baixar { justify-content: flex-end; }
+.gerador .segmentos { flex-wrap: wrap; }
+.gerador .segmentos button { flex: 1 1 auto; padding-inline: .45rem; }
+.gerador .segmentos:has(button:nth-child(5)) button { flex-basis: 30%; }
+.g-objetos { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: .3rem; }
+.g-objetos button { display: grid; place-items: center; height: 44px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: var(--fundo-3); }
+.g-objetos button[aria-pressed="true"] { border-color: var(--ouro); background: var(--fundo-4); }
+.g-salas { max-height: 42dvh; overflow: auto; }
+.g-salas li { flex-wrap: nowrap; padding: .15rem; border-radius: 9px; }
+.g-salas li.escolhida { background: var(--fundo-4); }
+.g-salas input { min-width: 0; padding: .4rem .6rem; border: 1px solid var(--linha); border-radius: 8px; background: var(--abismo); }
+.g-numero { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--ouro); color: var(--ouro-claro); font-size: .8rem; font-weight: 700; }
+@container (max-width: 720px) {
+  .g-medida { grid-template: "criar" auto "mapa" auto "ajustar" auto / minmax(0, 1fr); }
+  .g-mapa { position: static; }
+  .g-salas { max-height: none; }
+}

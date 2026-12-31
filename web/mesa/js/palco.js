@@ -54,7 +54,7 @@ export function garantirPublica(id) {
   fila.set(id, p);
   return p;
 }
-const atualizar = depois(350, () => { const p = palco(); if (mesa.mestre && p.mapa != null) garantirPublica(p.mapa).catch(() => avisar("Não consegui atualizar a névoa dos jogadores.")); });
+const atualizar = depois(180, () => { const p = palco(); if (mesa.mestre && p.mapa != null) garantirPublica(p.mapa).catch(() => avisar("Não consegui atualizar a névoa dos jogadores.")); });
 ouvir("docs", (t) => t.has("imagem") && atualizar());
 
 /* ---------- Peças ---------- */

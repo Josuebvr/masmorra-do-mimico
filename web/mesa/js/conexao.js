@@ -12,7 +12,7 @@ const ERROS = {
   devagar: "Calma! Você está indo rápido demais.",
   mensagem_invalida: "O texto está vazio ou é grande demais.",
   dados_invalidos: "Não entendi os dados. Escreva algo como 2d6+3.",
-  na_nevoa: "Ainda não dá para ir até lá: a névoa cobre esse lugar.",
+  na_nevoa: "Ainda não dá para ir até lá: a névoa cobre esse lugar e é o mestre quem abre.",
   fora_da_vez: "Em combate, você se move na sua vez.",
   sem_deslocamento: "Não dá para ir tão longe neste turno. Correr aumenta o quanto dá para andar.",
   movimento_travado: "O mestre está movendo as peças agora.",

@@ -130,7 +130,7 @@ export class Mapa {
   /** dados: { id, arquivo, largura, altura, desenho, pecas, areas, marcadores } */
   mostrar(dados) {
     const mudouMapa = dados?.id !== this.dados?.id;
-    if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.fundo = null; this.selecionada = null; }
+    if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.fundo = this.antes = null; this.selecionada = null; }
     this.dados = dados;
     if (dados?.arquivo != null) {
       // A cópia nova só entra depois de baixada: a névoa abre sem piscar.
@@ -139,6 +139,8 @@ export class Mapa {
         if (this.pedido !== pedido) return;
         if (this.aberto != null && this.aberto !== pedido) { imagens.delete(this.aberto); soltar(this.aberto); }
         this.aberto = pedido;
+        // No mesmo mapa, a névoa que saiu se desfaz aos poucos.
+        if (this.fundo && this.fundo !== i && !matchMedia("(prefers-reduced-motion: reduce)").matches) [this.antes, this.troca] = [this.fundo, performance.now()];
         this.fundo = i;
         this.desenhar();
       }).catch(() => {});
@@ -317,7 +319,10 @@ export class Mapa {
     if (!d) return;
     c.fillStyle = "#0b0714";
     c.fillRect(x0, y0, larg, alt);
+    const surge = this.antes ? Math.min(1, Math.max(0, (t - this.troca) / 500)) : 1;
+    if (surge < 1) { c.drawImage(this.antes, x0, y0, larg, alt); c.globalAlpha = surge; this.desenhar(); } else this.antes = null;
     if (this.fundo) c.drawImage(this.fundo, x0, y0, larg, alt);
+    c.globalAlpha = 1;
     const casa = larg / casasDa(this.grade), P = (p) => [x0 + p[0] * larg, y0 + p[1] * alt];
     if (this.grade?.ligada) this.pintarGrade(c, x0, y0, larg, alt, casa);
     if (this.mestre && d.desenho?.nevoa) this.pintarNevoaDoMestre(c, x0, y0, larg, alt);
