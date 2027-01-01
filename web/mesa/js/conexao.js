@@ -59,6 +59,7 @@ const ERROS = {
   sem_descanso_curto: "Já foram dois descansos curtos. O próximo só depois de um descanso longo.",
   so_no_descanso: "Os dados de vida rolam sozinhos no descanso curto.",
   sem_deslocamento: "Não dá para ir tão longe neste turno. Correr aumenta o quanto dá para andar.",
+  casa_ocupada: "Já tem alguém nessa casa. Pare numa ao lado.",
   movimento_travado: "O mestre está movendo as peças agora.",
   sem_combate: "Não há combate em andamento.",
   sem_recurso: "Não dá para fazer isso agora.",

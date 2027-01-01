@@ -188,7 +188,10 @@ function porPersonagens(gente) {
   if (amigo) {
     const d = desenhoDe(atual), i = doc("imagem", atual), segura = d.paredes?.linhas && !d.paredes.soltas;
     const muro = new Muro(segura ? d.paredes : { ...d.grade, linhas: "" }, i.largura ? i.altura / i.largura : 1, bausDo(atual).filter((b) => ePorta(b) && !b.aberto));
-    lugares = muro.perto([amigo.x, amigo.y], gente.length, pecas.map((p) => [p.x, p.y]));
+    // Uma criatura grande ocupa todas as casas dela.
+    const c = d.grade.casas, prop = i.largura ? i.altura / i.largura : 1;
+    const cheias = pecas.flatMap((p) => { const n = p.casas || 1; return Array.from({ length: n * n }, (_, k) => [p.x + ((k % n) + 0.5 - n / 2) / c, p.y + (Math.floor(k / n) + 0.5 - n / 2) / c / prop]); });
+    lugares = muro.perto([amigo.x, amigo.y], gente.length, cheias);
   }
   porPecas(atual, gente.map((p, j) => ({ personagem: p.id, ...(lugares[j] && { x: lugares[j][0], y: lugares[j][1] }) })), entrada());
   avisar(`${gente.map((p) => p.nome).join(", ")} ${gente.length > 1 ? "entraram" : "entrou"} no mapa.`);

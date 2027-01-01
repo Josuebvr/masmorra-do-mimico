@@ -195,6 +195,12 @@ impl Grade {
     pub fn casas(&self) -> f64 {
         self.casas.clamp(4.0, 300.0)
     }
+    /// Duas peças (centro e casas de lado) ocupam alguma casa em comum? Sem a grade, basta não ficar por cima.
+    pub fn encostam(&self, a: (P, f64), b: (P, f64), prop: f64) -> bool {
+        let (dx, dy) = ((a.0[0] - b.0[0]).abs() * self.casas(), (a.0[1] - b.0[1]).abs() * prop * self.casas());
+        let meias = (a.1 + b.1) / 2.0;
+        if self.ligada { dx < meias - 0.05 && dy < meias - 0.05 } else { dx.hypot(dy) < meias / 2.0 }
+    }
     /// O lugar livre mais perto de `perto_de`, encaixado nas casas, para uma peça de `n` casas de lado.
     pub fn vaga(&self, perto_de: P, n: f64, prop: f64, ocupadas: &[(P, f64)], serve: impl Fn(P) -> bool) -> Option<P> {
         let c = self.casas();

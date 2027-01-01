@@ -6,6 +6,7 @@ import { soltar, url } from "./arquivos.js";
 import { ePorta } from "./fechadura.js";
 import { corDe } from "./base.js";
 import { Muro, entreCantos, lerLinhas } from "./paredes.js";
+import { arranjar, encostam } from "./pecas.js";
 
 const CASA_M = 1.5;
 export const FERRAMENTAS = {
@@ -276,9 +277,17 @@ export class Mapa {
   enquadrar() { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.desenhar(); }
 
   /* ---------- toques ---------- */
+  /** A peça debaixo do dedo, onde ela está desenhada. Entre duas, a mais perto. */
   pecaEm([x, y]) {
-    const c = casasDa(this.grade);
-    return [...(this.dados?.pecas || [])].reverse().find((p) => Math.hypot(p.x - x, (p.y - y) * this.prop) <= Math.max((p.casas || 1) / 2 / c, 14 / this.medidas().larg));
+    const { larg, alt } = this.medidas(), pecas = this.dados?.pecas || [], a = arranjar(pecas, larg / casasDa(this.grade), (p) => [p[0] * larg, p[1] * alt]);
+    const falta = (p) => { const e = a.get(p.id); return Math.hypot(e.x + e.dx - x * larg, e.y + e.dy - y * alt) / Math.max(e.r, 14); };
+    return pecas.map((p) => [falta(p), p]).filter(([f]) => f <= 1).sort((m, n) => m[0] - n[0])[0]?.[1];
+  }
+  /** O jogador não termina o passo em cima de quem está de pé. O servidor também confere. */
+  cheia(g) {
+    if (this.mestre || this.livre || (g.ate[0] === g.de[0] && g.ate[1] === g.de[1])) return false;
+    const eu = { x: g.ate[0], y: g.ate[1], casas: g.peca.casas };
+    return this.dados.pecas.some((p) => p.id !== g.peca.id && !p.caido && encostam(eu, p, casasDa(this.grade), this.prop, !!this.grade?.ligada));
   }
   /** O baú debaixo do dedo. Longe, com o mapa pequeno, ainda dá para acertar. */
   bauEm([x, y]) {
@@ -321,6 +330,8 @@ export class Mapa {
       if (this.poligono) { this.cursor = this.ponto(e); this.desenhar(); }
       else if (this.ferramenta === "abrir" || this.ferramenta === "cobrir") { this.cursor = this.ponto(e); this.desenhar(); }
       const p = this.ponto(e), sobre = this.ferramenta === "mover" ? (this.pecaEm(p) ? this.portaEm(p) : this.bauEm(p))?.id : null;
+      const nome = this.ferramenta === "mover" ? this.pecaEm(p)?.id : null;
+      if (nome !== this.nomeDe) { this.nomeDe = nome; this.desenhar(); }
       if (sobre !== this.sobre) { this.sobre = sobre; this.tela.style.cursor = sobre != null ? "pointer" : ""; this.desenhar(); }
       return;
     }
@@ -425,6 +436,7 @@ export class Mapa {
     const c = casasDa(this.grade);
     const [x, y] = encaixar([p.x + passos[0] / c, p.y + passos[1] / c / this.prop], p.casas || 1, this.grade, this.prop);
     if (this.caminho({ de: [p.x, p.y], ate: [x, y] })?.barrado) return; // de encontro à parede não há o que perguntar ao servidor
+    if (this.cheia({ peca: p, de: [p.x, p.y], ate: [x, y] })) return;
     [p.x, p.y] = [x, y];
     this.acoes.mover?.(p, x, y);
     this.desenhar();
@@ -470,7 +482,12 @@ export class Mapa {
     let anima = false;
     const daVez = this.sobra != null && (d.pecas || []).find((p) => p.ativo && (p.minha || this.mestre));
     if (daVez) this.alcance(c, daVez, P, casa, this.gesto?.peca?.id === daVez.id ? this.gesto.de : [daVez.x, daVez.y]);
-    for (const p of d.pecas || []) anima = this.peca(c, p, P, casa) || anima;
+    // Quem é arrastado fica por cima, do tamanho inteiro; os outros se ajeitam sem ele.
+    const naMao = this.gesto?.tipo === "peca" && this.gesto.moveu ? this.gesto.peca.id : null, pecas = d.pecas || [], ordem = (p) => (p.id === naMao ? 2 : p.caido ? 0 : 1);
+    this.arranjo = arranjar(pecas.filter((p) => p.id !== naMao), casa, P);
+    this.nomes = [];
+    for (const p of [...pecas].sort((a, b) => ordem(a) - ordem(b))) anima = this.peca(c, p, P, casa) || anima;
+    this.porNomes(c);
     anima = this.pintarGesto(c, P, casa, larg) || anima;
     this.pings = this.pings.filter((p) => t - p.t < 2600);
     for (const p of this.pings) {
@@ -615,7 +632,7 @@ export class Mapa {
     if (!a || g) this.animadas.set(p.id, (a = { x: alvo[0], y: alvo[1] }));
     else if (Math.hypot(a.x - alvo[0], a.y - alvo[1]) > 0.0005) { a.x += (alvo[0] - a.x) * 0.2; a.y += (alvo[1] - a.y) * 0.2; anima = true; }
     else [a.x, a.y] = alvo;
-    const [x, y] = P([a.x, a.y]), r = Math.max(9, ((p.casas || 1) * casa) / 2 - 1);
+    const lugar = this.arranjo.get(p.id), [px, py] = P([a.x, a.y]), [x, y] = [px + (lugar?.dx || 0), py + (lugar?.dy || 0)], r = lugar?.r ?? Math.max(9, ((p.casas || 1) * casa) / 2 - 1);
     const cor = p.cor || (p.lado === "Inimigo" ? "#f87171" : p.lado === "Aliado" ? "#4ade80" : p.lado === "personagem" ? corDe(p.nome) : "#a99cc4");
     c.save();
     if (p.caido) c.globalAlpha = 0.45;
@@ -634,13 +651,28 @@ export class Mapa {
     if (this.selecionada === p.id) { c.lineWidth = 1.5; c.strokeStyle = "#fff"; c.beginPath(); c.arc(x, y, r + 4, 0, 7); c.stroke(); }
     if (p.caido) { c.strokeStyle = "#f87171"; c.lineWidth = 3; c.beginPath(); c.moveTo(x - r * 0.6, y - r * 0.6); c.lineTo(x + r * 0.6, y + r * 0.6); c.moveTo(x + r * 0.6, y - r * 0.6); c.lineTo(x - r * 0.6, y + r * 0.6); c.stroke(); }
     c.restore();
-    if (r > 13) this.rotulo(c, p.nome, x, y + r + 12, p.minha ? "#f3d58a" : undefined);
+    const pede = this.selecionada === p.id || this.nomeDe === p.id;
+    this.nomes.push({ nome: (casa > 28 || pede) && p.nome, x, y, r, cor: p.minha ? "#f3d58a" : undefined, vale: pede ? 3 : p.ativo ? 2 : p.minha ? 1 : 0 });
     if (g?.moveu) {
-      const r = this.caminho(g), n = Math.max(metros(g.de, g.ate, this.grade, this.prop), r?.passos > r?.direto ? r.passos * CASA_M : 0), limita = p.ativo && this.sobra != null, tom = r?.barrado || (limita && n > this.sobra + 0.01) ? "#f87171" : "#f3d58a";
+      const r = this.caminho(g), cheia = this.cheia(g), n = Math.max(metros(g.de, g.ate, this.grade, this.prop), r?.passos > r?.direto ? r.passos * CASA_M : 0), limita = p.ativo && this.sobra != null, tom = r?.barrado || cheia || (limita && n > this.sobra + 0.01) ? "#f87171" : "#f3d58a";
       c.setLineDash([6, 5]); this.linha(c, r?.pontos ? [...r.pontos.slice(0, -1).map(P), [x, y]] : [P(g.de), [x, y]], tom); c.setLineDash([]);
-      this.rotulo(c, r?.barrado ? "Não há passagem" : emMetros(n) + (limita ? ` de ${emMetros(this.sobra)}` : ""), x, y - r - 14, tom);
+      this.rotulo(c, r?.barrado ? "Não há passagem" : cheia ? "Casa ocupada" : emMetros(n) + (limita ? ` de ${emMetros(this.sobra)}` : ""), x, y - r - 14, tom);
     }
     return anima;
+  }
+  /** Os nomes vão por último: embaixo da peça ou, se cobriria outra, em cima. Sem lugar, só o de quem importa. */
+  porNomes(c) {
+    const postos = [], todas = this.nomes;
+    c.font = "600 12px Inter, system-ui, sans-serif";
+    for (const n of todas.filter((x) => x.nome).sort((a, b) => b.vale - a.vale)) {
+      const meia = c.measureText(n.nome).width / 2 + 6;
+      const serve = (y) => postos.every((q) => Math.abs(q.x - n.x) >= q.meia + meia || Math.abs(q.y - y) >= 20)
+        && todas.every((q) => q === n || Math.hypot(Math.max(0, Math.abs(q.x - n.x) - meia), Math.max(0, Math.abs(q.y - y) - 10)) >= q.r - 2);
+      const y = [n.y + n.r + 12, n.y - n.r - 12].find(serve) ?? (n.vale > 2 ? n.y + n.r + 12 : null);
+      if (y == null) continue;
+      postos.push({ x: n.x, y, meia });
+      this.rotulo(c, n.nome, n.x, y, n.cor);
+    }
   }
   pintarGesto(c, P, casa, larg) {
     const g = this.gesto;

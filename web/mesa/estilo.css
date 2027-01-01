@@ -30,7 +30,7 @@ small { color: var(--texto-3); font-size: .8rem; }
 .botao.principal:hover, .botao.perigo:hover { filter: brightness(1.15); }
 .botao.pequeno { min-height: 28px; padding: .15rem .55rem; font-size: .8rem; }
 .botao-icone { flex: none; }
-.botao-icone[aria-pressed="true"] { background: var(--fundo-4); color: var(--ouro-claro); }
+:is(.botao-icone, .botao.com-icone)[aria-pressed="true"] { background: var(--fundo-4); color: var(--ouro-claro); }
 .botao-icone.alerta { color: var(--perigo); }
 .dialogo-topo .botao-icone { margin: -.4rem -.4rem -.4rem auto; }
 
@@ -781,3 +781,33 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .descanso small.faltou { color: var(--perigo); }
 .iniciativa { appearance: textfield; }
 .iniciativa::-webkit-inner-spin-button { display: none; }
+
+/* ---------- Caderno de desenho ---------- */
+.caderno { position: fixed; z-index: 20; display: flex; flex-direction: column; border: 1px solid var(--ametista); border-radius: 12px; background: var(--fundo-2); box-shadow: 0 12px 40px #000a; overflow: hidden; }
+.caderno header { display: flex; align-items: center; gap: .5rem; padding: .25rem .3rem .25rem .7rem; background: var(--fundo-3); cursor: grab; touch-action: none; user-select: none; }
+.caderno header:active { cursor: grabbing; }
+.caderno header b { margin-right: auto; font: 700 .95rem var(--titulo); color: var(--ouro-claro); }
+.caderno.na-vez { border-color: var(--ouro); }
+.caderno.na-vez header { background: #5b4317; }
+.caderno-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .6rem; padding: .35rem .6rem; }
+.caderno-barra > div { display: flex; align-items: center; gap: .2rem; }
+.caderno-cores button, .caderno-cores label { position: relative; width: 26px; height: 26px; min-height: 0; padding: 0; border: 2px solid var(--fundo-2); outline: 1px solid var(--linha); outline-offset: -1px; border-radius: 50%; background: var(--cor); cursor: pointer; }
+.caderno-cores .outra-cor { background: conic-gradient(#d13438, #e5bd2f, #3c9a4e, #2f74c9, #7d45c7, #d13438); overflow: hidden; }
+.caderno-cores .outra-cor input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
+.caderno-cores button[aria-pressed="true"], .caderno-cores .atual { outline: 2px solid var(--ouro-claro); outline-offset: 0; }
+.caderno-cores :focus-visible, .caderno-cores label:focus-within { outline: 2px solid var(--lilas); outline-offset: 1px; }
+.caderno-barra .caderno-cores { flex-wrap: wrap; }
+.caderno-pontas button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--texto); }
+.caderno-pontas button[aria-pressed="true"] { background: var(--fundo-4); color: var(--ouro-claro); }
+.caderno-pontas i { width: var(--n); height: var(--n); border-radius: 50%; background: currentColor; }
+.caderno .virado svg { transform: scaleX(-1); }
+.caderno-folha { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; background: #f7f1e3; cursor: crosshair; touch-action: none; }
+.caderno-pe { display: flex; align-items: center; gap: .4rem; padding: .4rem 1.7rem .4rem .6rem; }
+.caderno-pe .cresce { flex: 1; }
+.caderno-pe select { width: auto; min-width: 0; max-width: 11rem; min-height: 34px; padding-block: .2rem; }
+.caderno-canto { position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; background: linear-gradient(135deg, transparent 50%, var(--texto-3) 50% 58%, transparent 58% 68%, var(--texto-3) 68% 76%, transparent 76%); cursor: nwse-resize; touch-action: none; }
+.caderno.menor > :not(header) { display: none; }
+.msg-desenho { display: block; max-width: 100%; margin-top: .2rem; padding: 0; border: 1px solid var(--linha); border-radius: 8px; background: #f7f1e3; overflow: hidden; cursor: zoom-in; }
+.msg-desenho img { display: block; width: 260px; max-width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
+.desenho-grande { display: block; width: auto; max-width: 100%; max-height: 68dvh; margin: 0 auto .8rem; border-radius: 8px; }
+@media (max-width: 960px) { .jogador .topo .com-icone span { display: none; } }

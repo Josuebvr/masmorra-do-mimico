@@ -1,8 +1,9 @@
 /* A conversa da mesa: falas, cochichos e rolagens, tudo numa linha do tempo só. */
 
 import { emitir, enviar, mesa, ouvir, todos } from "./conexao.js";
-import { avisar, botaoIcone, campo, chave, confirmar, corDe, escolha, h, hora, icone, markdown, pintar, vazio } from "./base.js";
+import { avisar, botao, botaoIcone, campo, chave, confirmar, corDe, dialogo, escolha, h, hora, icone, markdown, pintar, vazio } from "./base.js";
 import { painelVoz } from "./voz.js";
+import { baixar, imagem, url } from "./arquivos.js";
 
 let para = "", como = "", modo = "normal", secreta = false, aberto = false, pedindo = false, ultimoAviso = 0, ultimoTexto = "", rascunho = "";
 const digitando = new Map();
@@ -14,10 +15,22 @@ export const rolar = (rotulo, texto, extra = {}) => enviar({ tipo: "rolar", rotu
 /** O mestre passa a falar com o nome de alguém. */
 let pedirEncarnar = () => {};
 export const encarnar = (nome) => pedirEncarnar(nome);
-const outros = () => [...new Set([mesa.dono, ...mesa.jogadores])].filter((n) => n && n !== mesa.eu);
+export const outros = () => [...new Set([mesa.dono, ...mesa.jogadores])].filter((n) => n && n !== mesa.eu);
 function vozes() {
   if (!mesa.mestre) return (mesa.visao.meus || []).map((p) => p.nome);
   return [...todos("npc").filter((n) => n.vivo !== false).map((n) => n.nome_publico || n.nome), ...todos("personagem").filter((p) => !p.dono).map((p) => p.nome)];
+}
+
+/** O desenho em tamanho grande, com o botão de guardar. Baixa em PNG, que abre em qualquer lugar. */
+function verDesenho(arquivo, autor) {
+  const guardar = async () => {
+    try {
+      const b = await createImageBitmap(await (await fetch(await url(arquivo))).blob()), c = h("canvas", { width: b.width, height: b.height });
+      c.getContext("2d").drawImage(b, 0, 0);
+      c.toBlob((p) => p && baixar(p, `desenho-${autor}.png`), "image/png");
+    } catch { avisar("Não consegui baixar este desenho."); }
+  };
+  return dialogo(`Desenho de ${autor}`, () => [imagem(arquivo, `Desenho de ${autor}`, "desenho-grande"), h("div", { classe: "linha" }, botao("Baixar imagem", guardar))], { classe: "grande" });
 }
 
 function mensagem(m, anterior) {
@@ -33,13 +46,14 @@ function mensagem(m, anterior) {
       m.como && h("small", null, m.autor),
       privado && h("small", { classe: "privado" }, privado),
       h("time", null, hora(m.criada))),
-    d ? h("div", { classe: "rolagem-corpo" + (d.natural === 20 ? " critico" : d.natural === 1 ? " falha" : "") },
+    m.especie === "desenho" ? h("button", { type: "button", classe: "msg-desenho", title: "Ver maior", "aria-label": `Ver o desenho de ${nome}`, onclick: () => verDesenho(d.arquivo, nome) }, imagem(d.arquivo, `Desenho de ${nome}`))
+      : d ? h("div", { classe: "rolagem-corpo" + (d.natural === 20 ? " critico" : d.natural === 1 ? " falha" : "") },
         h("span", { classe: "rolagem-total" }, d.total),
         h("span", { classe: "rolagem-info" }, h("b", null, m.texto || "Rolagem"), h("small", null, d.detalhe)))
       : h("div", { classe: "msg-texto" }, markdown(m.texto)),
     mesa.mestre && !minha && botaoIcone("estrela", `Dar XP a ${nome}`, () => {
       const dele = todos("personagem").filter((p) => p.dono === m.autor), p = dele.find((x) => x.nome === m.como) || dele[0];
-      if (p) emitir("dar_xp", { so: p.id, motivo: d ? m.texto : "Atuação" }); else avisar(`${m.autor} ainda não tem personagem.`);
+      if (p) emitir("dar_xp", { so: p.id, motivo: m.especie === "rolagem" ? m.texto : "Atuação" }); else avisar(`${m.autor} ainda não tem personagem.`);
     }, { classe: "msg-xp" }),
     mesa.mestre && botaoIcone("lixo", "Apagar mensagem", async () => {
       if (await confirmar("Apagar mensagem", "Ela some para todos e não dá para desfazer.", "Apagar")) enviar({ tipo: "apagar_mensagem", id: m.id });

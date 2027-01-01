@@ -1217,6 +1217,20 @@ impl Nucleo {
         Ok(Feito::default())
     }
 
+    /// Passar por uma casa com alguém pode; terminar o passo nela, não. Só conta quem o jogador vê:
+    /// recusar por causa de um escondido contaria que ele está ali.
+    fn casa_ocupada(&self, quem: Papel, peca: Id, em: [f64; 2], grade: &super::nevoa::Grade, prop: f64) -> bool {
+        let Papel::Jogador(nome) = quem else { return false };
+        let k = self.combate();
+        let mapa = self.visao_mapa(nome, k.as_ref());
+        let Some(pecas) = mapa["pecas"].as_array() else { return false };
+        let lado = |p: &Value| numero(p, "casas").max(1.0);
+        let meu = pecas.iter().find(|p| id_em(p, "id") == Some(peca)).map_or(1.0, lado);
+        pecas.iter().filter(|p| id_em(p, "id") != Some(peca) && p["caido"] != true).any(|p| {
+            grade.encostam((em, meu), ([numero(p, "x"), numero(p, "y")], lado(p)), prop)
+        })
+    }
+
     pub fn mover(&mut self, quem: Papel, peca: Id, x: f64, y: f64) -> Resposta {
         if !x.is_finite() || !y.is_finite() {
             return Err("pedido_invalido");
@@ -1244,6 +1258,9 @@ impl Nucleo {
             }
             if (self.sem_mestre || !desenho.segue()) && !desenho.aberto([x, y], prop) {
                 return Err("na_nevoa");
+            }
+            if regra != "livre" && [x, y] != de && self.casa_ocupada(quem, peca, [x, y], &desenho.grade, prop) {
+                return Err("casa_ocupada");
             }
             if regra != "livre" && let Some(m) = id_em(p, "mapa") {
                 rota = self.a_pe(m, &desenho, prop, de, [x, y])?;

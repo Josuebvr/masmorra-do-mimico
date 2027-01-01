@@ -58,6 +58,13 @@ export function tipoDe(blob, nome = "") {
   return TIPOS[nome.split(".").pop().toLowerCase()] || blob.type || "application/octet-stream";
 }
 
+/** Guarda um arquivo na pasta de downloads de quem está vendo. */
+export function baixar(blob, nome) {
+  const u = URL.createObjectURL(blob);
+  h("a", { href: u, download: nome.replace(/[\\/:*?"<>|]/g, "") }).click();
+  setTimeout(URL.revokeObjectURL, 60000, u);
+}
+
 export function escolherArquivos(aceita, varios = false) {
   return new Promise((resolver) => {
     const e = h("input", { type: "file", accept: aceita, multiple: varios });

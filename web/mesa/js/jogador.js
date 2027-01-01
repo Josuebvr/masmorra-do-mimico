@@ -21,6 +21,7 @@ import { atacarAlvo, golpesDaFicha, naLutaPorId } from "./alvo.js";
 import { criarPersonagem } from "./criar.js";
 import { vitrine } from "./loja.js";
 import { ePorta, tentarAbrir } from "./fechadura.js";
+import { abrirCaderno, cadernoAberto, prepararCaderno, vezNoCaderno } from "./caderno.js";
 import { criarMimico } from "/assets/mimico.js";
 
 let aba = "ficha", celular = "cena", escolhido = null, mimico = null;
@@ -81,7 +82,7 @@ export function telaJogador(raiz, sairDaMesa) {
     if (p && enviar({ tipo: "criar_personagem", ...p })) avisar(`Ficha pronta: ${p.nome}. Bom jogo!`);
   };
   /** Quanto ainda dá para andar: a linha do arrasto fica vermelha quando passa. */
-  const limitar = () => { const k = V.combate; mapa.sobra = k?.minha_vez && k.limite != null ? Math.max(0, k.limite - (k.andou || 0)) : null; mapa.desenhar(); };
+  const limitar = () => { const k = V.combate; mapa.livre = V.config?.movimento === "livre"; mapa.sobra = k?.minha_vez && k.limite != null ? Math.max(0, k.limite - (k.andou || 0)) : null; mapa.desenhar(); };
   const ferramentas = h("div", { classe: "ferramentas" }), ferramenta = (i, nome, title, onclick, extra = {}) => h("button", { type: "button", title, onclick, ...extra }, icone(i), h("span", null, nome));
   const pintarFerramentas = () => pintar(ferramentas,
     [["mover", "mover", "Mover", "Arraste sua peça. Setas também andam."], ["regua", "regua", "Medir", "Medir distância"], ["apontar", "alvo", "Apontar", "Apontar um lugar para todos"]].map(([f, i, nome, t]) =>
@@ -95,6 +96,7 @@ export function telaJogador(raiz, sairDaMesa) {
     botaoIcone("casa", "Minhas mesas", sairDaMesa),
     h("h1", null, mesa.nome), mesa.ver && h("span", { classe: "olhando" }, `Vendo como ${mesa.ver}`),
     h("div", { classe: "topo-gente" }, [mesa.dono, ...mesa.jogadores].filter(Boolean).map((n) => h("span", { classe: "rosto mini" + (mesa.online.has(n) ? " aqui" : ""), title: `${n}${n === mesa.dono ? ", mestre" : ""}${mesa.online.has(n) ? "" : " (fora)"}`, estilo: { "--cor": corDe(n) } }, [...n][0]))),
+    !mesa.ver && h("button", { type: "button", classe: "botao com-icone", title: "Caderno de desenho", "aria-label": "Caderno de desenho", "aria-pressed": String(cadernoAberto()), onclick: () => abrirCaderno(!cadernoAberto()) }, icone("lapis", 18), h("span", null, "Desenhar")),
     h("label", { classe: "volume", title: "Volume da música e dos efeitos" }, icone("som", 18), h("input", { type: "range", min: 0, max: 1, step: 0.02, valor: som.volume, "aria-label": "Volume da música", oninput: (e) => regular(+e.target.value) })));
 
   function pintarPalco() {
@@ -176,6 +178,7 @@ export function telaJogador(raiz, sairDaMesa) {
       const vez = !!V.combate?.minha_vez;
       if (vez && !jaEraVez && !mesa.ver) { avisar("É a sua vez!", 5000); navigator.vibrate?.(200); if (!digitando()) { celular = "cena"; pintarBarra(); mapa.desenhar(); } }
       jaEraVez = vez;
+      vezNoCaderno(vez);
     }),
     ouvir("presenca", () => { pintarTopo(); pintarPalco(); }),
     ouvir("apontar", (e) => e.mapa === V.mapa?.id && mapa.ping(e.x, e.y, e.nome)),
@@ -186,6 +189,8 @@ export function telaJogador(raiz, sairDaMesa) {
     () => particulas.usar("nenhuma"),
   ];
   tudo(); limitar();
+  vezNoCaderno(!!V.combate?.minha_vez);
+  if (!mesa.ver) prepararCaderno(corpo, palco, pintarTopo);
   return () => fins.forEach((f) => f());
 }
 

@@ -446,6 +446,25 @@ fn ataque_respeita_quem_pode_e_quem_se_ve() {
 }
 
 #[test]
+fn ninguem_para_em_cima_de_outro() {
+    let mut n = lutando();
+    let ana = Papel::Jogador("ana");
+    n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "x": 0.25, "y": 0.05, "revelada": true }))).unwrap();
+    assert_eq!(n.mover(ana, 50, 0.25, 0.05).unwrap_err(), "casa_ocupada");
+    // Quem ela não vê não a barra: a recusa entregaria o escondido.
+    n.gravar("peca", 52, mapa_de(json!({ "revelada": false }))).unwrap();
+    n.mover(ana, 50, 0.25, 0.05).unwrap();
+    // O mestre põe onde quiser, e quem já estava junto pode sair.
+    n.gravar("peca", 52, mapa_de(json!({ "revelada": true }))).unwrap();
+    n.mover(ana, 50, 0.15, 0.05).unwrap();
+    n.mover(Papel::Mestre, 50, 0.25, 0.05).unwrap();
+    // Por cima de quem caiu dá para parar.
+    n.mover(ana, 50, 0.15, 0.05).unwrap();
+    n.lutar(AcaoCombate::Dano { id: 3, n: 99, critico: false }, &mut seis, 0).unwrap();
+    n.mover(ana, 50, 0.25, 0.05).unwrap();
+}
+
+#[test]
 fn cada_um_anda_so_o_deslocamento() {
     let mut n = lutando();
     let ana = Papel::Jogador("ana");

@@ -174,6 +174,9 @@ por minuto e seis por dia para cada endereço.
   `paraMesa` devolve o campo `desenho` com a grade e o contorno de cada sala para a névoa. Porta secreta aparece como parede na imagem.
 - Inimigos pelas salas (`js/guardas.js`): ao gerar um mapa, o mestre pode espalhar inimigos na medida do grupo. Eles ficam escondidos até alguém
   do grupo ter vista para a sala; aí o servidor mostra a turma inteira (`src/mesa/luz.rs`, `despertar`) e o mestre ganha o botão de começar a luta só com ela.
+- Peças (`js/pecas.js`): quem chega entra numa casa livre, e quem divide a casa aparece lado a lado, menor. O jogador não para em cima de quem está de pé (`casa_ocupada`, em `src/mesa/nucleo.rs`); o mestre põe onde quiser.
+- Caderno de desenho (`caderno.js`): janela que flutua na tela do jogador. O rascunho fica no aparelho. Ao mandar, vira arquivo
+  da mesa e uma mensagem `desenho`; só abre para quem recebeu a mensagem. Ficam guardados os 200 mais novos.
 - Luz e vista: a névoa só sai onde alguém enxerga, e paredes e portas fechadas tapam. Num mapa marcado como escuro conta também a luz (tochas, lanternas,
   fogueiras, magia) e a visão no escuro da ficha. As contas ficam em `src/mesa/luz.rs` e `parede.rs`.
 - Magias têm alvo, como os ataques: `js/mira.js` lê do livro em quem a magia cai, quantos pega, a salvaguarda e a marca que deixa; `src/mesa/encanto.rs`

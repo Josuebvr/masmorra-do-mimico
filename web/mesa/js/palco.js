@@ -3,6 +3,7 @@
 import { doc, enviar, gravar, gravarVarios, mesa, ouvir, todos } from "./conexao.js";
 import { avisar, novoId } from "./base.js";
 import { subir } from "./arquivos.js";
+import { vagas } from "./pecas.js";
 import { comporPublica, ondeMudou } from "./mapa.js";
 import { prepararBaus } from "./baus.js";
 import { pvDe } from "./mira.js";
@@ -119,13 +120,14 @@ export function pecasDoMapa(mapa) {
 }
 /** Põe alguém no mapa, sem repetir, perto do centro do que o mestre está vendo. */
 export function porPecas(mapa, novas, centro = [0.5, 0.5]) {
-  const ja = todos("peca").filter((p) => p.mapa === mapa), i = doc("imagem", mapa) || {}, casas = i.desenho?.grade?.casas || 30, prop = i.largura ? i.altura / i.largura : 1;
+  const ja = todos("peca").filter((p) => p.mapa === mapa), i = doc("imagem", mapa) || {}, grade = { casas: 30, x: 0, y: 0, ...i.desenho?.grade }, prop = i.largura ? i.altura / i.largura : 1;
   const faltam = novas.filter((n) => !ja.some((p) => (n.personagem != null && p.personagem === n.personagem) || (n.participante != null && p.participante === n.participante)));
   if (!faltam.length) return avisar("Todos já estão neste mapa.");
-  const colunas = Math.ceil(Math.sqrt(faltam.length));
+  // Quem já vem com lugar fica nele; os outros enchem as casas livres em volta.
+  const fixas = faltam.filter((n) => n.x != null), soltas = faltam.filter((n) => n.x == null), lugares = vagas(soltas.map((n) => n.casas || 1), centro, [...ja, ...fixas], grade, prop);
   gravarVarios(faltam.map((n, j) => ({ doc: "peca", id: novoId() + j, campos: {
     mapa, casas: 1, revelada: true, ...n,
-    x: n.x ?? Math.min(0.98, Math.max(0.02, centro[0] + ((j % colunas) - (colunas - 1) / 2) * 1.1 / casas)), y: n.y ?? Math.min(0.98, Math.max(0.02, centro[1] + Math.floor(j / colunas) * 1.1 / casas / prop)),
+    ...(n.x == null && { x: lugares[soltas.indexOf(n)][0], y: lugares[soltas.indexOf(n)][1] }),
   } })));
 }
 export const trazerTodos = (vista, largura) => enviar({ tipo: "trazer", x: vista.x, y: vista.y, largura });

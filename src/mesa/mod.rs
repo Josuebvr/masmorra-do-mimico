@@ -35,6 +35,8 @@ const PEDIDO_DO_MESTRE: usize = 900 * 1024;
 /// O banco aceita até 2 MB por linha: arquivos são guardados em pedaços.
 const PEDACO: usize = 1024 * 1024;
 const ARQUIVO_MAXIMO: i64 = 40 * 1024 * 1024;
+/// Os desenhos mais novos da conversa. Os de antes dão lugar a eles.
+const DESENHOS_GUARDADOS: i64 = 200;
 const FOTO_MAXIMA: i64 = 2 * 1024 * 1024;
 const MB: i64 = 1024 * 1024;
 /// Tempo entre o fim de um envio e o documento que passa a usar o arquivo.
@@ -68,6 +70,8 @@ impl Anexo {
 enum Pedido {
     Autenticar { token: String, ver: Option<String> },
     Conversar { texto: String, para: Option<String>, como: Option<String> },
+    /// Um desenho feito na mesa, que já subiu como arquivo de quem manda.
+    Desenho { arquivo: Id, para: Option<String> },
     Historico { antes: Option<i64> },
     Digitando,
     Rolar {
@@ -578,6 +582,11 @@ impl Mesa {
         self.anunciar(&evento, |a| para.is_none() || (a.ver.is_none() && (para.as_ref() == Some(&a.nome) || a.nome == autor)));
         Ok(())
     }
+    /// Recado só para alguém: tem de ser outra pessoa desta mesa.
+    fn pode_receber(&self, eu: &Anexo, para: Option<&String>) -> Result<bool> {
+        let Some(p) = para else { return Ok(true) };
+        Ok(*p != eu.nome && (*p == self.fato("mestre")? || self.jogadores()?.contains(p)))
+    }
     fn pode_falar(&self, nome: &str) -> bool {
         regras::pode_enviar(self.janelas.borrow_mut().entry(nome.into()).or_default(), agora() as u64)
     }
@@ -656,9 +665,7 @@ impl Mesa {
                 if !eu.mestre && !self.pode_falar(&eu.nome) {
                     return Ok(Err("devagar"));
                 }
-                if let Some(p) = &para
-                    && (*p == eu.nome || (*p != self.fato("mestre")? && !self.jogadores()?.contains(p)))
-                {
+                if !self.pode_receber(eu, para.as_ref())? {
                     return Ok(Err("inexistente"));
                 }
                 // O mestre fala como quem quiser. O jogador, só como um personagem dele.
@@ -666,6 +673,19 @@ impl Mesa {
                 let meu = |c: &String| self.nucleo.borrow().visao(&eu.nome)["meus"].as_array().is_some_and(|v| v.iter().any(|p| p["nome"] == *c));
                 let como = como.filter(|c| eu.mestre || meu(c));
                 self.publicar("fala", &eu.nome, como, para, &texto, None)?;
+                return Ok(Ok(()));
+            }
+            Pedido::Desenho { arquivo, para } => {
+                if !eu.mestre && !self.pode_falar(&eu.nome) {
+                    return Ok(Err("devagar"));
+                }
+                if !self.pode_receber(eu, para.as_ref())? {
+                    return Ok(Err("inexistente"));
+                }
+                if !self.arquivo(arquivo)?.is_some_and(|a| a.pronto != 0 && a.dono == eu.nome && a.mime.starts_with("image/")) {
+                    return Ok(Err("sem_permissao"));
+                }
+                self.publicar("desenho", &eu.nome, None, para, "", Some(json!({ "arquivo": arquivo })))?;
                 return Ok(Ok(()));
             }
             Pedido::Historico { antes } => {
@@ -883,7 +903,7 @@ impl Mesa {
         let Ok(novo) = req.json::<NovoArquivo>().await else { return falha(400, "Pedido inválido.") };
         let foto = novo.mime.starts_with("image/") && novo.tamanho <= FOTO_MAXIMA;
         if !quem.mestre && !foto {
-            return falha(403, "Só o mestre envia arquivos. A foto do personagem pode ter até 2 MB.");
+            return falha(403, "Só o mestre envia arquivos. Fotos e desenhos podem ter até 2 MB.");
         }
         if !mime_aceito(&novo.mime) || !(1..=ARQUIVO_MAXIMO).contains(&novo.tamanho) {
             return falha(400, "Envie imagens, PDFs ou áudios de até 40 MB.");
@@ -919,9 +939,20 @@ impl Mesa {
         }
         Response::from_json(&json!({ "pronto": vieram == Some(total) }))
     }
+    /// Veio num desenho da conversa, para todos ou só para esta pessoa.
+    fn recebeu(&self, nome: &str, id: Id) -> Result<bool> {
+        let v: Vec<LinhaId> = self
+            .sql
+            .exec(
+                "SELECT id FROM mensagens WHERE especie = 'desenho' AND json_extract(dados, '$.arquivo') = ? AND (para IS NULL OR para = ?) LIMIT 1",
+                vec![id.into(), nome.into()],
+            )?
+            .to_array()?;
+        Ok(!v.is_empty())
+    }
     fn entregar_arquivo(&self, quem: &interno::Acesso, id: Id) -> Result<Response> {
         let Some(a) = self.arquivo(id)?.filter(|a| a.pronto != 0) else { return falha(404, "Arquivo não encontrado.") };
-        if !quem.mestre && a.dono != quem.nome && !self.nucleo.borrow().arquivos_visiveis(&quem.nome).contains(&id) {
+        if !quem.mestre && a.dono != quem.nome && !self.nucleo.borrow().arquivos_visiveis(&quem.nome).contains(&id) && !self.recebeu(&quem.nome, id)? {
             return falha(403, "Este arquivo não foi mostrado a você.");
         }
         let mut dados = Vec::with_capacity(a.tamanho as usize);
@@ -941,7 +972,15 @@ impl Mesa {
     }
     /// Apaga arquivos que nenhum documento usa mais. Os recentes ficam, porque o envio vem antes do uso.
     fn varrer(&self) -> Result<()> {
-        let em_uso = self.nucleo.borrow().arquivos_em_uso();
+        let mut em_uso = self.nucleo.borrow().arquivos_em_uso();
+        let desenhos: Vec<LinhaId> = self
+            .sql
+            .exec(
+                "SELECT json_extract(dados, '$.arquivo') AS id FROM mensagens WHERE especie = 'desenho' ORDER BY mensagens.id DESC LIMIT ?",
+                vec![DESENHOS_GUARDADOS.into()],
+            )?
+            .to_array()?;
+        em_uso.extend(desenhos.into_iter().map(|d| d.id));
         let limite = agora() - FOLGA_DO_ENVIO_MS;
         let velhos: Vec<LinhaId> = self.sql.exec("SELECT id FROM arquivos WHERE criado < ?", vec![limite.into()])?.to_array()?;
         for a in velhos.into_iter().filter(|a| !em_uso.contains(&a.id)) {
