@@ -2,21 +2,19 @@
    Fica guardado neste aparelho. Só sai daqui quando a pessoa baixa a imagem ou manda na conversa. */
 
 import { enviar, mesa, ouvir } from "./conexao.js";
-import { avisar, botao, botaoIcone, escolha, h, icone, pintar } from "./base.js";
+import { avisar, botao, botaoIcone, escolha, h, pintar } from "./base.js";
 import { baixar, subir } from "./arquivos.js";
 import { outros } from "./conversa.js";
+import { criarJanela, guardar, ler } from "./janela.js";
 
-const L = 1200, A = 900, PAPEL = "#f7f1e3", MENOR = 270;
+const L = 1200, A = 900, PAPEL = "#f7f1e3";
 const CORES = [["#1b1426", "Preto"], ["#8a8296", "Cinza"], ["#d13438", "Vermelho"], ["#e8862e", "Laranja"], ["#e5bd2f", "Amarelo"], ["#3c9a4e", "Verde"], ["#2f74c9", "Azul"], ["#7d45c7", "Roxo"], ["#8a5a34", "Marrom"], ["#eab48f", "Pele"]];
 const PONTAS = [[5, "Fina"], [14, "Média"], [38, "Grossa"]];
 
 /** Cada risco é { c: cor, l: largura, p: [x, y, x, y…] }. { limpo: true } apaga tudo o que veio antes, e também pode ser desfeito. */
-let riscos = [], refazer = [], cor = CORES[0][0], ponta = 5, borracha = false, para = "", janela = null, mandando = false, minhaVez = false;
-let lugar = null; // { x, y, l, aberto, menor }
+let riscos = [], refazer = [], cor = CORES[0][0], ponta = 5, borracha = false, para = "", mandando = false;
 
 const chaveDe = () => `mdm-caderno-${mesa.id}-${mesa.eu}`;
-const ler = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
-const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 const desdeOLimpo = () => riscos.slice(riscos.findLastIndex((r) => r.limpo) + 1);
 let semLugar = false;
 function guardarDesenho() {
@@ -35,24 +33,10 @@ function riscar(c, { c: cor, l, p }, de = 0) {
   c.stroke();
 }
 
-/** Arrastar com o dedo ou o mouse, ou andar com as setas. `mover(dx, dy)` recebe o quanto andou. */
-function arrastar(el, mover, fim) {
-  let de = null;
-  el.onpointerdown = (e) => { if (e.button || e.target.closest("button, select, input") !== (el.matches("button") ? el : null)) return; de = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); };
-  el.onpointermove = (e) => { if (!de) return; mover(e.clientX - de[0], e.clientY - de[1]); de = [e.clientX, e.clientY]; };
-  el.onpointerup = el.onpointercancel = () => { if (de) { de = null; fim(); } };
-  el.onkeydown = (e) => {
-    const s = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[e.key];
-    if (s && e.target === el) { e.preventDefault(); mover(...s); fim(); }
-  };
-}
-
-function criarJanela() {
+function montar(j, el) {
   const folha = h("canvas", { width: L, height: A, classe: "caderno-folha", role: "img", "aria-label": "Folha de desenho" }), c = folha.getContext("2d");
-  const titulo = h("b", null, "Caderno"), barra = h("div", { classe: "caderno-barra" }), pe = h("div", { classe: "caderno-pe" });
-  const menor = h("span"), topo = h("header", { tabindex: 0, title: "Arraste para mover", "aria-label": "Caderno. As setas movem a janela" }, icone("lapis", 18), titulo, menor, botaoIcone("fechar", "Fechar o caderno", () => abrirCaderno(false)));
-  const canto = h("button", { type: "button", classe: "caderno-canto", "aria-label": "Mudar o tamanho. Arraste ou use as setas", title: "Arraste para mudar o tamanho" });
-  const el = h("section", { classe: "caderno", "aria-label": "Caderno de desenho" }, topo, barra, folha, pe, canto);
+  const barra = h("div", { classe: "caderno-barra" }), pe = h("div", { classe: "janela-pe" });
+  const v = ler(chaveDe()); riscos = Array.isArray(v) ? v : [];
 
   const tudo = () => { c.fillStyle = PAPEL; c.fillRect(0, 0, L, A); desdeOLimpo().forEach((r) => riscar(c, r)); };
   const mudou = () => { guardarDesenho(); pintarBarra(); };
@@ -60,10 +44,6 @@ function criarJanela() {
   const refaz = () => { if (refazer.length) { riscos.push(refazer.pop()); tudo(); mudou(); } };
   const pintarBarra = () => {
     const vazia = !desdeOLimpo().length;
-    pintar(menor, botao(lugar.menor ? "Abrir" : "Encolher", () => { lugar.menor = !lugar.menor; encaixar(); pintarBarra(); }, { classe: "pequeno" }));
-    pintar(titulo, minhaVez ? "É a sua vez!" : "Caderno");
-    el.classList.toggle("na-vez", minhaVez);
-    el.classList.toggle("menor", !!lugar.menor);
     pintar(barra,
       h("div", { classe: "caderno-cores", role: "group", "aria-label": "Cor" },
         CORES.map(([k, nome]) => h("button", { type: "button", chave: k, title: nome, "aria-label": nome, "aria-pressed": String(!borracha && cor === k), estilo: { "--cor": k }, onclick: () => { [cor, borracha] = [k, false]; pintarBarra(); } })),
@@ -121,52 +101,10 @@ function criarJanela() {
     if (e.key.toLowerCase() === "y" || e.shiftKey) refaz(); else desfaz();
   });
 
-  /* ---------- a janela ---------- */
-  function encaixar() {
-    const [W, H] = [innerWidth, innerHeight];
-    el.style.width = `${(lugar.l = Math.round(Math.max(MENOR, Math.min(lugar.l, W - 8, ((H - 180) * L) / A))))}px`;
-    const alto = el.offsetHeight || 0;
-    lugar.x = Math.round(Math.max(4, Math.min(lugar.x, W - el.offsetWidth - 4)));
-    lugar.y = Math.round(Math.max(4, Math.min(lugar.y, H - alto - 4)));
-    [el.style.left, el.style.top] = [`${lugar.x}px`, `${lugar.y}px`];
-  }
-  const lembrar = () => guardar("mdm-caderno-janela", lugar);
-  let solto = null; // onde o dedo já chegou, mesmo fora da tela
-  const andar = (campos) => (dx, dy) => { solto ??= { ...lugar }; campos(solto, dx, dy); Object.assign(lugar, solto); encaixar(); };
-  const parou = () => { solto = null; lembrar(); };
-  arrastar(topo, andar((s, dx, dy) => { s.x += dx; s.y += dy; }), parou);
-  // Vale o lado que andou mais: a folha cresce sempre na mesma proporção.
-  arrastar(canto, andar((s, dx, dy) => { s.l += Math.abs(dx) >= Math.abs(dy) ? dx : (dy * L) / A; }), parou);
-  addEventListener("resize", () => el.isConnected && encaixar());
-  ouvir("presenca", () => el.isConnected && pintarBarra());
-  return {
-    el,
-    // A tela pode ser montada de novo no meio de um risco, e aí ninguém avisa que o dedo soltou.
-    abrir() { if (atual) soltar(); tudo(); pintarBarra(); encaixar(); }, pintarBarra, lembrar };
+  ouvir("presenca", () => j.aberta && j.pintar());
+  // A tela pode ser montada de novo no meio de um risco, e aí ninguém avisa que o dedo soltou.
+  return { partes: [barra, folha, pe], pintar: pintarBarra, abrir() { if (atual) soltar(); tudo(); } };
 }
 const nomeDoArquivo = () => `desenho-${new Date().toLocaleDateString("sv")}`;
 
-export const cadernoAberto = () => !!lugar?.aberto;
-let casa = null, aoMudar = () => {};
-/** A tela do jogador é montada de novo quando a conexão volta: o caderno aberto continua aberto. */
-export function prepararCaderno(tela, perto, mudou) {
-  casa = [tela, perto]; aoMudar = mudou;
-  if (!lugar) { lugar = { ...ler("mdm-caderno-janela"), aberto: false, menor: false }; const v = ler(chaveDe()); riscos = Array.isArray(v) ? v : []; }
-  if (lugar.aberto) abrirCaderno(true);
-}
-export function abrirCaderno(sim) {
-  lugar.aberto = sim;
-  if (sim) {
-    const q = casa[1].getBoundingClientRect(), livre = q.width ? q : { right: innerWidth, top: 60, width: innerWidth };
-    // Abre do tamanho que cabe em cima da cena, sem tapar os botões da vez.
-    lugar.l ||= Math.max(300, Math.min(440, livre.width - 24, (((livre.height || 560) - 150) * L) / A));
-    lugar.x ??= livre.right - lugar.l - 12;
-    lugar.y ??= livre.top + 12;
-    janela ??= criarJanela();
-    casa[0].append(janela.el);
-    janela.abrir();
-  } else { janela?.lembrar(); janela?.el.remove(); }
-  aoMudar();
-}
-/** Quem está distraído desenhando vê no próprio caderno que chegou a vez. */
-export function vezNoCaderno(sim) { if (sim !== minhaVez) { minhaVez = sim; if (lugar?.aberto) janela?.pintarBarra(); } }
+export const caderno = criarJanela({ chave: "caderno", nome: "Caderno", ic: "lapis", classe: "caderno", prop: A / L, sobra: 150, montar });
