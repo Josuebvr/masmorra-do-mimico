@@ -786,7 +786,7 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .janela { position: fixed; z-index: 20; display: flex; flex-direction: column; border: 1px solid var(--ametista); border-radius: 12px; background: var(--fundo-2); box-shadow: 0 12px 40px #000a; overflow: hidden; }
 .janela header { display: flex; align-items: center; gap: .5rem; padding: .25rem .3rem .25rem .7rem; background: var(--fundo-3); cursor: grab; touch-action: none; user-select: none; }
 .janela header:active { cursor: grabbing; }
-.janela header b { margin-right: auto; font: 700 .95rem var(--titulo); color: var(--ouro-claro); }
+.janela header b { min-width: 0; margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 700 .95rem var(--titulo); color: var(--ouro-claro); }
 .janela.na-vez { border-color: var(--ouro); }
 .janela.na-vez header { background: #5b4317; }
 .caderno-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .6rem; padding: .35rem .6rem; }
@@ -806,12 +806,18 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .janela-pe .cresce { flex: 1; }
 .janela-pe select { width: auto; min-width: 0; max-width: 11rem; min-height: 34px; padding-block: .2rem; }
 .janela-canto { position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; background: linear-gradient(135deg, transparent 50%, var(--texto-3) 50% 58%, transparent 58% 68%, var(--texto-3) 68% 76%, transparent 76%); cursor: nwse-resize; touch-action: none; }
+.janela.baixa:not(.menor) { display: grid; grid-template: auto auto 1fr / 1fr 184px; }
+.janela.baixa > header { grid-column: 1 / -1; }
+.janela.baixa > :nth-child(2) { grid-area: 2 / 2; flex-wrap: wrap; align-content: start; }
+.janela.baixa > :nth-child(3) { grid-area: 2 / 1 / 4 / 2; }
+.janela.baixa > .janela-pe { grid-area: 3 / 2; flex-wrap: wrap; align-content: end; padding-bottom: 1.7rem; }
+.janela.baixa .janela-pe select { order: -1; flex: 1 1 100%; max-width: none; }
 .janela.menor > :not(header) { display: none; }
 .msg-desenho { display: block; max-width: 100%; margin-top: .2rem; padding: 0; border: 1px solid var(--linha); border-radius: 8px; background: #f7f1e3; overflow: hidden; cursor: zoom-in; }
 .msg-desenho img { display: block; width: 260px; max-width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
 .desenho-grande { display: block; width: auto; max-width: 100%; max-height: 68dvh; margin: 0 auto .8rem; border-radius: 8px; }
 @media (max-width: 960px) { .jogador .topo .com-icone span { display: none; } }
-.dados-placar { display: flex; align-items: center; gap: .9rem; padding: .35rem .7rem; font-size: .88rem; color: var(--texto-2); }
+.dados-placar { display: flex; align-items: center; gap: .3rem .9rem; white-space: nowrap; padding: .35rem .7rem; font-size: .88rem; color: var(--texto-2); }
 .dados-placar b { color: var(--ouro-claro); font-size: 1.05rem; }
 .dados-chances { display: flex; gap: .2rem; margin-left: auto; color: var(--ouro); }
 .dados-chances .perdida { color: var(--linha); }

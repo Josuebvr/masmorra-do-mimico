@@ -23,7 +23,7 @@ import { vitrine } from "./loja.js";
 import { ePorta, tentarAbrir } from "./fechadura.js";
 import { caderno } from "./caderno.js";
 import { dados } from "./dados.js";
-import { prepararJanelas, vezNasJanelas } from "./janela.js";
+import { encolherJanelas, prepararJanelas, vezNasJanelas } from "./janela.js";
 import { criarMimico } from "/assets/mimico.js";
 
 let aba = "ficha", celular = "cena", escolhido = null, mimico = null;
@@ -145,7 +145,7 @@ export function telaJogador(raiz, sairDaMesa) {
     corpo.dataset.celular = celular;
     if (celular === "conversa") naoLidas.n = 0;
     pintar(barra, [["cena", "mapa", "Cena"], ["lado", "ficha", "Ficha"], ["conversa", "conversa", "Conversa"]].map(([k, i, t]) =>
-      h("button", { type: "button", "aria-pressed": String(celular === k), onclick: () => { celular = k; pintarBarra(); if (k === "cena") mapa.desenhar(); if (k === "lado") pintarLado(); } }, icone(i), t, k === "conversa" && naoLidas.n > 0 && h("b", { classe: "contagem" }, naoLidas.n))));
+      h("button", { type: "button", "aria-pressed": String(celular === k), onclick: () => { if (k !== celular) encolherJanelas(); celular = k; pintarBarra(); if (k === "cena") mapa.desenhar(); if (k === "lado") pintarLado(); } }, icone(i), t, k === "conversa" && naoLidas.n > 0 && h("b", { classe: "contagem" }, naoLidas.n))));
   };
   corpo.addEventListener("naolida", pintarBarra);
 

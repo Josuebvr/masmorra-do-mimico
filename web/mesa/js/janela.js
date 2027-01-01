@@ -6,7 +6,7 @@ import { botao, botaoIcone, h, icone, pintar } from "./base.js";
 export const ler = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 export const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 
-const todas = [], MENOR = 270;
+const todas = [], MENOR = 270, LADO = 184;
 let casa = null, aoMudar = () => {}, minhaVez = false;
 
 /** Arrastar com o dedo ou o mouse, ou andar com as setas. `mover(dx, dy)` recebe o quanto andou. */
@@ -44,9 +44,10 @@ export function criarJanela({ chave, nome, ic, classe, prop, sobra, esquerda, mo
       } else { lembrar(); el?.remove(); dentro?.mudou?.(); }
       aoMudar();
     },
+    encolher() { lugar.menor = !lugar.menor; j.pintar(); encaixar(); dentro.mudou?.(); },
     pintar() {
       if (!el) return;
-      pintar(menor, botao(lugar.menor ? "Abrir" : "Encolher", () => { lugar.menor = !lugar.menor; j.pintar(); encaixar(); dentro.mudou?.(); }, { classe: "pequeno" }));
+      pintar(menor, botao(lugar.menor ? "Abrir" : "Encolher", j.encolher, { classe: "pequeno" }));
       pintar(titulo, minhaVez ? "É a sua vez!" : nome);
       el.classList.toggle("na-vez", minhaVez);
       el.classList.toggle("menor", !!lugar.menor);
@@ -57,10 +58,15 @@ export function criarJanela({ chave, nome, ic, classe, prop, sobra, esquerda, mo
   const frente = () => todas.forEach((o) => o.ordem(o.j === j));
   function encaixar() {
     const [W, H] = [innerWidth, innerHeight];
-    el.style.width = `${(lugar.l = Math.round(Math.max(MENOR, Math.min(lugar.l, W - 8, (H - sobra - 30) / prop))))}px`;
-    lugar.x = Math.round(Math.max(4, Math.min(lugar.x, W - el.offsetWidth - 4)));
-    lugar.y = Math.round(Math.max(4, Math.min(lugar.y, H - el.offsetHeight - 4)));
-    [el.style.left, el.style.top] = [`${lugar.x}px`, `${lugar.y}px`];
+    // O lugar escolhido não muda aqui: se o teclado do celular abrir e fechar, a janela volta ao tamanho de antes.
+    // Celular deitado: os botões vão para o lado da folha, e ela usa a altura toda.
+    const baixa = H < 480 && W > H; el.classList.toggle("baixa", baixa);
+    const cabe = baixa ? Math.min(W - 8 - LADO, (H - 64) / prop) : Math.min(W - 8, (H - sobra - 30) / prop);
+    const l = Math.round(Math.max(Math.min(MENOR, Math.max(cabe, 210)), Math.min(lugar.l, cabe)));
+    el.style.width = `${baixa && !lugar.menor ? l + LADO : l}px`;
+    const x = Math.round(Math.max(4, Math.min(lugar.x, W - el.offsetWidth - 4))), y = Math.round(Math.max(4, Math.min(lugar.y, H - el.offsetHeight - 4)));
+    [el.style.left, el.style.top] = [`${x}px`, `${y}px`];
+    return { l, x, y };
   }
   function fazer() {
     titulo = h("b", null, nome); menor = h("span");
@@ -70,8 +76,8 @@ export function criarJanela({ chave, nome, ic, classe, prop, sobra, esquerda, mo
     dentro = montar(j, el);
     el.append(...dentro.partes, canto);
     let solto = null; // onde o dedo já chegou, mesmo fora da tela
-    const andar = (campos) => (dx, dy) => { solto ??= { ...lugar }; campos(solto, dx, dy); Object.assign(lugar, solto); encaixar(); };
-    const parou = () => { solto = null; lembrar(); };
+    const andar = (campos) => (dx, dy) => { solto ??= { ...lugar, ...encaixar() }; campos(solto, dx, dy); Object.assign(lugar, solto); encaixar(); };
+    const parou = () => { solto = null; Object.assign(lugar, encaixar()); lembrar(); };
     arrastar(topo, andar((s, dx, dy) => { s.x += dx; s.y += dy; }), parou);
     // Vale o lado que andou mais: a folha cresce sempre na mesma proporção.
     arrastar(canto, andar((s, dx, dy) => { s.l += Math.abs(dx) >= Math.abs(dy) ? dx : dy / prop; }), parou);
@@ -87,5 +93,7 @@ export function prepararJanelas(tela, perto, mudou) {
   casa = [tela, perto]; aoMudar = mudou;
   for (const { j } of todas) if (j.aberta) j.abrir(true);
 }
+/** No celular, quem troca de página quer ver a página: as janelas ficam só com a barra. */
+export function encolherJanelas() { for (const { j } of todas) if (j.viva) j.encolher(); }
 /** Quem está distraído vê na própria janela que chegou a vez. */
 export function vezNasJanelas(sim) { if (sim !== minhaVez) { minhaVez = sim; for (const { j } of todas) if (j.aberta) j.pintar(); } }
