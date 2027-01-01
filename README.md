@@ -148,6 +148,7 @@ por minuto e seis por dia para cada endereço.
   O mapa com névoa que o jogador baixa já vem pintado: o original nunca é enviado.
 - A névoa some em volta das peças do grupo conforme elas andam no mapa que está na tela (`mover`, em `src/mesa/nucleo.rs`, põe a trilha em `desenho.passos`).
   Quem refaz a cópia coberta é o navegador do mestre; por isso, sem ele na mesa, ninguém entra na névoa. Paredes não seguram a visão.
+  A cada passo vai só o pedaço que mudou (`remendo`), direto para quem está na mesa. A cópia inteira sobe depois, quando o grupo para.
   O alcance e o botão de desligar ficam na aba Mapa, em Peças e névoa.
 - **A campanha não entra neste repositório.** Tudo em `web/` é público. O mestre traz o conteúdo pela aba
   Ajustes, "Trazer da Mesa do Mestre", escolhendo a pasta do aplicativo. É uma via só: nada volta para lá.
@@ -180,7 +181,7 @@ por minuto e seis por dia para cada endereço.
   moedas. Tesouros: `js/tesouro.js` e `js/tesouros.js`. As medidas e os preços dos sorteios são nossos.
 - Baús, caixotes, barris, sarcófagos, estantes, suportes de armas e carroças são documentos `bau`, um por objeto do mapa
   (`js/baus.js` os cria, `js/achados.js` sorteia o que há dentro pelo nível do grupo). O jogador só recebe a posição; o que há
-  dentro fica com o mestre até alguém abrir de perto (`src/mesa/achados.rs`). Mapas antigos do gerador ganham os seus pelo código.
+  dentro fica com o mestre até alguém abrir de perto (`src/mesa/achados.rs`), sem porta fechada nem parede no caminho. Atrás delas, o baú nem aparece. Mapas antigos do gerador ganham os seus pelo código.
 - Portas e grades também são documentos `bau`. Fechada, a porta segura a peça do jogador. O que está trancado pede um teste (`src/mesa/fechadura.rs`, `js/fechadura.js`): ferramentas de
   ladrão contra a CD, ou força contra a CD + 5. O jogador só descobre que está trancado ao tentar, e nunca recebe a CD.
 - Paredes ficam em `desenho.paredes`, nas linhas da grade. `src/mesa/parede.rs` acha o caminho a pé do jogador, dando a volta

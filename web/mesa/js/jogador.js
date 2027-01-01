@@ -167,6 +167,7 @@ export function telaJogador(raiz, sairDaMesa) {
     }),
     ouvir("presenca", () => { pintarTopo(); pintarPalco(); }),
     ouvir("apontar", (e) => e.mapa === V.mapa?.id && mapa.ping(e.x, e.y, e.nome)),
+    ouvir("remendo", (e) => mapa.remendar(e).catch(() => {})),
     ouvir("trazer", (e) => { mapa.focar(e.x, e.y, e.largura); celular = "cena"; pintarBarra(); }),
     ouvir("peca_volta", pintarPalco),
     montarConversa(conversa),

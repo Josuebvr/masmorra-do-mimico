@@ -90,13 +90,19 @@ impl Nucleo {
         if desenho.grade.metros(ponto(peca), ponto(b), prop) > casas * CASA_M {
             return Err("longe");
         }
-        Ok(())
+        self.ao_alcance(mapa, &desenho, prop, ponto(peca), b, casas as i32 + 1)
     }
 
     /// Sem conteúdo. Que está trancado só aparece depois que alguém tentou abrir.
-    pub(super) fn visao_baus(&self, mapa: Id, aberto: impl Fn(&Value) -> bool) -> Value {
-        self.todos("bau")
-            .filter(|(_, b)| id_em(b, "mapa") == Some(mapa) && !ligado(b, "oculto") && aberto(b))
+    /// O que está fechado atrás de uma parede ou de uma porta também não aparece: seria contar o que há do outro lado.
+    pub(super) fn visao_baus(&self, mapa: Id, desenho: &Desenho, prop: f64) -> Value {
+        let ponto = |v: &Value| [numero(v, "x"), numero(v, "y")];
+        let a_vista: Vec<_> = self.todos("bau").filter(|(_, b)| id_em(b, "mapa") == Some(mapa) && !ligado(b, "oculto") && desenho.aberto(ponto(b), prop)).collect();
+        let fechado = |b: &Value| !fechadura::e_porta(b) && !ligado(b, "aberto");
+        let chao = if a_vista.iter().any(|(_, b)| fechado(b)) { self.onde_o_grupo_chega(mapa, desenho, prop) } else { None };
+        a_vista
+            .into_iter()
+            .filter(|(_, b)| !fechado(b) || chao.as_ref().is_none_or(|(muro, chao)| muro.ocupa(ponto(b), numero(b, "larg"), numero(b, "alt"), false).iter().any(|c| chao.contains(c))))
             .map(|(i, b)| json!({ "id": i, "tipo": b["tipo"], "x": b["x"], "y": b["y"], "larg": b["larg"], "alt": b["alt"], "solto": b["solto"], "aberto": ligado(b, "aberto"),
                 "trancado": ligado(b, "trancado") && ligado(b, "sabido"), "falhas": inteiro(b, "falhas"), "arrombado": ligado(b, "arrombado") }))
             .collect()

@@ -1039,6 +1039,11 @@ impl Nucleo {
         Some((id, self.doc("imagem", id)?))
     }
 
+    /// Os jogadores estão vendo este mapa agora?
+    pub fn na_tela(&self, mapa: Id) -> bool {
+        self.mapa_ativo().is_some_and(|m| m.0 == mapa) && !self.doc("palco", 0).is_some_and(|p| ligado(p, "escondido"))
+    }
+
     /// Quantos metros quem está na vez pode andar neste turno, contando as corridas.
     fn limite(&self, k: &Combate) -> f64 {
         let Some(p) = k.participantes.iter().find(|p| p.id == k.vez) else { return 0.0 };
@@ -1275,8 +1280,8 @@ impl Nucleo {
             .map(|x| json!({ "x": x["x"], "y": x["y"], "nome": x["nome"] }))
             .collect();
         json!({
-            "id": id, "nome": m["nome"], "arquivo": arquivo, "largura": m["largura"], "altura": m["altura"],
-            "grade": m["desenho"]["grade"], "pecas": pecas, "areas": areas, "marcadores": marcadores, "baus": self.visao_baus(id, aberto),
+            "id": id, "nome": m["nome"], "arquivo": arquivo, "ate": m["publicaAte"], "largura": m["largura"], "altura": m["altura"],
+            "grade": m["desenho"]["grade"], "pecas": pecas, "areas": areas, "marcadores": marcadores, "baus": self.visao_baus(id, &desenho, prop),
             "paredes": self.paredes_a_vista(id, &desenho, prop),
         })
     }

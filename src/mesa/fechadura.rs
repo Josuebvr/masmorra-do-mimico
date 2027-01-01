@@ -1,6 +1,9 @@
 //! Portas, grades e tudo o que está trancado, como no SRD 5.2: ferramentas de ladrão com Destreza
 //! (Prestidigitação), ou o braço, com Força (Atletismo), que é mais difícil. A CD só o mestre vê.
 
+use std::collections::HashSet;
+
+use crate::mesa::parede::Casa;
 use super::*;
 
 const CD_COMUM: i32 = 15;
@@ -136,9 +139,42 @@ impl Nucleo {
         Ok(Feito::default())
     }
 
-    /// As portas fechadas do mapa. As secretas, só com `secretas`.
-    fn fechar_portas(&self, muro: &mut Muro, mapa: Id, secretas: bool) {
-        for (_, b) in self.todos("bau").filter(|(_, b)| e_porta(b) && id_em(b, "mapa") == Some(mapa) && !ligado(b, "aberto") && ligado(b, "oculto") == secretas) {
+    /// Entre a peça e o baú, ou a porta em que se vai mexer, não pode haver parede nem outra porta fechada.
+    pub(super) fn ao_alcance(&self, mapa: Id, desenho: &Desenho, prop: f64, de: [f64; 2], b: &Value, ate: i32) -> Result<(), &'static str> {
+        let (alvo, larg, alt) = ([numero(b, "x"), numero(b, "y")], numero(b, "larg"), numero(b, "alt"));
+        let Some(mut muro) = Muro::de(&desenho.paredes, prop) else {
+            // Sem paredes desenhadas, a porta vale por um pedaço da parede em volta dela.
+            let tapa = !e_porta(b) && self.porta_no_caminho(mapa, desenho, prop, de, alvo, 2.0);
+            return if tapa { Err("porta_fechada") } else { Ok(()) };
+        };
+        let casas = muro.ocupa(alvo, larg, alt, e_porta(b));
+        self.fechar_portas(&mut muro, mapa, |b| ligado(b, "oculto"));
+        let mut com_portas = muro.clone();
+        self.fechar_portas(&mut com_portas, mapa, |b| !ligado(b, "oculto"));
+        match () {
+            _ if com_portas.encosta(de, &casas, ate) => Ok(()),
+            _ if muro.encosta(de, &casas, ate) => Err("porta_fechada"),
+            _ => Err("parede"),
+        }
+    }
+    /// As casas a que alguém do grupo chega sem abrir nada. Por uma grade se enxerga, então ela não conta.
+    /// Nada, se o mapa não tem paredes ou se ninguém do grupo está nele.
+    pub(super) fn onde_o_grupo_chega(&self, mapa: Id, desenho: &Desenho, prop: f64) -> Option<(Muro, HashSet<Casa>)> {
+        let mut muro = Muro::de(&desenho.paredes, prop)?;
+        self.fechar_portas(&mut muro, mapa, |b| ligado(b, "oculto") || texto(b, "tipo") == "porta");
+        let mut chao: Option<HashSet<Casa>> = None;
+        for (_, p) in self.todos("peca").filter(|(_, p)| id_em(p, "mapa") == Some(mapa) && id_em(p, "personagem").is_some()) {
+            let (de, chao) = ([numero(p, "x"), numero(p, "y")], chao.get_or_insert_default());
+            if !chao.contains(&muro.casa(de)) {
+                chao.extend(muro.alcance(de));
+            }
+        }
+        Some((muro, chao?))
+    }
+
+    /// As portas fechadas do mapa, das que `servem`.
+    fn fechar_portas(&self, muro: &mut Muro, mapa: Id, servem: impl Fn(&Value) -> bool) {
+        for (_, b) in self.todos("bau").filter(|(_, b)| e_porta(b) && id_em(b, "mapa") == Some(mapa) && !ligado(b, "aberto") && servem(b)) {
             muro.fechar([numero(b, "x"), numero(b, "y")], numero(b, "larg"), numero(b, "alt"));
         }
     }
@@ -146,7 +182,7 @@ impl Nucleo {
     /// Pelo que já conhece, pode dar quantas voltas quiser; névoa adentro, só quase em linha reta.
     pub(super) fn a_pe(&self, mapa: Id, desenho: &Desenho, prop: f64, de: [f64; 2], ate: [f64; 2]) -> Result<Option<Rota>, &'static str> {
         let Some(mut muro) = Muro::de(&desenho.paredes, prop) else {
-            return if self.porta_no_caminho(mapa, desenho, prop, de, ate) { Err("porta_fechada") } else { Ok(None) };
+            return if self.porta_no_caminho(mapa, desenho, prop, de, ate, 0.5) { Err("porta_fechada") } else { Ok(None) };
         };
         let aberto = desenho.olhar(prop);
         let rota = |m: &Muro| {
@@ -154,9 +190,9 @@ impl Nucleo {
             conhecida.or_else(|| m.rota(de, ate, |_| true).filter(|r| r.passos <= r.direto + FOLGA_NO_ESCURO))
         };
         // A porta secreta segura como parede, e o aviso é o mesmo: dizer mais entregaria o segredo.
-        self.fechar_portas(&mut muro, mapa, true);
+        self.fechar_portas(&mut muro, mapa, |b| ligado(b, "oculto"));
         let mut com_portas = muro.clone();
-        self.fechar_portas(&mut com_portas, mapa, false);
+        self.fechar_portas(&mut com_portas, mapa, |b| !ligado(b, "oculto"));
         match rota(&com_portas) {
             Some(r) => Ok(Some(r)),
             None if rota(&muro).is_some() => Err("porta_fechada"),
@@ -165,12 +201,13 @@ impl Nucleo {
     }
     pub(super) fn paredes_a_vista(&self, mapa: Id, desenho: &Desenho, prop: f64) -> Value {
         let Some(mut muro) = Muro::de(&desenho.paredes, prop).filter(|_| self.config("movimento") != "livre") else { return Value::Null };
-        self.fechar_portas(&mut muro, mapa, true);
+        self.fechar_portas(&mut muro, mapa, |b| ligado(b, "oculto"));
         muro.a_vista(desenho.olhar(prop))
     }
 
     /// Alguma porta fechada, que o jogador conhece, no caminho reto entre os dois pontos?
-    fn porta_no_caminho(&self, mapa: Id, desenho: &Desenho, prop: f64, de: [f64; 2], ate: [f64; 2]) -> bool {
+    /// `metade`: até quantas casas para cada lado do meio dela ainda conta.
+    fn porta_no_caminho(&self, mapa: Id, desenho: &Desenho, prop: f64, de: [f64; 2], ate: [f64; 2], metade: f64) -> bool {
         let c = desenho.grade.casas();
         let casa = |p: [f64; 2]| [p[0] * c, p[1] * prop * c];
         let (a, z) = (casa(de), casa(ate));
@@ -186,7 +223,7 @@ impl Nucleo {
                 return false;
             }
             let onde = a[j] + (z[j] - a[j]) * antes / (antes - depois);
-            (onde - meio[j]).abs() <= 0.5
+            (onde - meio[j]).abs() <= metade
         })
     }
 }

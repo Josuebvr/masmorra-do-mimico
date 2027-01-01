@@ -80,17 +80,37 @@ function pintarNevoa(c, desenho, L, A) {
   }
   c.globalCompositeOperation = "source-over";
 }
-/** A cópia que os jogadores recebem: o que está coberto não existe nela. */
-export async function comporPublica(arquivo, desenho) {
+/** A cópia que os jogadores recebem: o que está coberto não existe nela. Com `parte` ([x0, y0, x1, y1], em frações),
+    só aquele pedaço. Devolve também o lugar exato dele, já em pixels inteiros. */
+export async function comporPublica(arquivo, desenho, parte = [0, 0, 1, 1]) {
   const img = await carregar(arquivo);
   const e = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
   const [L, A] = [Math.round(img.naturalWidth * e), Math.round(img.naturalHeight * e)];
-  const nevoa = new OffscreenCanvas(L, A), tela = new OffscreenCanvas(L, A);
-  pintarNevoa(nevoa.getContext("2d"), desenho, L, A);
-  const c = tela.getContext("2d");
-  c.drawImage(img, 0, 0, L, A);
+  const [x0, y0] = [Math.max(0, Math.floor(parte[0] * L)), Math.max(0, Math.floor(parte[1] * A))];
+  const [l, a] = [Math.min(L, Math.ceil(parte[2] * L)) - x0, Math.min(A, Math.ceil(parte[3] * A)) - y0];
+  const nevoa = new OffscreenCanvas(l, a), tela = new OffscreenCanvas(l, a), n = nevoa.getContext("2d"), c = tela.getContext("2d");
+  n.translate(-x0, -y0);
+  pintarNevoa(n, desenho, L, A);
+  c.drawImage(img, x0 / e, y0 / e, l / e, a / e, 0, 0, l, a);
   c.drawImage(nevoa, 0, 0);
-  return tela.convertToBlob({ type: "image/webp", quality: 0.84 });
+  return { blob: await tela.convertToBlob({ type: "image/webp", quality: 0.84 }), x: x0 / L, y: y0 / A, larg: l / L, alt: a / A };
+}
+/** O pedaço do mapa em que a névoa mudou entre dois desenhos: [x0, y0, x1, y1], nada, ou "tudo". */
+export function ondeMudou(antes, agora, prop) {
+  if (JSON.stringify(antes.salas || []) !== JSON.stringify(agora.salas || [])) return "tudo";
+  const chave = (p) => JSON.stringify(p), velhos = antes.passos || [], novos = agora.passos || [];
+  const tinha = new Set(velhos.map(chave)), tem = new Set(novos.map(chave)), esticados = new Set(), salas = new Map((agora.salas || []).map((s) => [s.id, s.pontos])), r = [1, 1, 0, 0];
+  const junta = (pontos, raio) => { for (const [x, y] of lerPontos(pontos)) { r[0] = Math.min(r[0], x - raio); r[1] = Math.min(r[1], y - raio / prop); r[2] = Math.max(r[2], x + raio); r[3] = Math.max(r[3], y + raio / prop); } };
+  const inteiro = (p) => (p.sala != null ? junta(salas.get(p.sala) || "", 0) : junta(p.pontos, p.raio));
+  for (const p of novos) {
+    if (tinha.has(chave(p))) continue;
+    // A trilha de quem anda só cresce: basta o pedaço novo dela.
+    const v = p.peca != null && velhos.find((x) => x.peca === p.peca && x.raio === p.raio && x.abre === p.abre && p.pontos.startsWith(x.pontos + " "));
+    if (v) { esticados.add(v); junta(p.pontos.slice(v.pontos.lastIndexOf(" ") + 1), p.raio); } else inteiro(p);
+  }
+  for (const p of velhos) if (!tem.has(chave(p)) && !esticados.has(p)) inteiro(p);
+  const F = 0.002, [x0, y0, x1, y1] = [Math.max(0, r[0] - F), Math.max(0, r[1] - F), Math.min(1, r[2] + F), Math.min(1, r[3] + F)];
+  return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null;
 }
 
 /* Os desenhos do gerador, para o baú posto à mão. Só vêm quando um deles aparece. */
@@ -118,12 +138,16 @@ function imagemPronta(id, avisar) {
   return prontas.get(id);
 }
 
+/** Em quanto tempo a névoa se desfaz na tela. */
+const SOME_MS = 220;
+const semMovimento = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 export class Mapa {
   /** `acoes`: mover(peca,x,y), apontar(x,y), clicarPeca(peca), tocarSala(id), novaSala(pontos),
       pincel(abre,raio,pontos), novaArea(a), medirGrade(casas,x,y), novoMarcador(x,y), clicarMarcador(i), moverArea(id,x,y),
       clicarBau(bau), moverBau(bau,x,y), novoBau(x,y), novaParede(linhas) */
   constructor(acoes, { mestre = false } = {}) {
-    Object.assign(this, { acoes, mestre, dados: null, ferramenta: "mover", raio: 0.04, forma: "esfera", tamanho: 6, vista: { x: 0.5, y: 0.5, z: 1 }, toques: new Map(), gesto: null, pings: [], animadas: new Map(), fundo: null });
+    Object.assign(this, { acoes, mestre, dados: null, ferramenta: "mover", raio: 0.04, forma: "esfera", tamanho: 6, vista: { x: 0.5, y: 0.5, z: 1 }, toques: new Map(), gesto: null, pings: [], animadas: new Map(), fundo: null, remendos: [], ate: 0 });
     const tela = (this.tela = document.createElement("canvas"));
     tela.className = "mapa-tela";
     tela.tabIndex = 0;
@@ -133,7 +157,7 @@ export class Mapa {
     this.el.dataset.k = "mapa";
     this.el._fixo = true;
     this.el.append(tela);
-    new ResizeObserver(() => this.desenhar()).observe(this.el);
+    new ResizeObserver(() => { if (this.guardado && this.el.clientWidth) { const v = this.guardado; this.guardado = null; this.focar(...v); } this.desenhar(); }).observe(this.el);
     tela.onpointerdown = (e) => this.descer(e);
     tela.onpointermove = (e) => this.andar(e);
     tela.onpointerup = tela.onpointercancel = (e) => this.subir(e);
@@ -146,23 +170,39 @@ export class Mapa {
   /** dados: { id, arquivo, largura, altura, desenho, pecas, areas, marcadores, baus } */
   mostrar(dados) {
     const mudouMapa = dados?.id !== this.dados?.id;
-    if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.fundo = this.antes = null; this.selecionada = null; }
+    if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.guardado = null; this.fundo = this.antes = null; this.remendos = []; this.falhas = 0; this.ate = 0; this.selecionada = null; }
     this.dados = dados;
     this.muro = null;
     if (dados?.arquivo != null) {
       // A cópia nova só entra depois de baixada: a névoa abre sem piscar.
-      const pedido = (this.pedido = dados.arquivo);
+      const pedido = (this.pedido = dados.arquivo), ate = dados.ate || 0;
       carregar(dados.arquivo).then((i) => {
         if (this.pedido !== pedido) return;
         if (this.aberto != null && this.aberto !== pedido) { imagens.delete(this.aberto); soltar(this.aberto); }
         this.aberto = pedido;
+        this.falhas = 0;
         // No mesmo mapa, a névoa que saiu se desfaz aos poucos.
-        if (this.fundo && this.fundo !== i && !matchMedia("(prefers-reduced-motion: reduce)").matches) [this.antes, this.troca] = [this.fundo, performance.now()];
+        if (this.fundo && this.fundo !== i && !semMovimento()) [this.antes, this.troca] = [{ fundo: this.fundo, remendos: this.remendos }, performance.now()];
         this.fundo = i;
+        // Os pedaços que já vieram dentro da cópia nova não são mais precisos.
+        this.ate = ate;
+        this.remendos = this.remendos.filter((r) => r.n > ate);
         this.desenhar();
-      }).catch(() => {});
+      }).catch(() => {
+        // A internet piscou: tenta de novo, em vez de deixar o mapa preto.
+        if (this.pedido === pedido && (this.falhas = (this.falhas || 0) + 1) < 6) setTimeout(() => this.pedido === pedido && this.mostrar(this.dados), 1000 * this.falhas);
+      });
     }
     this.nevoaVelha = true;
+    this.desenhar();
+  }
+  /** Um pedaço do mapa em que a névoa acabou de mudar, antes de a cópia inteira ficar pronta. */
+  async remendar({ mapa, n, x, y, larg, alt, dados }) {
+    const img = new Image();
+    img.src = dados;
+    await img.decode();
+    if (this.dados?.id !== mapa || !(n > this.ate)) return;
+    this.remendos = [...this.remendos, { n, x, y, larg, alt, img, t: semMovimento() ? -SOME_MS : performance.now() }].sort((a, b) => a.n - b.n);
     this.desenhar();
   }
   usar(f) { this.ferramenta = f; this.gesto = null; this.poligono = null; this.desenhar(); }
@@ -205,6 +245,8 @@ export class Mapa {
     this.desenhar();
   }
   focar(x, y, largura) {
+    // Escondido, o mapa não tem tamanho para fazer a conta: o pedido espera ele aparecer.
+    if (!this.el.clientWidth || !this.el.clientHeight) { this.guardado = [x, y, largura]; return; }
     const de = { ...this.vista }, inicio = performance.now();
     const z = largura ? Math.min(14, Math.max(0.6, this.medidas().L / (largura * (this.medidas().larg / this.vista.z)))) : this.vista.z;
     const passo = (t) => {
@@ -225,7 +267,9 @@ export class Mapa {
   /** O baú debaixo do dedo. Longe, com o mapa pequeno, ainda dá para acertar. */
   bauEm([x, y]) {
     const { larg } = this.medidas(), c = casasDa(this.grade), meio = (n) => Math.max(n / 2 / c, 14 / larg);
-    return (this.dados?.baus || []).findLast((b) => Math.abs(b.x - x) <= meio(b.larg || 1) && Math.abs(b.y - y) * this.prop <= meio(b.alt || 1));
+    // Com uma porta e um baú colados, vale o que está mais perto do dedo.
+    const falta = (b) => Math.hypot(Math.max(0, Math.abs(b.x - x) - (b.larg || 1) / 2 / c), Math.max(0, Math.abs(b.y - y) * this.prop - (b.alt || 1) / 2 / c)) * 1000 + Math.hypot(b.x - x, (b.y - y) * this.prop);
+    return (this.dados?.baus || []).filter((b) => Math.abs(b.x - x) <= meio(b.larg || 1) && Math.abs(b.y - y) * this.prop <= meio(b.alt || 1)).sort((a, b) => falta(a) - falta(b))[0];
   }
   /** Quem encosta numa porta fechada cobre parte dela com a peça. Um clique parado nessa faixa é na porta; arrastar move a peça. */
   portaEm([x, y]) {
@@ -382,10 +426,12 @@ export class Mapa {
     if (!d) return;
     c.fillStyle = "#0b0714";
     c.fillRect(x0, y0, larg, alt);
-    const surge = this.antes ? Math.min(1, Math.max(0, (t - this.troca) / 500)) : 1;
-    if (surge < 1) { c.drawImage(this.antes, x0, y0, larg, alt); c.globalAlpha = surge; this.desenhar(); } else this.antes = null;
+    const passou = (quando) => Math.min(1, Math.max(0, (t - quando) / SOME_MS));
+    const remendar = (lista) => { for (const r of lista) { const k = passou(r.t); if (k < 1) this.desenhar(); c.globalAlpha = k; c.drawImage(r.img, x0 + r.x * larg, y0 + r.y * alt, r.larg * larg, r.alt * alt); } c.globalAlpha = 1; };
+    const surge = this.antes ? passou(this.troca) : 1;
+    if (surge < 1) { c.drawImage(this.antes.fundo, x0, y0, larg, alt); remendar(this.antes.remendos); c.globalAlpha = surge; this.desenhar(); } else this.antes = null;
     if (this.fundo) c.drawImage(this.fundo, x0, y0, larg, alt);
-    c.globalAlpha = 1;
+    remendar(this.fundo ? this.remendos : []);
     const casa = larg / casasDa(this.grade), P = (p) => [x0 + p[0] * larg, y0 + p[1] * alt];
     if (this.grade?.ligada) this.pintarGrade(c, x0, y0, larg, alt, casa);
     if (this.mestre && d.desenho?.nevoa) this.pintarNevoaDoMestre(c, x0, y0, larg, alt);

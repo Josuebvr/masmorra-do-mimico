@@ -1,9 +1,9 @@
 /* O que o mestre põe na tela dos jogadores, e a cópia do mapa coberta de névoa que vai para eles. */
 
 import { doc, enviar, gravar, gravarVarios, mesa, ouvir, todos } from "./conexao.js";
-import { avisar, depois, novoId } from "./base.js";
+import { avisar, novoId } from "./base.js";
 import { subir } from "./arquivos.js";
-import { comporPublica } from "./mapa.js";
+import { comporPublica, ondeMudou } from "./mapa.js";
 import { prepararBaus } from "./baus.js";
 
 export const palco = () => doc("palco", 0) || {};
@@ -44,20 +44,60 @@ const marca = (i) => {
   for (let k = 0; k < t.length; k++) n = ((n * 33) ^ t.charCodeAt(k)) >>> 0;
   return `${t.length}-${n}`;
 };
+/** Conta os pedaços e as cópias na ordem em que saem: quem recebe sabe o que cada cópia já traz. */
+let ultimo = 0;
+const vezDe = () => (ultimo = Math.max(Date.now(), ultimo + 1));
 const fila = new Map();
 export function garantirPublica(id) {
   const anterior = fila.get(id) || Promise.resolve();
   const p = anterior.catch(() => {}).then(async () => {
     const i = doc("imagem", id);
     if (!i?.desenho?.nevoa || (i.publica != null && i.publicaDe === marca(i))) return;
-    const m = marca(i), arquivo = await subir(await comporPublica(i.arquivo, i.desenho), "coberto.webp");
-    gravar("imagem", id, { publica: arquivo, publicaDe: m });
+    const m = marca(i), ate = vezDe(), arquivo = await subir((await comporPublica(i.arquivo, i.desenho)).blob, "coberto.webp");
+    gravar("imagem", id, { publica: arquivo, publicaDe: m, publicaAte: ate });
   });
   fila.set(id, p);
   return p;
 }
-const atualizar = depois(180, () => { const p = palco(); if (mesa.mestre && p.mapa != null) garantirPublica(p.mapa).catch(() => avisar("Não consegui atualizar a névoa dos jogadores.")); });
-ouvir("docs", (t) => t.has("imagem") && atualizar());
+const copiar = () => { const p = palco(); if (mesa.mestre && p.mapa != null) garantirPublica(p.mapa).catch(() => avisar("Não consegui atualizar a névoa dos jogadores.")); };
+let relogio = null, prazo = 0;
+/** A cópia inteira demora a subir. Se os jogadores já têm o pedaço que mudou, ela espera uma pausa nos passos, mas não para sempre. */
+function atualizar(espera) {
+  const agora = Date.now();
+  if (relogio == null) prazo = agora + 6000;
+  clearTimeout(relogio);
+  relogio = setTimeout(() => { relogio = null; copiar(); }, Math.max(0, Math.min(espera, prazo - agora)));
+}
+
+/** O desenho que os jogadores já têm na tela: o que mudar daqui em diante vai aos pedaços. */
+let visto = null, mandando = false;
+const retrato = (id, { arquivo, desenho }) => ({ id, arquivo, salas: structuredClone(desenho.salas || []), passos: structuredClone(desenho.passos || []) });
+const PEDACO_MAXIMO = 700_000; // o servidor aceita até 900 KB por mensagem
+const emTexto = (blob) => new Promise((certo, falha) => { const l = new FileReader(); l.onload = () => certo(l.result); l.onerror = falha; l.readAsDataURL(blob); });
+/** Manda só o pedaço em que a névoa mudou. Sem relógio no meio: numa aba em segundo plano, o navegador atrasa os relógios. */
+async function remendar() {
+  const id = mesa.mestre ? palco().mapa : null, i = id != null && doc("imagem", id);
+  if (!i?.desenho?.nevoa) { visto = null; return; }
+  if (visto?.id !== id || visto.arquivo !== i.arquivo) { visto = retrato(id, i); return atualizar(180); }
+  if (mandando) return; // quem está mandando olha de novo antes de parar
+  mandando = true;
+  let mudou = false, foi = true;
+  try {
+    for (;;) {
+      const d = doc("imagem", id), onde = visto?.id === id && d?.desenho && ondeMudou(visto, d.desenho, d.largura ? d.altura / d.largura : 1);
+      if (!onde) break;
+      visto = retrato(id, d);
+      mudou = true;
+      if (onde === "tudo" || (onde[2] - onde[0]) * (onde[3] - onde[1]) > 0.5) { foi = false; continue; }
+      const n = vezDe(), { blob, ...lugar } = await comporPublica(d.arquivo, d.desenho, onde), dados = await emTexto(blob);
+      if (dados.length > PEDACO_MAXIMO || !enviar({ tipo: "remendo", mapa: id, n, ...lugar, dados })) foi = false;
+    }
+  } catch { foi = false; } finally { mandando = false; }
+  if (mudou || !foi) atualizar(foi ? 1500 : 180);
+}
+ouvir("docs", (t) => (t.has("imagem") || t.has("palco")) && remendar());
+ouvir("pronto", () => { visto = null; remendar(); });
+if (mesa.mestre) remendar();
 
 /* ---------- Peças ---------- */
 
@@ -84,7 +124,7 @@ export function porPecas(mapa, novas, centro = [0.5, 0.5]) {
   const colunas = Math.ceil(Math.sqrt(faltam.length));
   gravarVarios(faltam.map((n, j) => ({ doc: "peca", id: novoId() + j, campos: {
     mapa, casas: 1, revelada: true, ...n,
-    x: Math.min(0.98, Math.max(0.02, centro[0] + ((j % colunas) - (colunas - 1) / 2) * 1.1 / casas)), y: Math.min(0.98, Math.max(0.02, centro[1] + Math.floor(j / colunas) * 1.1 / casas / prop)),
+    x: n.x ?? Math.min(0.98, Math.max(0.02, centro[0] + ((j % colunas) - (colunas - 1) / 2) * 1.1 / casas)), y: n.y ?? Math.min(0.98, Math.max(0.02, centro[1] + Math.floor(j / colunas) * 1.1 / casas / prop)),
   } })));
 }
 export const trazerTodos = (vista, largura) => enviar({ tipo: "trazer", x: vista.x, y: vista.y, largura });

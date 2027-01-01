@@ -91,12 +91,14 @@ export async function preparar(p, l) {
   if (!forma) return null;
   return { golpe: golpeDa(p, l, m, forma), conjuro: { nome: l[1], como: forma.como, espaco: forma.espaco || 0, concentra: !!(m ? m.conc : /concentração/i.test(l[2] || "")) } };
 }
+let explicado = false; // uma vez basta
 /** O botão Conjurar. Com quem ferir ou curar, escolhe o alvo; sem isso, só gasta o espaço e avisa a mesa. */
 export async function conjurar(p, l, golpear = (g) => atacar({ personagem: p.id, ...g })) {
   if (mesa.ver) return;
   const x = await preparar(p, l);
   if (!x) return;
   // Fora da luta não há em quem rolar o dano: a magia sai, e o mestre conta o que acontece.
+  if (x.conjuro.como === "truque" && !explicado) { explicado = true; avisar(`${l[1]} é um truque: não gasta espaço de magia.`); }
   if (x.golpe && (x.golpe.cura || temLuta() || mesa.mestre)) return golpear({ ...x.golpe, conjuro: x.conjuro });
   return agir(p, "conjurar", x.conjuro);
 }
@@ -161,13 +163,14 @@ export function painelDeMagias(p, { pode, topo, golpear }) {
     espacos.length > 0 && h("section", { classe: "espacos", "aria-label": "Espaços de magia" },
       h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, "Espaços de magia"), h("small", null, VOLTAM(espacos[0].volta))),
       h("ul", null, espacos.map((e) => h("li", { chave: e.nome, classe: e.livres ? "" : "vazio" }, h("b", null, `${e.circulo}º`),
-        h("span", { classe: "bolas" }, Array.from({ length: e.total }, (_, i) => h("button", { type: "button", classe: i < e.livres ? "cheia" : "", disabled: !pode, title: i < e.livres ? "Marcar como gasto" : "Devolver", "aria-label": `${e.circulo}º círculo: ${i < e.livres ? "marcar um espaço como gasto" : "devolver um espaço"}`, onclick: () => usar(e, e.total - e.livres + (i < e.livres ? 1 : -1)) }))),
+        // O jogador só lê: quem apaga a bolinha é a magia, e quem acende é o descanso. O mestre acerta à mão.
+        h("span", { classe: "bolas" }, Array.from({ length: e.total }, (_, i) => !mesa.mestre ? h("i", { classe: i < e.livres ? "cheia" : "", "aria-hidden": "true" }) : h("button", { type: "button", classe: i < e.livres ? "cheia" : "", disabled: !pode, title: i < e.livres ? "Marcar como gasto" : "Devolver", "aria-label": `${e.circulo}º círculo: ${i < e.livres ? "marcar um espaço como gasto" : "devolver um espaço"}`, onclick: () => usar(e, e.total - e.livres + (i < e.livres ? 1 : -1)) }))),
         h("small", null, e.livres ? `${e.livres} de ${e.total}` : "acabou")))),
       extras.length > 0 && h("div", { classe: "linha" }, extras.map(([nome, f_]) => botao(nome, f_, { classe: "pequeno" })))),
     p.concentra?.nome && h("div", { classe: "concentrando" }, h("span", { classe: "cresce" }, "Concentrando em ", h("b", null, p.concentra.nome)), pode && botao("Parar", () => agir(p, "condicao", { nome: "Concentrando" }), { classe: "pequeno" })),
     h("p", { classe: "dica" }, `${f.magia.atributo}: ataque ${f.magia.ataque}, e o inimigo resiste com CD ${f.magia.cd}.`),
     topo,
-    grupos.map(([c, v]) => [h("h3", { chave: "h" + c }, c ? `${c}º círculo` : "Truques", !c && h("small", null, " não gastam nada")), h("ul", { classe: "linhas", chave: "u" + c }, v.map(magia))]),
+    grupos.map(([c, v]) => [h("h3", { chave: "h" + c }, c ? `${c}º círculo` : "Truques", !c && h("small", null, " não gastam espaço, pode usar à vontade")), h("ul", { classe: "linhas", chave: "u" + c }, v.map(magia))]),
     !lista.length && h("p", { classe: "dica" }, "Nenhuma magia na ficha ainda."),
   ];
 }

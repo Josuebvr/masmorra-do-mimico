@@ -6,6 +6,7 @@ import { imagem, reduzir, rosto, subir, escolherArquivos } from "./arquivos.js";
 import { rolar } from "./conversa.js";
 import { atacar, bonusDe, linhaDeAtaque, temLuta } from "./alvo.js";
 import { linhasDe } from "./form.js";
+import { poderesDe } from "./classes.js";
 import { nivelDe, progresso } from "./niveis.js";
 import { CONJURA, contagem, escolherMagias } from "./magias.js";
 import { eEspaco, painelDeMagias } from "./conjurar.js";
@@ -104,7 +105,7 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   const ataqueMagico = bonusDe(f.magia?.ataque), classe = classeDe(f), editar = pode && (mestre || p.ficha_aberta), magias = f.magia && contagem(f.magia.lista, classe, nivelDe(p));
   const porMagias = () => { let agora = f; return escolherMagias({ nome: p.nome, classe, nivel: nivelDe(p), livre: mestre, ler: () => agora, gravar: (nova) => { if (agir(p, "ficha", { ficha: nova })) agora = nova; } }); };
   const dvTotal = dadosDeVida(f);
-  const art = f.artefato;
+  const art = f.artefato, poderes = poderesDe(f, nivelDe(p));
   const paginas = {
     acoes: ["Ações", () => [
       // Na luta, a vantagem se escolhe junto com o alvo.
@@ -137,8 +138,8 @@ export function ficha(p, repintar, { mestre = false } = {}) {
         [].concat(art.historia || []).map((t) => h("p", null, t)), art.efeito && [].concat(art.efeito).map((t) => h("p", null, typeof t === "string" ? t : t.join(": "))),
         art.numeros && h("p", { classe: "dica" }, [].concat(art.numeros).flat().join(" · ")), (art.ataques || []).length > 0 && h("ul", { classe: "linhas" }, art.ataques.map((a) => ataque(a)))),
       p.carta && h("div", { classe: "carta" }, [p.carta.frente, p.carta.verso].filter((x) => x != null).map((x) => imagem(x, "Carta do item especial"))),
-      blocos(f.caracteristicas),
-      !(f.caracteristicas || []).length && !art && h("p", { classe: "dica" }, "Nada por aqui ainda."),
+      blocos(poderes),
+      !poderes.length && !art && h("p", { classe: "dica" }, "Nada por aqui ainda."),
     ]],
     bolsa: ["Bolsa", () => [
       bolsa(p, { editar: mestre || p.ficha_aberta, golpear }),

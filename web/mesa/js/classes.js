@@ -2,7 +2,7 @@
    (System Reference Document 5.2.1, CC BY 4.0). Os textos são resumos; a regra completa está no livro. */
 
 import { ATRIBUTOS, PERICIAS, sinal } from "./base.js";
-import { equipar } from "./equipamento.js";
+import { classeDe, equipar } from "./equipamento.js";
 import { adiado, efeitos, gruposDaClasse, gruposDaEspecie, regrasDe, tracosDe } from "./escolhas.js";
 
 const m = (n) => Math.floor((n - 10) / 2);
@@ -173,7 +173,7 @@ export function montarFicha(s, nivel = 1) {
     pv: c.dv + x.CON + (nivel - 1) * Math.max(1, c.dv / 2 + 1 + x.CON) + pvNivel * nivel, ca, caNota, prof, dv: `${nivel}d${c.dv}`, desl: `${String(Math.max(e.desl || 9, ...op.map((o) => o.desl || 0)) + (c.golpe && nivel > 1 ? 3 : 0)).replace(".", ",")} m`,
     linha: [`${s.classe} ${nivel}`, linhagem && !linhagem.o.simples ? `${s.especie}, ${linhagem.nome[0].toLowerCase()}${linhagem.nome.slice(1)}` : s.especie, s.antecedente, sub && `${sub.g.rotulo}: ${sub.nome}`, deus && `Fé: ${deus.nome}`].filter(Boolean), atributos, salvaguardas: c.salva, pericias, especialidades: (c.especialidades || []).filter((p) => pericias.includes(p)).slice(0, 2),
     ataques, equipamento, proficiencias: [c.proficiencias, ...(regras.treino || []).map((t) => treinos[t])].join(", "), idiomas: "Comum e mais dois à sua escolha", sentidos: op.find((o) => o.sentidos)?.sentidos || e.sentidos || "", resistencias: [e.resistencias, ...op.map((o) => o.resistencias)].filter(Boolean).join(", "),
-    caracteristicas: [...c.tracos.filter(([em]) => em <= nivel).map(([, nome, t]) => [nome, t]), ...daClasse.flatMap((x_) => tracosDe(x_, s, nivel)), ...daEspecie.flatMap((x_) => tracosDe(x_, s, nivel)), ...e.tracos.map(([nome, t, em = 1]) => [adiado(em, nivel, nome), t]), [`Talento de ${s.antecedente}`, n.talento], ...(nivel > 2 ? [["Próximas escolhas", `Este personagem começa no nível ${nivel}. Falta escolher o que a classe ganha a partir do nível 3 além do caminho, como talentos e magias.`]] : [])],
+    caracteristicas: [...c.tracos.map(([em, nome, t]) => [adiado(em, nivel, nome), t]), ...daClasse.flatMap((x_) => tracosDe(x_, s, nivel)), ...daEspecie.flatMap((x_) => tracosDe(x_, s, nivel)), ...e.tracos.map(([nome, t, em = 1]) => [adiado(em, nivel, nome), t]), [`Talento de ${s.antecedente}`, n.talento], ...(nivel > 2 ? [["Próximas escolhas", `Este personagem começa no nível ${nivel}. Falta escolher o que a classe ganha a partir do nível 3 além do caminho, como talentos e magias.`]] : [])],
   };
   if (pvNivel) f.pvNivel = pvNivel;
   if (Object.keys(regras).length) f.regras = regras;
@@ -188,5 +188,18 @@ export function montarFicha(s, nivel = 1) {
     if (tipo) recursos.push(...espacos(tipo, nivel).map(([circulo, quantos]) => [`Magias de ${circulo}º círculo`, quantos, tipo === "pacto" ? CURTO : LONGO]));
   }
   return { ...f, recursos };
+}
+/** Os poderes que a pessoa já tem. Os dos níveis seguintes ficam guardados na ficha e só aparecem quando chegam. */
+export function poderesDe(f, nivel) {
+  const lista = f?.caracteristicas || [], nomes = lista.map(([n]) => String(n));
+  const tem = lista.flatMap(([nome, ...resto]) => {
+    const [, n, limpo] = String(nome).match(/^Nível (\d+) · (.+)$/) || [];
+    if (n) return +n <= nivel ? [[limpo, ...resto]] : [];
+    // Fichas antigas trazem o nome do caminho desde o começo, e ele só vale no nível 3.
+    return nivel < 3 && (f.linha || []).slice(1).includes(nome) && !/^Fé: /.test(nome) ? [] : [[nome, ...resto]];
+  });
+  // As fichas antigas do assistente também não guardavam o que a classe dá no nível 2.
+  const daqui = nomes.some((n) => n.startsWith("Talento de ")), classe = daqui && CLASSES[classeDe(f)];
+  return [...tem, ...(classe ? classe.tracos.filter(([em, n]) => em <= nivel && !nomes.some((x) => x === n || x.endsWith(` · ${n}`))).map(([, n, t]) => [n, t]) : [])];
 }
 export const resumoDosAtributos = (s) => ATRIBUTOS.map(([a]) => { const v = atributosDe(s)[a]; return `${a} ${v} (${sinal(m(v))})`; }).join(" · ");

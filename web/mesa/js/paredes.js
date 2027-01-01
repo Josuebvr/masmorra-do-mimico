@@ -50,6 +50,21 @@ export class Muro {
     const lado = (b) => !this.linhas.has(`v${x + (dx > 0)},${b}`), altura = (a) => !this.linhas.has(`h${a},${y + (dy > 0)}`);
     return (!dx || (lado(y) && (!dy || lado(y + dy)))) && (!dy || (altura(x) && (!dx || altura(x + dx))));
   }
+  /** As casas livres mais perto de um ponto, sem atravessar nada: onde cabe quem chega. */
+  perto(de, quantas, ocupadas = []) {
+    const inicio = this.casa(de), cheias = new Set(ocupadas.map((p) => String(this.casa(p)))), vistas = new Set([String(inicio)]), fila = [inicio], livres = [];
+    for (let i = 0; i < fila.length && livres.length < quantas; i++) {
+      const [x, y] = fila[i];
+      if (!cheias.has(String([x, y]))) livres.push(this.meio([x, y]));
+      for (const [dx, dy] of VIZINHAS) {
+        const v = [x + dx, y + dy];
+        if (vistas.has(String(v)) || !this.passa(x, y, dx, dy) || this.meio(v).some((n) => n < 0 || n > 1)) continue;
+        vistas.add(String(v));
+        fila.push(v);
+      }
+    }
+    return livres;
+  }
   /** { passos, direto, pontos } do caminho a pé, ou nada se não há. */
   rota(de, ate) {
     const a = this.casa(de), z = this.casa(ate), k = (x, y) => x * 4096 + y, longe = new Map([[k(...z), 0]]), fila = [z];

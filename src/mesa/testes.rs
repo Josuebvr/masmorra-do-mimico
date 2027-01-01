@@ -1067,3 +1067,48 @@ fn nivel_novo_traz_espacos() {
     assert_eq!(p(&n, 2)["ficha"]["recursos"], json!([["Magias de 2º círculo", 2, "descanso curto"]]));
     assert_eq!(p(&n, 2)["gastos"], json!({ "Magias de 2º círculo": 1 }));
 }
+
+#[test]
+fn bau_atras_de_porta_ou_parede_nao_abre() {
+    let ana = Papel::Jogador("ana");
+    // A parede vai de cima a baixo, com uma porta na primeira casa. O baú está do outro lado, colado nela.
+    let montar = |porta: Value| {
+        let mut n = com_paredes();
+        n.mudar("imagem", 40, |m| m["desenho"]["paredes"]["linhas"] = "v1,1,9".into());
+        bau(&mut n, 90, json!({ "cobre": 100 }));
+        bau(&mut n, 91, json!({ "tipo": "porta", "x": 0.1, "larg": 0.5 }));
+        n.gravar("bau", 91, mapa_de(porta)).unwrap();
+        n.colher();
+        n
+    };
+    let ve = |n: &Nucleo, id: Id| n.visao("ana")["mapa"]["baus"].as_array().unwrap().iter().any(|b| b["id"] == id);
+    let mut n = montar(json!({ "trancado": true }));
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "porta_fechada");
+    assert_eq!(destrancar(&mut n, ana, 1, 90, Jeito::Forca, 20).unwrap_err(), "porta_fechada");
+    assert!(ve(&n, 91) && !ve(&n, 90), "vê a porta, e não o que está atrás dela");
+    // A própria porta continua ao alcance, e aberta deixa passar.
+    n.mudar("bau", 91, |b| b["trancado"] = false.into());
+    abrir(&mut n, ana, 1, 91).unwrap();
+    assert!(ve(&n, 90));
+    abrir(&mut n, ana, 1, 90).unwrap();
+    // Uma grade fechada deixa ver, mas não pegar.
+    let mut n = montar(json!({ "tipo": "grade" }));
+    assert!(ve(&n, 90));
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "porta_fechada");
+    // Porta secreta é parede para quem joga. O mestre abre o que quiser.
+    let mut n = montar(json!({ "oculto": true }));
+    assert!(!ve(&n, 90));
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "parede");
+    abrir(&mut n, Papel::Mestre, 1, 90).unwrap();
+}
+
+#[test]
+fn sem_paredes_a_porta_ainda_guarda_o_bau() {
+    let mut n = mesa();
+    let ana = Papel::Jogador("ana");
+    bau(&mut n, 90, json!({ "y": 0.15, "cobre": 100 }));
+    bau(&mut n, 91, json!({ "tipo": "porta", "x": 0.1, "larg": 0.5 }));
+    assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "porta_fechada");
+    abrir(&mut n, ana, 1, 91).unwrap();
+    abrir(&mut n, ana, 1, 90).unwrap();
+}

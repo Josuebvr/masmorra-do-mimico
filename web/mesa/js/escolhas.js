@@ -120,7 +120,7 @@ export const deusDe = (nome) => DEUSES[nome];
 const sempre = (n3, n5) => [3, "Magias do caminho", `Sempre preparadas: ${n3}.${n5 ? ` No nível 5, também ${n5}.` : ""}`];
 const sub = (resumo, ...tracos) => ({ resumo, tracos: tracos.map((t) => (typeof t[0] === "number" ? t : [3, ...t])) });
 const nossa = (...a) => ({ ...sub(...a), nossa: true });
-const subclasse = (rotulo, opcoes, extra) => ({ id: "sub", rotulo, livre: true, titulo: rotulo, dica: "Os poderes chegam no nível 3. Antes disso, ficam anotados na ficha.", opcoes, ...extra });
+const subclasse = (rotulo, opcoes, extra) => ({ id: "sub", rotulo, livre: true, titulo: rotulo, dica: "Os poderes chegam no nível 3 e entram sozinhos na ficha.", opcoes, ...extra });
 const PROF = "Usa tantas vezes por descanso longo quanto a sua proficiência.";
 
 const ESTILOS = {
@@ -175,7 +175,7 @@ const CLASSE = {
     "Lâmina Faminta": nossa("Uma arma com vontade própria.", ["Fome do Aço", "Uma vez por turno, ao acertar com arma, pode sofrer 1d4 necrótico para causar mais 2d6 necrótico."], sempre("Escudo Arcano, Maldição, Arma Mágica e Nublar", "Velocidade")),
     "Abismo do Mar": nossa("O que mora onde a luz não chega.", ["Maré Cheia", "Respira debaixo d'água. Quando conjura magia gastando espaço, empurra ou puxa 3 m quem você escolher a até 3 m."], sempre("Névoa Obscurecente, Onda Trovejante, Lufada de Vento e Despedaçar", "Respirar na Água e Nevasca")),
     "Gênio": nossa("Um senhor dos elementos que concede desejos.", ["Três Desejos Pequenos", "Três vezes por descanso longo, depois de um d20 seu ou de um aliado a até 9 m, troca o resultado por 10."], sempre("Detectar Magia, Criar ou Destruir Água, Invisibilidade e Localizar Objeto", "Voo")),
-  }, { padrao: "Ínfero", nome: "Como essa entidade se chama?", dica: "Quem lhe deu o poder. Os poderes do patrono chegam no nível 3 e já ficam anotados na ficha." }),
+  }, { padrao: "Ínfero", nome: "Como essa entidade se chama?", dica: "Quem lhe deu o poder. Os poderes do patrono chegam no nível 3 e entram sozinhos na ficha." }),
   { id: "invocacao", rotulo: "Invocações místicas", quantas: (n) => (n < 2 ? 1 : n < 5 ? 3 : n < 7 ? 5 : n < 9 ? 6 : 7), padrao: ["Pacto do Tomo", "Explosão Agonizante", "Visão do Diabo", "Mente Mística", "Explosão Repulsiva", "Armadura das Sombras", "Vigor Ínfero"], opcoes: Object.fromEntries(Object.entries(INVOCACOES).map(([nome, [nivel, t]]) => [nome, { nivel, resumo: t, tracos: [[1, `Invocação: ${nome}`, t]] }])) }],
   Clérigo: [deus, subclasse("Domínio", {
     "Vida": sub("Cura mais do que os outros.", ["Discípulo da Vida", "Magias de cura com espaço recuperam mais 2 + o círculo do espaço."], ["Preservar a Vida", "Canalizar Divindade: divide 5 PV por nível entre feridos a até 9 m, sem passar da metade da vida de cada um."], sempre("Ajuda, Bênção, Curar Ferimentos e Restauração Menor", "Palavra Curativa em Massa e Revivificar"), [6, "Curandeiro Abençoado", "Quando cura outra pessoa com espaço, você também recupera 2 + o círculo."]),
@@ -263,7 +263,7 @@ export function efeitos(s, nivel = 1, grupos = [...gruposDaEspecie(s), ...grupos
 /** Os traços de uma escolha, com os que ainda vão chegar marcados pelo nível. */
 export const adiado = (n, nivel, nome) => (n <= nivel ? nome : `Nível ${n} · ${nome}`);
 export function tracosDe({ g, nome, o }, s, nivel) {
-  const titulo = g.titulo && !o.simples && g.id !== "talento" ? [[`${g.titulo}: ${nome}`, [g.nome && textoLivre(s, { id: g.id + "-nome" }) && `${textoLivre(s, { id: g.id + "-nome" })}.`, o.resumo].filter(Boolean).join(" ")]] : [];
+  const titulo = g.titulo && !o.simples && g.id !== "talento" ? [[adiado(g.id === "sub" ? 3 : 1, nivel, `${g.titulo}: ${nome}`), [g.nome && textoLivre(s, { id: g.id + "-nome" }) && `${textoLivre(s, { id: g.id + "-nome" })}.`, o.resumo].filter(Boolean).join(" ")]] : [];
   return [...titulo, ...(o.tracos || []).map(([n, t, d]) => [adiado(n, nivel, t), d]), ...(o.magias || []).filter(([n]) => n > nivel).map(([n, m]) => [`Nível ${n} · Magia de ${m[0]} círculo: ${m[1]}`, m[2]])];
 }
 

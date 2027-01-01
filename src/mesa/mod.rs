@@ -8,7 +8,7 @@
 //!   abre a tela dele, só para olhar.
 //! - Todos: `conversar`, `historico`, `digitando`, `rolar`, `personagem`, `mover`, `apontar`,
 //!   `passar_vez`, `entrar_voz`, `sair_voz`, `sinal`.
-//! - Só o mestre: `gravar`, `remover`, `combate`, `tocar_efeito`, `trazer`, `expulsar`, `apagar_mensagem`.
+//! - Só o mestre: `gravar`, `remover`, `combate`, `tocar_efeito`, `trazer`, `remendo`, `expulsar`, `apagar_mensagem`.
 //! - O mestre recebe `docs`; o jogador recebe `visao`, só com as partes que mudaram.
 
 mod dados;
@@ -94,6 +94,8 @@ enum Pedido {
     Xp { #[serde(flatten)] acao: AcaoXp },
     TocarEfeito { arquivo: Id, volume: f64, inicio: f64, fim: f64 },
     Trazer { x: f64, y: f64, largura: f64 },
+    /// Só o pedaço do mapa em que a névoa mudou, já coberto. A cópia inteira vem depois, com calma.
+    Remendo { mapa: Id, n: i64, x: f64, y: f64, larg: f64, alt: f64, dados: String },
     Expulsar { nome: String },
     ApagarMensagem { id: i64 },
     EntrarVoz,
@@ -711,6 +713,12 @@ impl Mesa {
             }
             Pedido::Trazer { x, y, largura } => {
                 self.anunciar(&json!({ "tipo": "trazer", "x": x, "y": y, "largura": largura }), |a| a.tela().is_some());
+                return Ok(Ok(()));
+            }
+            Pedido::Remendo { mapa, n, x, y, larg, alt, dados } => {
+                if dados.starts_with("data:image/") && self.nucleo.borrow().na_tela(mapa) {
+                    self.anunciar(&json!({ "tipo": "remendo", "mapa": mapa, "n": n, "x": x, "y": y, "larg": larg, "alt": alt, "dados": dados }), |a| a.tela().is_some());
+                }
                 return Ok(Ok(()));
             }
             Pedido::ApagarMensagem { id } => {

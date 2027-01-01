@@ -80,6 +80,22 @@ impl Muro {
             self.linhas.insert(if em_pe { (x.round() as i32, (y - n / 2.0).round() as i32 + i, true) } else { ((x - n / 2.0).round() as i32 + i, y.round() as i32, false) });
         }
     }
+    /// As casas que uma coisa ocupa, com uma folga nas beiradas. A porta fica em cima da linha: valem os dois lados.
+    pub fn ocupa(&self, meio: P, larg: f64, alt: f64, porta: bool) -> Vec<Casa> {
+        let [x, y] = self.em_casas(meio);
+        let vao = |v: f64, tamanho: f64, atravessa: bool| {
+            let metade = if atravessa { 0.5 } else { (tamanho / 2.0 - 0.25).clamp(0.0, 10.0) };
+            ((v - metade + 1e-6).floor() as i32, (v + metade - 1e-6).max(v - metade + 1e-6).floor() as i32)
+        };
+        let ((x0, x1), (y0, y1)) = (vao(x, larg, porta && larg <= alt), vao(y, alt, porta && larg > alt));
+        (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).collect()
+    }
+    /// Dá para chegar a uma dessas casas em poucos passos, sem atravessar nada?
+    pub fn encosta(&self, de: P, alvo: &[Casa], ate: i32) -> bool {
+        let a = self.casa(de);
+        let longe = self.passos(a, None, |c| (c.0 - a.0).abs().max((c.1 - a.1).abs()) <= ate);
+        alvo.iter().any(|c| longe.get(c).is_some_and(|n| *n as i32 <= ate))
+    }
     fn no_mapa(&self, c: Casa) -> bool {
         self.meio(c).iter().all(|v| (0.0..=1.0).contains(v))
     }
