@@ -1,4 +1,4 @@
-/* Os sete dados, feitos dos sólidos de verdade. Cada um é apoiado numa face e visto de lado, como numa mesa:
+/* Os seis dados da torre (sem o d4, pontudo demais para empilhar), feitos dos sólidos de verdade. Cada um é apoiado numa face e visto de lado, como numa mesa:
    o contorno serve para a física, e as faces que aparecem, para o desenho. */
 
 import { corpo } from "./fisica.js";
@@ -37,7 +37,6 @@ const F = (1 + Math.sqrt(5)) / 2;
 const trapezoedro = () => { const h = 1.08, c = h * (1 - Math.cos(Math.PI / 5)) / (1 + Math.cos(Math.PI / 5)); return [[0, 0, h], [0, 0, -h], ...Array.from({ length: 10 }, (_, i) => [Math.cos(i * Math.PI / 5), Math.sin(i * Math.PI / 5), i % 2 ? c : -c])]; };
 /** [cantos do sólido, tamanho, giro em pé (graus), altura da letra] */
 const SOLIDOS = {
-  d4: [[[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], 0.84, 86, 0.5],
   d6: [girar(sinais(1, 0.86, 0.86)), 0.86, 50, 1.05],
   d8: [girar(sinais(1, 0, 0)), 1.32, 18, 0.74],
   d10: [trapezoedro(), 1.2, 102, 0.66],
@@ -45,7 +44,7 @@ const SOLIDOS = {
   d12: [[...sinais(1, 1, 1), ...girar(sinais(0, 1 / F, F))], 0.66, 36, 0.64],
   d20: [girar(sinais(0, 1, F)), 0.62, 24, 0.5],
 };
-export const FACES = { d4: 4, d6: 6, d8: 8, d10: 10, "d%": 10, d12: 12, d20: 20 };
+export const FACES = { d6: 6, d8: 8, d10: 10, "d%": 10, d12: 12, d20: 20 };
 
 function montarForma(tipo, [V, tam, giro, letra]) {
   const faces = facesDe(V), base = faces.reduce((m, f) => (f[1].length > m[1].length || (tipo === "d6" && dot(f[0], f[0].map(Math.abs)) > 0.99 && m[0].every((v) => Math.abs(v) < 0.99)) ? f : m));
@@ -67,7 +66,7 @@ function montarForma(tipo, [V, tam, giro, letra]) {
 export const FORMAS = Object.fromEntries(Object.entries(SOLIDOS).map(([t, s]) => [t, montarForma(t, s)]));
 
 /* ---------- desenho ---------- */
-/** Cada conjunto de sete tem a sua cor: [resina, tinta dos números]. */
+/** Cada conjunto tem a sua cor: [resina, tinta dos números]. */
 const CORES = [["#6d3fd4", "#ffe2a0"], ["#c22f3a", "#fff0d6"], ["#1f8f5f", "#fff6cf"], ["#2b6cc4", "#ffffff"], ["#e6d9bd", "#4a2c12"], ["#3a3547", "#f3d58a"], ["#d9742a", "#fff5e2"]].map(([c, t]) => [[1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), t]);
 const OURO = [[226, 170, 52], "#3a1d00"], LUZ = um([-0.45, -0.75, 0.62]);
 
@@ -89,17 +88,15 @@ export function pintarDado(c, d, x, y, a = 0, k = 1) {
   const total = FACES[d.tipo], nome = (v) => (d.tipo === "d%" ? `${v % 10}0` : d.tipo === "d10" ? `${v % 10}` : `${v}`);
   faces.forEach((f, i) => {
     if (!f.meio || f.n[2] < 0.3) return;
-    const dizer = (t, ox, oy, g = 0) => {
-      c.save(); c.transform(f.lado[0], f.lado[1], -f.sobe[0], -f.sobe[1], f.meio[0], f.meio[1]); c.rotate(g); c.translate(ox, oy); c.fillText(t, 0, 0);
+    const dizer = (t, oy) => {
+      c.save(); c.transform(f.lado[0], f.lado[1], -f.sobe[0], -f.sobe[1], f.meio[0], f.meio[1]); c.translate(0, oy); c.fillText(t, 0, 0);
       // 6 e 9 levam um risco embaixo, como nos dados de verdade.
       if ((t === "6" || t === "9") && total > 6) c.fillRect(-letra * 0.24, letra * 0.36, letra * 0.48, letra * 0.08);
       c.restore();
     };
-    c.globalAlpha = i && d.tipo !== "d4" ? 0.5 : 1;
+    c.globalAlpha = i ? 0.5 : 1;
     const v = (Number(d.numero) + i * (total === 20 ? 7 : 3) - 1) % total + 1;
-    // O d4 tem um número em cada ponta, e vale o de cima.
-    if (d.tipo === "d4") for (let j = 0; j < 3; j++) dizer(nome((Number(d.numero) + (j ? j + i - 1 : -1)) % 4 + 1), 0, -0.52, j * 2 * Math.PI / 3);
-    else dizer(i ? nome(v) : d.numero, 0, letra * 0.06);
+    dizer(i ? nome(v) : d.numero, letra * 0.06);
   });
   c.globalAlpha = 1; c.restore();
 }

@@ -6,6 +6,7 @@ import { FACES, FORMAS } from "./formas.js";
 export const MESA = 3.1, CHANCES = 3;
 const FUNDO = 6; // daqui para baixo da mesa o dado já caiu
 const SUMIU = 13; // ou, na torre alta, quando já despencou para fora da tela
+const CONJUNTO = Object.keys(FACES).length;
 const VIVOS = 16; // o que está mais fundo que isto na torre fica firme, e a torre pode crescer sem fim
 
 const sorteio = (n) => Math.floor(Math.random() * n);
@@ -13,7 +14,7 @@ export class Torre {
   constructor() {
     this.mundo = new Mundo();
     this.mundo.por(corpo([[-MESA, 0], [MESA, 0], [MESA, 0.6], [-MESA, 0.6]], 0, 0.3, { fixo: true }));
-    Object.assign(this, { dados: [], saco: [], jogo: -1, chances: CHANCES, melhor: 0, conjunto: 7, topo: 0, tempo: 0, fase: sorteio(628) / 100, espera: 0, fim: false, avisos: [] });
+    Object.assign(this, { dados: [], saco: [], jogo: -1, chances: CHANCES, melhor: 0, conjunto: CONJUNTO, topo: 0, tempo: 0, fase: sorteio(628) / 100, espera: 0, fim: false, avisos: [] });
     this.proximo = this.sortear(); this.armar();
   }
   /** Um conjunto inteiro por vez, embaralhado e de uma cor só, como sai da caixinha. */
@@ -66,8 +67,8 @@ export class Torre {
     }
     if (!this.fim) {
       this.melhor = Math.max(this.melhor, this.empilhados);
-      // A cada sete dados a mais na torre, um conjunto inteiro, volta uma chance.
-      if (this.melhor >= this.conjunto) { this.conjunto += 7; if (this.chances < CHANCES) { this.chances++; this.avisos.push("conjunto"); } }
+      // A cada conjunto inteiro a mais na torre, volta uma chance.
+      if (this.melhor >= this.conjunto) { this.conjunto += CONJUNTO; if (this.chances < CHANCES) { this.chances++; this.avisos.push("conjunto"); } }
       for (const d of this.dados) if (d.im && d.quieto > 0.5 && d.y > topo + VIVOS) parar(d);
     }
     this.topo += (topo - this.topo) * Math.min(1, s * 4);

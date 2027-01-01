@@ -178,7 +178,7 @@ por minuto e seis por dia para cada endereço.
 - Caderno de desenho (`caderno.js`): janela que flutua na tela do jogador. O rascunho fica no aparelho. Ao mandar, vira arquivo
   da mesa e uma mensagem `desenho`; só abre para quem recebeu a mensagem. Ficam guardados os 200 mais novos.
 - Torre de dados (`dados.js`): passatempo do jogador, todo no aparelho. `fisica.js` cuida das quedas e `torre.js`, das regras; os dois rodam sem
-  tela. `formas.js` monta os sete dados a partir dos sólidos de verdade: o contorno vai para a física, e as faces, para o desenho. A janela que flutua, comum ao caderno e à torre, é `janela.js`.
+  tela. `formas.js` monta os seis dados (o d4 ficou de fora, por ser pontudo demais) a partir dos sólidos de verdade: o contorno vai para a física, e as faces, para o desenho. A janela que flutua, comum ao caderno e à torre, é `janela.js`.
 - Luz e vista: a névoa só sai onde alguém enxerga, e paredes e portas fechadas tapam. Num mapa marcado como escuro conta também a luz (tochas, lanternas,
   fogueiras, magia) e a visão no escuro da ficha. As contas ficam em `src/mesa/luz.rs` e `parede.rs`.
 - Magias têm alvo, como os ataques: `js/mira.js` lê do livro em quem a magia cai, quantos pega, a salvaguarda e a marca que deixa; `src/mesa/encanto.rs`
