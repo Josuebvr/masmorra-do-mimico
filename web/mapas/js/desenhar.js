@@ -3,6 +3,7 @@
 
 import { contornos, medida, sorte } from "./gerar.js";
 import { COPAS, OBJETOS, arvore } from "./objetos.js";
+import { divisorias } from "./construcoes.js";
 
 /* [matiz, saturação, luz] */
 const CORES = {
@@ -18,6 +19,15 @@ Object.assign(CORES, {
   N: { chao: [208, 26, 84], mata: [212, 24, 32], capim: [200, 14, 62], terra: [28, 14, 62], margem: [208, 24, 72], agua: [202, 50, 58], parede: [208, 8, 58], junta: [212, 18, 46], brilho: "255 190 110", gelo: true },
   S: { chao: [140, 13, 27], mata: [165, 22, 7], capim: [130, 14, 30], terra: [32, 15, 26], margem: [80, 14, 20], agua: [112, 24, 17], parede: [160, 5, 34], junta: [150, 14, 12], brilho: "255 185 100", noite: true },
 });
+/* Dentro de casa: chão é a tábua; laje, o piso da cozinha; capim e terra, o lado de fora. */
+Object.assign(CORES, {
+  R: { chao: [29, 38, 40], laje: [32, 8, 50], parede: [30, 16, 34], junta: [26, 40, 17], capim: [88, 32, 33], terra: [32, 26, 42], brilho: "255 200 120" },
+  L: { chao: [17, 44, 31], laje: [215, 12, 66], parede: [36, 20, 52], junta: [16, 45, 13], capim: [98, 32, 31], terra: [38, 10, 58], brilho: "255 210 140" },
+  B: { chao: [32, 15, 31], laje: [60, 6, 36], parede: [40, 7, 28], junta: [30, 18, 11], capim: [72, 18, 27], terra: [34, 14, 31], brilho: "215 215 150" },
+});
+/** O calçamento da cidade em cada estação. */
+const RUA = { V: [36, 9, 55], O: [30, 12, 49], N: [210, 14, 78], S: [225, 8, 33] };
+const TELHAS = [[12, 46, 40], [20, 34, 34], [215, 16, 38], [36, 36, 43], [355, 30, 34]];
 const cor = ([a, s, l], dl = 0, op = 1) => `hsl(${a} ${s}% ${Math.min(97, Math.max(2, l + dl))}% / ${op})`;
 
 /** A largura da imagem fica até 2400 pontos, com um número inteiro de pontos por casa: a grade da mesa cai certinha. */
@@ -322,6 +332,104 @@ function pintarAr(m, P) {
   return { fundo: t, copas };
 }
 
+/* ---------- Casa e cidade ---------- */
+
+function capim(c, m, T, ac, aqui) {
+  c.fillStyle = cor(T.capim, -4);
+  c.fillRect(0, 0, m.L, m.A);
+  c.drawImage(manchas(m.L, m.A, ac, 10, 0.24), 0, 0, m.L, m.A);
+  for (let y = 0; y < m.A; y++) for (let x = 0; x < m.L; x++) if (aqui(x, y)) for (let k = 0; k < 6; k++) if (ac(x, y, 160 + k) < 0.42) {
+    const a = x + ac(x, y, 170 + k), b = y + ac(x, y, 180 + k), h = 0.1 + ac(x, y, 190 + k) * 0.12;
+    riscar(c, cor(T.capim, ac(x, y, 200 + k) * 16 - 3, 0.6), 0.028, () => { for (const d of [-0.07, 0, 0.07]) { c.moveTo(a + d * 0.4, b); c.lineTo(a + d, b - h * (d ? 0.75 : 1)); } });
+  }
+}
+/** Pedras de calçamento, `n` por lado de casa. */
+function calcar(c, x, y, n, tom, ac, k) {
+  for (let q = 0; q < n * n; q++) { const t = 1 / n, j = ac(x * n + (q % n), y * n + Math.floor(q / n), k); c.beginPath(); c.roundRect(x + (q % n) * t + 0.02, y + Math.floor(q / n) * t + 0.02, t - 0.04, t - 0.04, 0.3 * t); c.fillStyle = cor(tom, j * 11 - 5); c.fill(); }
+}
+function pintarCasa(m, P) {
+  const { L, A } = m, t = tela(L * P, A * P), c = t.getContext("2d"), T = CORES[m.tema], ac = acaso(m.codigo), sala = (x, y) => m.salas[m.regiao[y * L + x]], frente = m.salas[0].y;
+  c.scale(P, P);
+  c.lineCap = c.lineJoin = "round";
+  capim(c, m, T, ac, (x, y) => sala(x, y).aberto);
+  // A rua da frente e o caminho até a porta.
+  const batido = new Path2D(), porta = m.portas.find((p) => p.em === "h" && p.y === frente), anda = Array.from({ length: L * 2 + 4 }, (_, i) => [i / 2 - 1, A - 1.1 + Math.sin(i * 0.21) * 0.18]);
+  batido.addPath(faixa(anda, 0.95, ac, 5));
+  if (porta) batido.addPath(faixa(Array.from({ length: 12 }, (_, i) => [porta.x + 0.5, frente + (i * (A - frente - 1)) / 11]), 0.55, ac, 6));
+  c.fillStyle = cor(T.terra);
+  c.fill(batido);
+  c.save(); c.clip(batido); c.drawImage(manchas(L, A, ac, 300, 0.42), 0, 0, L, A); c.restore();
+  for (const s of m.salas) if (!s.aberto) {
+    c.save();
+    c.beginPath(); c.rect(s.x, s.y, s.w, s.h); c.clip();
+    c.fillStyle = cor(s.pedra ? T.laje : T.junta, s.pedra ? -22 : 0);
+    c.fillRect(s.x, s.y, s.w, s.h);
+    if (s.pedra) for (const k of s.casas) calcar(c, k % L, Math.floor(k / L), 2, T.laje, ac, 30);
+    else for (let j = 0; j < s.h * 4; j++) for (let x = s.x - ac(s.x, s.y * 4 + j, 31) * 2, i = 0; x < s.x + s.w; i++) {
+      const n = 1.2 + ac(i, s.y * 4 + j, 32 + s.x) * 1.6, y = s.y + j / 4, falta = m.tema === "B" && ac(i, s.y * 4 + j, 36 + s.x) < 0.05;
+      if (!falta) { c.fillStyle = cor(T.chao, ac(i, s.y * 4 + j, 33 + s.x) * 10 - 5); c.fillRect(x + 0.015, y + 0.012, n - 0.03, 0.226); riscar(c, "rgb(0 0 0 / .13)", 0.014, () => { c.moveTo(x + 0.1, y + 0.08); c.lineTo(x + n - 0.15, y + 0.09); c.moveTo(x + 0.2, y + 0.16); c.lineTo(x + n - 0.1, y + 0.155); }); }
+      x += n;
+    }
+    c.drawImage(manchas(L, A, ac, 200, m.tema === "B" ? 0.4 : 0.16), 0, 0, L, A);
+    c.restore();
+  }
+  return { fundo: t };
+}
+/** As paredes de dentro de casa. Ficam fora do fundo guardado: pôr uma porta abre a parede ali. */
+function pintarParedes(c, m, T, ac) {
+  const v = [...divisorias(m)], traco = (dx) => { for (const d of v) { c.moveTo(d.x + dx, d.y + dx); c.lineTo(d.x + (d.em === "h" ? 1 : 0) + dx, d.y + (d.em === "v" ? 1 : 0) + dx); } };
+  c.lineCap = "square";
+  for (const [k, l, dx] of [["rgb(0 0 0 / .32)", 0.34, 0.09], [cor(T.junta, -4), 0.32, 0], [cor(T.parede), 0.23, 0], [cor(T.parede, 11), 0.07, -0.04]]) riscar(c, k, l, () => traco(dx));
+  // Janelas com a cortina fechada, só para quem olha de cima.
+  for (const d of v) if (d.fora && (d.x + d.y * 2) % 4 === 1 && ac(d.x, d.y, 91) < 0.75) {
+    const [a, b] = d.em === "h" ? [1, 0] : [0, 1];
+    for (const [k, l] of [["#2a1a0e", 0.3], [m.tema === "B" ? "#4b5152" : "#9fc4d6", 0.16]]) riscar(c, k, l, () => { c.lineCap = "butt"; c.moveTo(d.x + a * 0.22, d.y + b * 0.22); c.lineTo(d.x + a * 0.78, d.y + b * 0.78); });
+  }
+  c.lineCap = "round";
+}
+/** As ruas embaixo e, à parte, os telhados: eles cobrem o que passar por trás. */
+function pintarCidade(m, P) {
+  const { L, A } = m, t = tela(L * P, A * P), c = t.getContext("2d"), T = CORES[m.tema], ac = acaso(m.codigo), rua = RUA[m.tema];
+  c.scale(P, P);
+  c.lineCap = c.lineJoin = "round";
+  capim(c, m, T, ac, (x, y) => m.regiao[y * L + x] < 0);
+  for (const s of m.salas) {
+    c.fillStyle = cor(rua, -20);
+    c.fillRect(s.x, s.y, s.w, s.h);
+    for (const k of s.casas) calcar(c, k % L, Math.floor(k / L), s.marca === "praca" ? 2 : 3, s.marca === "praca" ? [rua[0], rua[1] + 3, rua[2] + 6] : rua, ac, 30);
+  }
+  c.drawImage(manchas(L, A, ac, 200, 0.26), 0, 0, L, A);
+  const cima = tela(t.width, t.height), k = cima.getContext("2d");
+  k.scale(P, P);
+  k.lineCap = k.lineJoin = "round";
+  for (const q of m.quintais) {
+    riscar(c, "#4a3018", 0.1, () => c.rect(q.x + 0.15, q.y + 0.15, q.w - 0.3, q.h - 0.3));
+    for (let y = q.y; y + 1.9 < q.y + q.h; y += 2) for (let x = q.x; x + 1.9 < q.x + q.w; x += 2) { const [jeito, tom] = COPAS[m.tema][Math.floor(ac(x, y, 92) * COPAS[m.tema].length)]; arvore(k, x + 1 + (ac(x, y, 93) - 0.5) * 0.3, y + 1, 0.72 + ac(x, y, 94) * 0.2, jeito, tom, sorte(`q${m.codigo}${x},${y}`), m.tema); }
+  }
+  for (const p of m.predios) {
+    const neve = m.tema === "N", tom = TELHAS[p.cor], b = 0.1, x = p.x + b, y = p.y + b, w = p.w - 2 * b, h = p.h - 2 * b, e = Math.min(w, h) / 2;
+    Object.assign(k, { shadowColor: "rgb(0 0 0 / .6)", shadowBlur: 0.35 * P, shadowOffsetX: 0.14 * P, shadowOffsetY: 0.2 * P, fillStyle: cor(tom, -16) });
+    k.fillRect(x, y, w, h);
+    k.shadowColor = "transparent";
+    // Quatro águas: a cumeeira corre pelo lado maior, e a luz vem de cima e da esquerda.
+    const [m1, m2] = p.deitado ? [[x + e, y + h / 2], [x + w - e, y + h / 2]] : [[x + w / 2, y + e], [x + w / 2, y + h - e]], [q1, q2, q3, q4] = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    const aguas = p.deitado ? [[[q1, q2, m2, m1], 7, 0], [[q2, q3, m2], -5, 1], [[q3, q4, m1, m2], -9, 0], [[q4, q1, m1], 3, 1]] : [[[q1, q2, m1], 7, 0], [[q2, q3, m2, m1], -6, 1], [[q3, q4, m2], -9, 0], [[q4, q1, m1, m2], 3, 1]];
+    for (const [v, dl, emPe] of aguas) {
+      const f = new Path2D(); v.forEach(([a, d], i) => (i ? f.lineTo(a, d) : f.moveTo(a, d))); f.closePath();
+      k.fillStyle = cor(tom, dl); k.fill(f);
+      k.save(); k.clip(f);
+      for (let i = 0; i < (emPe ? w : h) * 4; i++) { riscar(k, cor(tom, dl - 9, 0.7), 0.035, () => { if (emPe) { k.moveTo(x + i / 4, y); k.lineTo(x + i / 4, y + h); } else { k.moveTo(x, y + i / 4); k.lineTo(x + w, y + i / 4); } }); for (let j = 0; j < (emPe ? h : w) * 3; j++) if (ac(p.x * 50 + i, p.y * 50 + j, 95) < 0.35) { k.fillStyle = cor(tom, dl + ac(i, j, 96) * 12 - 6, 0.6); emPe ? k.fillRect(x + i / 4, y + j / 3, 0.25, 0.32) : k.fillRect(x + j / 3, y + i / 4, 0.32, 0.25); } }
+      if (neve) { k.fillStyle = `rgb(240 246 252 / ${0.62 + dl * 0.02})`; k.fill(f); }
+      k.restore();
+    }
+    riscar(k, cor(tom, neve ? 30 : 14), 0.09, () => { k.moveTo(...m1); k.lineTo(...m2); });
+    riscar(k, cor(tom, -8, 0.8), 0.05, () => { for (const [a, d] of p.deitado ? [[q1, m1], [q4, m1], [q2, m2], [q3, m2]] : [[q1, m1], [q2, m1], [q3, m2], [q4, m2]]) { k.moveTo(...a); k.lineTo(...d); } k.rect(x, y, w, h); });
+    if (p.chamine) { const a = x + w * (0.3 + ac(p.x, p.y, 97) * 0.4) - 0.2, d = y + h * 0.3; k.fillStyle = "rgb(0 0 0 / .4)"; k.fillRect(a + 0.08, d + 0.1, 0.42, 0.42); k.fillStyle = "#7b6a60"; k.fillRect(a, d, 0.42, 0.42); k.fillStyle = "#1d1614"; k.fillRect(a + 0.1, d + 0.1, 0.22, 0.22); }
+    if (p.porta) { k.save(); k.translate(p.porta[0], p.porta[1]); k.rotate((p.porta[2] * Math.PI) / 2); k.fillStyle = "#3a2412"; k.fillRect(-0.34, -0.16, 0.68, 0.26); k.fillStyle = "#a06a36"; k.fillRect(-0.28, -0.1, 0.56, 0.15); k.restore(); }
+  }
+  return { fundo: t, copas: cima };
+}
+
 /* ---------- O que fica por cima ---------- */
 
 function pintarPorta(c, p, T, ac) {
@@ -368,7 +476,7 @@ function pintarPorta(c, p, T, ac) {
 let guardado = {};
 export function desenhar(m) {
   const P = pontosPorCasa(m), T = CORES[m.tema];
-  if (guardado.regiao !== m.regiao) guardado = { regiao: m.regiao, ...(m.fora ? pintarAr : pintarFundo)(m, P) };
+  if (guardado.regiao !== m.regiao) guardado = { regiao: m.regiao, ...(m.predios ? pintarCidade : m.dentro ? pintarCasa : m.fora ? pintarAr : pintarFundo)(m, P) };
   const t = tela(m.L * P, m.A * P), c = t.getContext("2d"), ac = acaso(m.codigo);
   c.drawImage(guardado.fundo, 0, 0);
   c.scale(P, P);
@@ -383,6 +491,7 @@ export function desenhar(m) {
     OBJETOS[o.tipo].des(c, sorte(`${m.codigo}${o.tipo}${o.x},${o.y}`), m.tema);
     c.restore();
   }
+  if (m.dentro) pintarParedes(c, m, T, ac);
   for (const p of m.portas) if (p.tipo) pintarPorta(c, p, T, ac);
   if (guardado.copas) c.drawImage(guardado.copas, 0, 0, m.L, m.A);
   if (T.noite) { c.globalCompositeOperation = "multiply"; c.fillStyle = "hsl(215 38% 82%)"; c.fillRect(0, 0, m.L, m.A); c.globalCompositeOperation = "source-over"; }

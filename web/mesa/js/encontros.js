@@ -11,9 +11,9 @@ export const orcamento = (niveis, dificuldade) => niveis.reduce((s, n) => s + OR
 export const temasDe = (temas, { lugar, tema }) => temas.filter((t) => (!lugar || t.lugares.includes(lugar)) && (!tema || t.nome === tema));
 
 /** { tema, lista: [[id, n]], xp, cabe }. `cabe` é falso quando nem o melhor sorteio chegou perto do XP pedido. */
-export function sortear({ temas, porId }, { niveis, dificuldade, lugar = "", tema = "", evitar = "" }, acaso = Math.random) {
+export function sortear({ temas, porId }, { niveis, dificuldade, lugar = "", tema = "", evitar = "", lotacao = Math.min(12, Math.max(3, niveis.length * 2)) }, acaso = Math.random) {
   const alvo = orcamento(niveis, dificuldade), teto = alvo * 1.05, piso = alvo * 0.75;
-  const maiorNd = Math.max(...niveis) + (dificuldade === 2 ? 3 : 2), lotacao = Math.min(12, Math.max(3, niveis.length * 2));
+  const maiorNd = Math.max(...niveis) + (dificuldade === 2 ? 3 : 2);
   const tirar = (n) => Math.floor(acaso() * n);
   let podem = temasDe(temas, { lugar, tema });
   if (podem.length > 1) podem = podem.filter((t) => t.nome !== evitar);

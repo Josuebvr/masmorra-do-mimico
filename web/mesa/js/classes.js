@@ -3,6 +3,7 @@
 
 import { ATRIBUTOS, PERICIAS, sinal } from "./base.js";
 import { classeDe, equipar } from "./equipamento.js";
+import { CAMINHO } from "./caminho.js";
 import { adiado, efeitos, gruposDaClasse, gruposDaEspecie, regrasDe, tracosDe } from "./escolhas.js";
 
 const m = (n) => Math.floor((n - 10) / 2);
@@ -70,7 +71,7 @@ export const CLASSES = {
   Clérigo: { resumo: "Cura, protege e luta em nome de um deus.", dv: 8, salva: ["SAB", "CAR"], pontos: { FOR: 14, DES: 8, CON: 13, INT: 10, SAB: 15, CAR: 12 }, antecedente: "Acólito",
     pericias: [2, ["Medicina", "Persuasão", "Intuição", "História", "Religião"]], magia: ["SAB", "cheio", [M.chama, M.luz, M.orientacao, M.curar, M.bencao, M.raioGuia, M.escudoFe]],
     proficiencias: "Armaduras leves e médias, escudos, armas simples",
-    recursos: (n) => (n < 2 ? [] : [["Canalizar Divindade", n < 6 ? 2 : n < 18 ? 3 : 4, UM]]),
+    recursos: (n) => (n < 2 ? [] : [["Canalizar Divindade", n < 6 ? 2 : n < 18 ? 3 : 4, UM], ...(n < 10 ? [] : [["Intervenção Divina", 1, LONGO]])]),
     tracos: [[2, "Canalizar Divindade", "Centelha Divina cura ou fere 1d8 + Sabedoria a 9 m. Expulsar Mortos-Vivos afasta quem falhar na salvaguarda."]] },
   Druida: { resumo: "Magia da natureza. Mais tarde vira animal.", dv: 8, salva: ["INT", "SAB"], pontos: { FOR: 8, DES: 14, CON: 13, INT: 12, SAB: 15, CAR: 10 }, antecedente: "Sábio",
     pericias: [2, ["Natureza", "Percepção", "Sobrevivência", "Lidar com Animais", "Medicina", "Intuição", "Arcanismo", "Religião"]], magia: ["SAB", "cheio", [M.produzir, M.orientacao, M.palavra, M.curar, M.enredar, M.trovao]],
@@ -85,13 +86,13 @@ export const CLASSES = {
   Guerreiro: { resumo: "Mestre das armas. Simples de jogar e sempre útil.", dv: 10, salva: ["FOR", "CON"], pontos: { FOR: 15, DES: 13, CON: 14, INT: 8, SAB: 12, CAR: 10 }, antecedente: "Soldado",
     pericias: [2, ["Percepção", "Sobrevivência", "Acrobacia", "História", "Intuição", "Persuasão", "Lidar com Animais", ...DIFICEIS]],
     proficiencias: "Todas as armaduras, escudos e armas",
-    recursos: (n) => [["Retomar o Fôlego", n < 4 ? 2 : n < 10 ? 3 : 4, UM], ...(n < 2 ? [] : [["Surto de Ação", n < 17 ? 1 : 2, CURTO]])],
+    recursos: (n) => [["Retomar o Fôlego", n < 4 ? 2 : n < 10 ? 3 : 4, UM], ...(n < 2 ? [] : [["Surto de Ação", n < 17 ? 1 : 2, CURTO]]), ...(n < 9 ? [] : [["Indomável", n < 13 ? 1 : n < 17 ? 2 : 3, LONGO]])],
     tracos: [[1, "Retomar o Fôlego", "Ação bônus: recupera 1d10 + seu nível em PV."], [1, "Maestria em Armas", "Usa a propriedade especial de três armas."], [2, "Surto de Ação", "Faz mais uma ação no turno."], [2, "Mente Tática", "Gasta um Retomar o Fôlego para somar 1d10 a um teste que falhou."]] },
   Ladino: { resumo: "Furtivo e preciso. Um golpe certeiro por turno.", dv: 8, salva: ["DES", "INT"], pontos: { FOR: 8, DES: 15, CON: 13, INT: 14, SAB: 12, CAR: 10 }, antecedente: "Criminoso",
     pericias: [4, ["Acrobacia", "Percepção", "Investigação", "Enganação", "Atletismo", "Intimidação", "Intuição", "Persuasão", "Furtividade", "Prestidigitação"]], especialidades: ["Furtividade", "Prestidigitação"],
     extras: (n) => [["Ataque Furtivo", "", `${Math.ceil(n / 2)}d6`, "Uma vez por turno, com vantagem ou um aliado perto do alvo"]],
     proficiencias: "Armaduras leves, armas simples e marciais leves ou de acuidade, ferramentas de ladrão",
-    recursos: () => [], tracos: [[1, "Ataque Furtivo", "Uma vez por turno, soma dados ao dano se tiver vantagem ou um aliado a 1,5 m do alvo."], [1, "Especialização", "Proficiência em dobro em duas perícias."], [2, "Ação Ardilosa", "Ação bônus: corre, desengaja ou se esconde."]] },
+    recursos: (n) => (n < 20 ? [] : [["Golpe de Sorte", 1, CURTO]]), tracos: [[1, "Ataque Furtivo", "Uma vez por turno, soma dados ao dano se tiver vantagem ou um aliado a 1,5 m do alvo."], [1, "Especialização", "Proficiência em dobro em duas perícias."], [2, "Ação Ardilosa", "Ação bônus: corre, desengaja ou se esconde."]] },
   Mago: { resumo: "Estuda a magia nos livros. Frágil, com a maior lista de truques.", dv: 6, salva: ["INT", "SAB"], pontos: { FOR: 8, DES: 13, CON: 14, INT: 15, SAB: 12, CAR: 10 }, antecedente: "Sábio",
     pericias: [2, ["Investigação", "Intuição", "Medicina", "Natureza", "Religião", "Arcanismo", "História"]], magia: ["INT", "cheio", [M.raioFogo, M.luz, M.maoMagica, M.misseis, M.escudo, M.armadura, M.sono]],
     proficiencias: "Armas simples",
@@ -99,7 +100,7 @@ export const CLASSES = {
   Monge: { resumo: "Luta com o corpo. Rápido, com vários golpes por turno.", dv: 8, salva: ["FOR", "DES"], pontos: { FOR: 12, DES: 15, CON: 13, INT: 10, SAB: 14, CAR: 8 }, antecedente: "Criminoso",
     pericias: [2, ["Acrobacia", "Intuição", "Atletismo", "História", "Religião", "Furtividade"]], golpe: true,
     proficiencias: "Armas simples e marciais leves",
-    recursos: (n) => (n < 2 ? [] : [["Pontos de Foco", n, CURTO]]), tracos: [[1, "Artes Marciais", "Usa Destreza nos golpes. Ação bônus: mais um golpe desarmado."], [1, "Defesa sem Armadura", "Sem armadura nem escudo, a CA é 10 + Destreza + Sabedoria."], [2, "Foco do Monge", "Gasta 1 ponto: dois golpes de ação bônus, ou esquivar, ou correr e desengajar."], [2, "Movimento sem Armadura", "Anda 3 m a mais por turno."]] },
+    recursos: (n) => (n < 2 ? [] : [["Pontos de Foco", n, CURTO], ["Metabolismo Incomum", 1, LONGO]]), tracos: [[1, "Artes Marciais", "Usa Destreza nos golpes. Ação bônus: mais um golpe desarmado."], [1, "Defesa sem Armadura", "Sem armadura nem escudo, a CA é 10 + Destreza + Sabedoria."], [2, "Foco do Monge", "Gasta 1 ponto: dois golpes de ação bônus, ou esquivar, ou correr e desengajar."], [2, "Movimento sem Armadura", "Anda 3 m a mais por turno. Cresce nos níveis 6, 10, 14 e 18."], [2, "Metabolismo Incomum", "Ao rolar iniciativa, recupera todos os pontos de foco e cura o dado de Artes Marciais + nível. Uma vez por descanso longo."]] },
   Paladino: { resumo: "Cavaleiro com juramento. Protege, cura e golpeia com luz.", dv: 10, salva: ["SAB", "CAR"], pontos: { FOR: 15, DES: 10, CON: 13, INT: 8, SAB: 12, CAR: 14 }, antecedente: "Soldado",
     pericias: [2, ["Persuasão", "Intuição", "Medicina", "Religião", "Atletismo", "Intimidação"]], magia: ["CAR", "meio", [M.curar, M.bencao, M.golpeDivino, M.escudoFe]],
     proficiencias: "Todas as armaduras, escudos e armas",
@@ -108,7 +109,7 @@ export const CLASSES = {
   Patrulheiro: { resumo: "Caçador e rastreador. Bom de arco e de caminho.", dv: 10, salva: ["FOR", "DES"], pontos: { FOR: 12, DES: 15, CON: 13, INT: 8, SAB: 14, CAR: 10 }, antecedente: "Criminoso",
     pericias: [3, ["Percepção", "Sobrevivência", "Natureza", "Atletismo", "Lidar com Animais", "Intuição", "Investigação", "Furtividade"]], magia: ["SAB", "meio", [M.marca, M.curar, M.enredar]],
     proficiencias: "Armaduras leves e médias, escudos, todas as armas",
-    recursos: (n) => [["Inimigo Favorito", n < 5 ? 2 : n < 9 ? 3 : n < 13 ? 4 : n < 17 ? 5 : 6, LONGO]], tracos: [[1, "Inimigo Favorito", "Conjura Marca do Caçador sem gastar espaço, algumas vezes por descanso longo."], [1, "Maestria em Armas", "Usa a propriedade especial de duas armas."], [2, "Explorador Hábil", "Proficiência em dobro numa perícia e mais dois idiomas."]] },
+    recursos: (n, x) => [["Inimigo Favorito", n < 5 ? 2 : n < 9 ? 3 : n < 13 ? 4 : n < 17 ? 5 : 6, LONGO], ...(n < 10 ? [] : [["Incansável", Math.max(1, x.SAB), LONGO]])], tracos: [[1, "Inimigo Favorito", "Conjura Marca do Caçador sem gastar espaço, algumas vezes por descanso longo."], [1, "Maestria em Armas", "Usa a propriedade especial de duas armas."], [2, "Explorador Hábil", "Proficiência em dobro numa perícia e mais dois idiomas."]] },
 };
 
 export const ESPECIES = {
@@ -152,6 +153,10 @@ export function sugestao(classe, especie = "Humano", antecedente = CLASSES[class
 }
 export const atributosDe = (s) => Object.fromEntries(ATRIBUTOS.map(([a]) => [a, s.pontos[a] + (s.bonus[a] || 0)]));
 
+/** Metros a mais que a classe anda. O servidor faz a mesma conta ao subir de nível. */
+const andaMais = (classe, n) => (classe === "Monge" ? (n < 2 ? 0 : 3 + 1.5 * Math.floor((n - 2) / 4)) : (classe === "Bárbaro" && n >= 5) || (classe === "Patrulheiro" && n >= 6) ? 3 : 0);
+/** Truque de dano fica mais forte nos níveis 5, 11 e 17. A Rajada Mística ganha raios, não dados. */
+const truqueNoNivel = (m, nivel) => (m[0] === "Truque" && m[1] !== "Rajada Mística" && nivel >= 5 && /causa/i.test(m[2]) ? [m[0], m[1], m[2].replace(/(?<!\d)1d(\d+)/, `${nivel < 11 ? 2 : nivel < 17 ? 3 : 4}d$1`), ...m.slice(3)] : m);
 /** A ficha pronta, no formato que a mesa usa. */
 export function montarFicha(s, nivel = 1) {
   const c = CLASSES[s.classe], e = ESPECIES[s.especie], n = ANTECEDENTES[s.antecedente], atributos = atributosDe(s);
@@ -170,7 +175,7 @@ export function montarFicha(s, nivel = 1) {
   const nomeado = (id) => tudo.find(({ g }) => g.id === id), linhagem = nomeado("linhagem"), sub = nomeado("sub"), deus = nomeado("deus");
   const treinos = { marcial: "armas marciais", pesada: "armaduras pesadas", média: "armaduras médias" };
   const f = {
-    pv: c.dv + x.CON + (nivel - 1) * Math.max(1, c.dv / 2 + 1 + x.CON) + pvNivel * nivel, ca, caNota, prof, dv: `${nivel}d${c.dv}`, desl: `${String(Math.max(e.desl || 9, ...op.map((o) => o.desl || 0)) + (c.golpe && nivel > 1 ? 3 : 0)).replace(".", ",")} m`,
+    pv: c.dv + x.CON + (nivel - 1) * Math.max(1, c.dv / 2 + 1 + x.CON) + pvNivel * nivel, ca, caNota, prof, dv: `${nivel}d${c.dv}`, desl: `${String(Math.max(e.desl || 9, ...op.map((o) => o.desl || 0)) + andaMais(s.classe, nivel)).replace(".", ",")} m`,
     linha: [`${s.classe} ${nivel}`, linhagem && !linhagem.o.simples ? `${s.especie}, ${linhagem.nome[0].toLowerCase()}${linhagem.nome.slice(1)}` : s.especie, s.antecedente, sub && `${sub.g.rotulo}: ${sub.nome}`, deus && `Fé: ${deus.nome}`].filter(Boolean), atributos, salvaguardas: c.salva, pericias, especialidades: (c.especialidades || []).filter((p) => pericias.includes(p)).slice(0, 2),
     ataques, equipamento, proficiencias: [c.proficiencias, ...(regras.treino || []).map((t) => treinos[t])].join(", "), idiomas: "Comum e mais dois à sua escolha", sentidos: op.find((o) => o.sentidos)?.sentidos || e.sentidos || "", resistencias: [e.resistencias, ...op.map((o) => o.resistencias)].filter(Boolean).join(", "),
     caracteristicas: [...c.tracos.map(([em, nome, t]) => [adiado(em, nivel, nome), t]), ...daClasse.flatMap((x_) => tracosDe(x_, s, nivel)), ...daEspecie.flatMap((x_) => tracosDe(x_, s, nivel)), ...e.tracos.map(([nome, t, em = 1]) => [adiado(em, nivel, nome), t]), [`Talento de ${s.antecedente}`, n.talento], ...(nivel > 2 ? [["Próximas escolhas", `Este personagem começa no nível ${nivel}. Falta escolher o que a classe ganha a partir do nível 3 além do caminho, como talentos e magias.`]] : [])],
@@ -185,6 +190,7 @@ export function montarFicha(s, nivel = 1) {
     const nome = ATRIBUTOS.find(([k]) => k === a)[1], minhas = (s.magias || lista).filter(([, n_]) => !outras.some((g) => g[1] === n_));
     f.magia = { atributo: nome, cd: 8 + prof + x[a], ataque: texto(prof + x[a]), lista: minhas.map(([circulo, n_, t]) => [circulo, n_, typeof t === "function" ? t(Math.max(0, x[a])) : agonizante && n_ === "Rajada Mística" ? t.replace("1d10", `1d10+${x.CAR}`) : t]) };
     for (const g of outras) if (!f.magia.lista.some(([, n_]) => n_ === g[1])) f.magia.lista.push([...g.slice(0, 3), "extra"]);
+    f.magia.lista = f.magia.lista.map((g) => truqueNoNivel(g, nivel));
     if (tipo) recursos.push(...espacos(tipo, nivel).map(([circulo, quantos]) => [`Magias de ${circulo}º círculo`, quantos, tipo === "pacto" ? CURTO : LONGO]));
   }
   return { ...f, recursos };
@@ -200,6 +206,6 @@ export function poderesDe(f, nivel) {
   });
   // As fichas antigas do assistente também não guardavam o que a classe dá no nível 2.
   const daqui = nomes.some((n) => n.startsWith("Talento de ")), classe = daqui && CLASSES[classeDe(f)];
-  return [...tem, ...(classe ? classe.tracos.filter(([em, n]) => em <= nivel && !nomes.some((x) => x === n || x.endsWith(` · ${n}`))).map(([, n, t]) => [n, t]) : [])];
+  return [...tem, ...(classe ? [...classe.tracos, ...(CAMINHO[classeDe(f)] || [])].filter(([em, n]) => em <= nivel && !nomes.some((x) => x === n || x.endsWith(` · ${n}`))).map(([, n, t]) => [n, t]) : [])];
 }
 export const resumoDosAtributos = (s) => ATRIBUTOS.map(([a]) => { const v = atributosDe(s)[a]; return `${a} ${v} (${sinal(m(v))})`; }).join(" · ");

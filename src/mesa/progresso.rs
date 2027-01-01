@@ -137,6 +137,7 @@ impl Nucleo {
             if !p["ficha"].is_object() {
                 return;
             }
+            let pv_antes = inteiro(&p["ficha"], "pv");
             let f = &mut p["ficha"];
             f["prof"] = proficiencia(novo).into();
             if let Some((qtd, lados)) = dv.filter(|_| ganho > 0) {
@@ -148,7 +149,18 @@ impl Nucleo {
                 f["linha"][0] = classe.into();
             }
             novidades = entregar(f, novo);
-            novidades.extend(magia::crescer(p, proficiencia(novo) - proficiencia(nivel), novo));
+            let a_mais = proficiencia(novo) - proficiencia(nivel);
+            novidades.extend(classe::crescer(&mut p["ficha"], a_mais, novo));
+            novidades.extend(magia::crescer(p, a_mais, novo));
+            let mut escolhas = lista(p, "escolhas").to_vec();
+            for (tipo, n) in classe::classe_de(&p["ficha"], novo).map(|c| classe::a_escolher(&c, novo)).unwrap_or_default() {
+                match escolhas.iter_mut().find(|e| e[0] == tipo) {
+                    Some(e) => e[1] = (e[1].as_i64().unwrap_or(0) + i64::from(n)).into(),
+                    None => escolhas.push(json!([tipo, n])),
+                }
+            }
+            p["escolhas"] = escolhas.into();
+            p["subida"] = json!({ "nivel": novo, "pv": [pv_antes, inteiro(&p["ficha"], "pv")], "prof": a_mais, "novidades": novidades });
         });
         if !novidades.is_empty() {
             feito.avisos[0] += &format!(". Chegou: {}", novidades.join(", "));

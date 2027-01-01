@@ -11,15 +11,16 @@ import { nivelDe, progresso } from "./niveis.js";
 import { CONJURA, contagem, escolherMagias } from "./magias.js";
 import { eEspaco, painelDeMagias } from "./conjurar.js";
 import { classeDe } from "./equipamento.js";
+import { caDe, pvDe, pvMax } from "./mira.js";
 import { bolsa } from "./itens.js";
+import { escolherLuz, fontesDe } from "./luz.js";
 
 let modo = "normal";
 const abas = new Map(); // personagem -> aba aberta
 export const abrirAba = (id, aba) => abas.set(id, aba);
 const agir = (p, acao, extra = {}) => enviar({ tipo: "personagem", id: p.id, acao, ...extra });
 const mod = (p, a) => Math.floor(((p.ficha?.atributos?.[a] ?? 10) - 10) / 2);
-export const pvMax = (p) => Math.max(1, p.ficha?.pv || 1);
-export const pvDe = (p) => Math.max(0, pvMax(p) - (p.ferimento || 0));
+export { pvDe, pvMax };
 /** Quantos dados de vida a ficha tem: “3d8”, ou “3d8 + 2d6” com duas classes. */
 export const dadosDeVida = (f) => String(f?.dv || "").split("+").reduce((s, t) => s + +(/^\s*(\d+)\s*d\s*\d+\s*$/.exec(t)?.[1] || 0), 0);
 
@@ -71,7 +72,7 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   const vida = h("section", { classe: "ficha-vida" },
     barraVida(pv / max, `${pv} / ${max} PV${p.temporarios ? ` +${p.temporarios}` : ""}`),
     h("div", { classe: "ficha-numeros" },
-      h("span", { title: f.caNota || "" }, h("small", null, "CA"), h("b", null, f.ca ?? "—")),
+      h("span", { title: caDe(p) !== (f.ca || 0) ? `${f.ca ?? "—"} sem as magias` : f.caNota || "" }, h("small", null, "CA"), h("b", null, caDe(p) || "—")),
       h("button", { type: "button", title: "Rolar iniciativa", onclick: () => { if (!pode) return; agir(p, "iniciativa", { modo }); modo = "normal"; repintar(); } }, h("small", null, "Iniciativa"), h("b", null, sinal(mod(p, "DES")))),
       h("span", null, h("small", null, "Desloc."), h("b", null, f.desl || "9 m")),
       h("span", null, h("small", null, "Profic."), h("b", null, sinal(f.prof || 2)))),
@@ -82,6 +83,7 @@ export function ficha(p, repintar, { mestre = false } = {}) {
     (p.testes || []).length > 0 && h("div", { classe: "alerta-morte" }, h("b", null, `Concentração: CD ${p.testes[0]}`), pode && botao("Rolar Constituição", () => { agir(p, "concentracao", { modo }); modo = "normal"; repintar(); }, { classe: "principal" })),
     h("div", { classe: "ficha-condicoes" },
       cond.map((c) => h("button", { type: "button", classe: "condicao", title: "Clique para tirar", onclick: () => pode && agir(p, "condicao", { nome: c }) }, c, " ×")),
+      pode && fontesDe(p).length > 0 && h("button", { type: "button", classe: "condicao", title: "Acender ou apagar tocha, vela ou lanterna", onclick: () => escolherLuz(p) }, "Luz"),
       pode && menuCondicoes(cond, (nome) => agir(p, "condicao", { nome }))),
     (exausto > 0 || p.fome > 0) && h("div", { classe: "exaustao" },
       h("p", { classe: "dica" }, exausto > 0 && [h("b", null, `Exaustão ${exausto} de 6: `), `−${2 * exausto} em todo d20 e anda ${(1.5 * exausto).toLocaleString("pt-BR")} m a menos. Um descanso longo, com comida e bebida, tira 1. `], p.fome > 0 && `Sem comer há ${p.fome} ${p.fome === 1 ? "dia" : "dias"}.`),

@@ -120,6 +120,7 @@ impl Nucleo {
                 }
             }
         });
+        self.passar_tempo(id, 60);
         let rolagem = self.usar_dados_de_vida(id, usize::MAX, dado).map(|r| (nome, "Dados de vida do descanso curto".into(), r));
         Ok(Feito { rolagem, ..Default::default() })
     }
@@ -143,6 +144,7 @@ impl Nucleo {
         });
         self.acordar(id);
         self.tirar_condicao(id, CONCENTRANDO);
+        self.passar_tempo(id, 8 * 60);
         let piorou = i32::from(!d.bebeu) + i32::from(fome >= DIAS_SEM_COMER);
         let agora = if d.comeu && d.bebeu { antes - 1 } else { antes + piorou };
         let mut avisos = self.por_exaustao(id, agora);

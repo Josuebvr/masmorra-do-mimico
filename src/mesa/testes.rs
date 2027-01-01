@@ -358,7 +358,7 @@ fn subir_de_nivel_entrega_o_que_a_criacao_guardou() {
     assert_eq!(f["caracteristicas"], json!([["Sorte", "x"], ["Resiliência Dracônica", "y"], ["Nível 5 · Voo", "w"]]));
     assert_eq!(f["magia"]["lista"][1], json!(["1º", "Detectar Magia", "z"]));
     assert_eq!(f["ataques"][0][2], json!("1d10 fogo"));
-    assert!(r.avisos[0].ends_with("nível 3. Chegou: Resiliência Dracônica, Detectar Magia"));
+    assert!(r.avisos[0].contains("nível 3. Chegou: Resiliência Dracônica, Detectar Magia, Pontos de Feitiçaria: 3"), "{:?}", r.avisos);
     n.agir(Papel::Mestre, 1, subir(), &mut seis).unwrap();
     n.agir(Papel::Mestre, 1, subir(), &mut seis).unwrap();
     let f = p(&n, 1)["ficha"].clone();
@@ -1111,4 +1111,305 @@ fn sem_paredes_a_porta_ainda_guarda_o_bau() {
     assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "porta_fechada");
     abrir(&mut n, ana, 1, 91).unwrap();
     abrir(&mut n, ana, 1, 90).unwrap();
+}
+
+/// Uma magia pronta na ficha do Dario, para lançar em alguém.
+fn lancar(nome: &str, extra: Value) -> Ataque {
+    let mut v = json!({ "personagem": 2, "nome": nome, "conjuro": { "nome": nome, "como": "espaco", "espaco": 1 } });
+    v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(v).unwrap()
+}
+fn com_magias(mut n: Nucleo) -> Nucleo {
+    n.mudar("personagem", 2, |p| {
+        for nome in ["Armadura Arcana", "Ajuda", "Bênção", "Imobilizar", "Explosão"] {
+            p["ficha"]["magia"]["lista"].as_array_mut().unwrap().push(json!(["1º", nome, "Faz algo."]));
+        }
+        p["ficha"]["recursos"][1][1] = 9.into();
+        p["ficha"]["ca"] = 10.into();
+        p["ficha"]["atributos"]["DES"] = 14.into();
+    });
+    n
+}
+
+#[test]
+fn armadura_arcana_em_si_e_em_aliado() {
+    let (mut n, caio) = (com_magias(mago(mesa())), Papel::Jogador("caio"));
+    let marca = json!({ "condicao": "Armadura Arcana", "encanto": { "ca_base": 13, "dura": 480 } });
+    let g = n.atacar(caio, lancar("Armadura Arcana", json!({ "gente": [2], "marca": marca })), &mut seis).unwrap();
+    assert_eq!(g.noticia.unwrap(), "Dario conjura Armadura Arcana em si com um espaço de 1º círculo");
+    assert_eq!((Nucleo::ca_de(p(&n, 2)), g.rolagens.len()), (15, 0));
+    let g = n.atacar(caio, lancar("Armadura Arcana", json!({ "gente": [1], "marca": marca })), &mut seis).unwrap();
+    assert!(g.noticia.unwrap().starts_with("Dario conjura Armadura Arcana em "));
+    assert!(textos(p(&n, 1), "condicoes").contains(&"Armadura Arcana".to_string()));
+    // O descanso curto não tira o que dura oito horas; o longo tira. À mão, sai na hora.
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoCurto, &mut seis).unwrap();
+    assert!(p(&n, 1)["magias"]["Armadura Arcana"].is_object());
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::DescansoLongo(Diaria::default()), &mut seis).unwrap();
+    assert!(p(&n, 1)["magias"]["Armadura Arcana"].is_null() && !textos(p(&n, 1), "condicoes").contains(&"Armadura Arcana".to_string()));
+    n.agir(caio, 2, AcaoPersonagem::Condicao { nome: "Armadura Arcana".into() }, &mut seis).unwrap();
+    assert_eq!(Nucleo::ca_de(p(&n, 2)), 10);
+    // Sem ninguém escolhido, não sai e não gasta; e não serve para ferir fora da luta.
+    let gastos = p(&n, 2)["gastos"].clone();
+    assert_eq!(n.atacar(caio, lancar("Armadura Arcana", json!({ "marca": marca })), &mut seis).unwrap_err(), "sem_alvo");
+    assert_eq!(n.atacar(caio, lancar("Explosão", json!({ "gente": [1], "efeito": "2d6" })), &mut seis).unwrap_err(), "sem_alvo");
+    assert_eq!(p(&n, 2)["gastos"], gastos);
+}
+
+#[test]
+fn pv_a_mais_vao_embora_sem_ferir() {
+    let (mut n, caio) = (com_magias(mago(mesa())), Papel::Jogador("caio"));
+    let max = Nucleo::pv_max(p(&n, 1));
+    n.mudar("personagem", 1, |p| p["ferimento"] = 3.into());
+    let marca = json!({ "condicao": "Ajuda", "encanto": { "pv": 5, "dura": 480 } });
+    for _ in 0..2 {
+        n.atacar(caio, lancar("Ajuda", json!({ "gente": [1, 2], "marca": marca })), &mut seis).unwrap();
+    }
+    assert_eq!((Nucleo::pv_max(p(&n, 1)), Nucleo::pv(p(&n, 1))), (max + 5, max + 2));
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Condicao { nome: "Ajuda".into() }, &mut seis).unwrap();
+    assert_eq!((Nucleo::pv_max(p(&n, 1)), Nucleo::pv(p(&n, 1))), (max, max));
+}
+
+#[test]
+fn quem_resiste_escapa_da_magia() {
+    let (mut n, caio) = (com_magias(mago(lutando())), Papel::Jogador("caio"));
+    let mut k = n.combate().unwrap();
+    k.participantes.iter_mut().find(|p| p.id == 4).unwrap().ficha["salvas"] = json!([0, 9, 0, 0, 9, 0]);
+    k.participantes.iter_mut().filter(|p| p.personagem.is_none()).for_each(|p| p.ficha["pv"] = 50.into());
+    n.guardar_combate(Some(k));
+    let salva = |a: &str, metade: bool| json!({ "atributo": a, "cd": 13, "metade": metade });
+    // Seis no dado: só quem soma 9 passa.
+    let marca = json!({ "condicao": "Paralisado", "rodadas": 10, "encanto": { "dura": 1 } });
+    let conj = json!({ "nome": "Imobilizar", "como": "espaco", "espaco": 1, "concentra": true });
+    let g = n.atacar(caio, lancar("Imobilizar", json!({ "alvos": [[3, 1], [4, 1]], "marca": marca, "salva": salva("SAB", false), "conjuro": conj })), &mut seis).unwrap();
+    let noticia = g.noticia.unwrap();
+    assert!(noticia.contains("fica paralisado") && noticia.contains("resistiu"), "{noticia}");
+    assert_eq!(g.avisos.len(), 2);
+    let tem = |n: &Nucleo, id: Id| n.combate().unwrap().um(id).unwrap().condicoes.contains(&"Paralisado".to_string());
+    assert_eq!((tem(&n, 3), tem(&n, 4)), (true, false));
+    // Perdeu a concentração, o outro se solta.
+    n.agir(Papel::Mestre, 2, AcaoPersonagem::Condicao { nome: CONCENTRANDO.into() }, &mut seis).unwrap();
+    assert!(!tem(&n, 3) && n.combate().unwrap().um(3).unwrap().prazos.is_empty());
+    // Dano com salvaguarda: metade para quem passou.
+    n.lutar(AcaoCombate::Proximo, &mut seis, 0).unwrap();
+    n.atacar(caio, lancar("Explosão", json!({ "alvos": [[3, 1], [4, 1]], "efeito": "2d6", "salva": salva("DES", true) })), &mut seis).unwrap();
+    let feridas: Vec<i32> = [3, 4].iter().map(|id| n.combate().unwrap().um(*id).unwrap().ferimento).collect();
+    assert_eq!(feridas, [12, 6]);
+}
+
+#[test]
+fn dardos_se_dividem_entre_os_alvos() {
+    let (mut n, caio) = (com_magias(mago(lutando())), Papel::Jogador("caio"));
+    let mut k = n.combate().unwrap();
+    k.participantes.iter_mut().filter(|p| p.personagem.is_none()).for_each(|p| p.ficha["pv"] = 50.into());
+    n.guardar_combate(Some(k));
+    // 3d4+3 com tudo no máximo dá 15: dois dardos num, um no outro.
+    n.atacar(caio, lancar("Explosão", json!({ "alvos": [[3, 2.0 / 3.0], [4, 1.0 / 3.0]], "efeito": "3d4+3" })), &mut |lados| lados).unwrap();
+    let feridas: Vec<i32> = [3, 4].iter().map(|id| n.combate().unwrap().um(*id).unwrap().ferimento).collect();
+    assert_eq!(feridas, [10, 5]);
+}
+
+#[test]
+fn efeito_de_luta_acaba_com_ela() {
+    let (mut n, caio) = (com_magias(mago(lutando())), Papel::Jogador("caio"));
+    let marca = json!({ "condicao": "Bênção", "rodadas": 10, "encanto": { "ca_mais": 2, "dura": 1 } });
+    n.mudar("personagem", 1, |p| p["ficha"]["ca"] = 14.into());
+    n.atacar(caio, lancar("Bênção", json!({ "alvos": [[1, 1]], "marca": marca })), &mut seis).unwrap();
+    let quem = n.combate().unwrap().um(1).unwrap().personagem.unwrap();
+    assert_eq!(p(&n, quem)["magias"]["Bênção"]["ca_mais"], 2);
+    n.lutar(AcaoCombate::Encerrar { xp: None, limpar: false }, &mut seis, 0).unwrap();
+    assert!(p(&n, quem)["magias"]["Bênção"].is_null() && textos(p(&n, quem), "condicoes").is_empty());
+}
+
+#[test]
+fn concentracao_num_inimigo_acaba_com_a_luta() {
+    for (dura, fica) in [(1, false), (60, true)] {
+        let mut n = com_magias(mago(lutando()));
+        let quem = n.combate().unwrap().um(1).unwrap().personagem.unwrap();
+        n.mudar("personagem", quem, |p| {
+            p["condicoes"] = json!(["Concentrando", "Bênção"]);
+            p["magias"] = json!({ "Bênção": { "de": quem, "concentra": true, "dura": dura } });
+        });
+        n.lutar(AcaoCombate::Encerrar { xp: None, limpar: false }, &mut seis, 0).unwrap();
+        assert_eq!(textos(p(&n, quem), "condicoes").iter().any(|c| *c == "Concentrando"), fica);
+    }
+}
+
+/// Duas salas de 5 por 10 casas com uma porta fechada no meio da parede, tudo na névoa. Bruna está na da esquerda.
+fn duas_salas(escuro: bool) -> Nucleo {
+    let mut n = mesa();
+    n.gravar("bau", 90, mapa_de(json!({ "mapa": 40, "tipo": "porta", "x": 0.5, "y": 0.55, "larg": 0.5, "alt": 1, "aberto": false }))).unwrap();
+    let desenho = json!({ "nevoa": true, "salas": [], "passos": [], "visao": 4, "escuro": escuro, "grade": { "ligada": true, "casas": 10, "x": 0, "y": 0 },
+        "paredes": { "casas": 10, "x": 0, "y": 0, "linhas": "v5,0,5 v5,6,4" } });
+    n.gravar("imagem", 40, mapa_de(json!({ "desenho": desenho }))).unwrap();
+    n.mudar("personagem", 1, |p| p["ficha"]["equipamento"] = json!(["Adaga", "2 tochas", "Lanterna coberta"]));
+    n.mudar("peca", 50, |p| (p["x"], p["y"]) = (0.25.into(), 0.55.into()));
+    n.mudar("peca", 51, |p| (p["x"], p["y"]) = (0.65.into(), 0.55.into()));
+    n.mudar("imagem", 40, |m| m["desenho"]["passos"] = json!([]));
+    n.colher();
+    n
+}
+fn ve(n: &Nucleo, x: f64, y: f64) -> bool {
+    Desenho::de(&n.doc("imagem", 40).unwrap()["desenho"]).aberto([x, y], 1.0)
+}
+
+#[test]
+fn a_nevoa_nao_atravessa_parede_nem_porta() {
+    let mut n = duas_salas(false);
+    let ana = Papel::Jogador("ana");
+    n.mover(ana, 50, 0.45, 0.55).unwrap();
+    assert!(ve(&n, 0.45, 0.25) && ve(&n, 0.15, 0.55));
+    assert!(!ve(&n, 0.55, 0.55) && !ve(&n, 0.55, 0.45), "a porta e a parede tapam");
+    abrir(&mut n, ana, 1, 90).unwrap();
+    assert!(ve(&n, 0.55, 0.55) && ve(&n, 0.75, 0.55), "pela porta aberta se vê a outra sala");
+    assert!(!ve(&n, 0.55, 0.15), "mas não o canto atrás da parede");
+    let passos = &n.doc("imagem", 40).unwrap()["desenho"]["passos"];
+    assert_eq!((passos.as_array().unwrap().len(), texto(&passos[0], "casas").split(';').count()), (1, 2), "cada descoberta fica separada");
+    // O mestre larga a peça do outro lado da parede: o caminho entre os dois lugares não conta.
+    let mut n = duas_salas(false);
+    n.mover(Papel::Mestre, 50, 0.95, 0.15).unwrap();
+    assert!(ve(&n, 0.95, 0.15) && !ve(&n, 0.25, 0.55));
+}
+
+#[test]
+fn no_escuro_cada_um_ve_ate_onde_a_luz_vai() {
+    let mut n = duas_salas(true);
+    let ana = Papel::Jogador("ana");
+    n.mover(ana, 50, 0.25, 0.45).unwrap();
+    assert!(ve(&n, 0.25, 0.45) && ve(&n, 0.35, 0.45) && !ve(&n, 0.05, 0.85), "sem luz, só o que está do lado");
+    n.agir(ana, 1, AcaoPersonagem::Acender { fonte: "tocha".into() }, &mut seis).unwrap();
+    assert!(ve(&n, 0.05, 0.85) && !ve(&n, 0.55, 0.45));
+    assert_eq!(p(&n, 1)["ficha"]["equipamento"], json!(["Adaga", "Tocha", "Lanterna coberta"]));
+    assert_eq!(p(&n, 1)["condicoes"], json!(["Tocha acesa"]));
+    n.agir(ana, 1, AcaoPersonagem::Acender { fonte: "lanterna".into() }, &mut seis).unwrap();
+    assert_eq!(p(&n, 1)["condicoes"], json!(["Lanterna acesa"]));
+    assert_eq!(n.agir(ana, 1, AcaoPersonagem::Acender { fonte: "vela".into() }, &mut seis).unwrap_err(), "sem_recurso");
+    // O vulto do outro lado só aparece com a porta aberta e enquanto houver luz nele.
+    let vultos = |n: &Nucleo| n.visao("ana")["mapa"]["pecas"].as_array().unwrap().iter().filter(|p| p["id"] == 51).count();
+    assert_eq!(vultos(&n), 0);
+    n.mover(ana, 50, 0.45, 0.55).unwrap();
+    abrir(&mut n, ana, 1, 90).unwrap();
+    assert_eq!(vultos(&n), 1);
+    n.agir(ana, 1, AcaoPersonagem::Condicao { nome: "Lanterna acesa".into() }, &mut seis).unwrap();
+    assert_eq!(vultos(&n), 0, "apagou");
+    n.mudar("personagem", 1, |p| p["ficha"]["sentidos"] = "Visão no escuro, 18 m".into());
+    assert_eq!(vultos(&n), 1, "enxerga no escuro");
+    // Uma luz do mapa, longe, mostra o que está em volta dela.
+    let mut n = duas_salas(true);
+    let mut d = n.doc("imagem", 40).unwrap()["desenho"].clone();
+    d["luzes"] = json!([{ "x": 0.05, "y": 0.05, "casas": 2 }]);
+    n.gravar("imagem", 40, mapa_de(json!({ "desenho": d }))).unwrap();
+    assert!(ve(&n, 0.05, 0.15) && !ve(&n, 0.05, 0.75), "acesa, ela já aparece");
+}
+
+fn subir_para(n: &mut Nucleo, id: Id, nivel: usize) -> Resposta {
+    n.gravar("personagem", id, mapa_de(json!({ "nivel": nivel - 1 }))).unwrap();
+    n.agir(Papel::Mestre, id, AcaoPersonagem::SubirNivel { rolar: false }, &mut seis)
+}
+fn evoluir(n: &mut Nucleo, id: Id, mut e: Value) -> Resposta {
+    // Como chega do navegador: uma mensagem só, com a ação e o que foi escolhido lado a lado.
+    e["acao"] = json!("evoluir");
+    n.agir(Papel::Jogador("ana"), id, serde_json::from_value(e).unwrap(), &mut seis)
+}
+
+#[test]
+fn o_nivel_novo_traz_os_contadores_da_classe() {
+    let mut n = mesa();
+    n.mudar("personagem", 1, |p| {
+        p["ficha"] = json!({ "linha": ["Monge 1"], "dv": "1d8", "pv": 9, "prof": 2, "desl": "9 m", "ca": 15, "caNota": "Sem armadura", "atributos": { "FOR": 12, "DES": 17, "SAB": 14, "CON": 13 },
+            "ataques": [["Golpe desarmado", "+5", "1d6+3 contundente", ""], ["Arco curto", "+5", "1d6+3 perfurante", ""]],
+            "caracteristicas": [["Passo Leve", "Usa tantas vezes por descanso longo quanto a sua proficiência."]], "recursos": [["Passo Leve", 2, "descanso longo"]] })
+    });
+    let r = subir_para(&mut n, 1, 2).unwrap();
+    assert_eq!(r.avisos, ["Bruna subiu para o nível 2. Chegou: Pontos de Foco: 2, Metabolismo Incomum: 1, deslocamento de 12 m"]);
+    for nivel in 3..=5 {
+        n.mudar("personagem", 1, |p| p["ficha"]["linha"][0] = format!("Monge {}", nivel - 1).into());
+        subir_para(&mut n, 1, nivel).unwrap();
+    }
+    let f = p(&n, 1)["ficha"].clone();
+    assert_eq!(f["recursos"], json!([["Passo Leve", 3, "descanso longo"], ["Pontos de Foco", 5, "descanso curto"], ["Metabolismo Incomum", 1, "descanso longo"]]));
+    assert_eq!(f["ataques"], json!([["Golpe desarmado", "+6", "1d8+3 contundente", ""], ["Arco curto", "+6", "1d6+3 perfurante", ""]]));
+    assert_eq!(p(&n, 1)["subida"]["pv"], json!([27, 33]));
+    // A melhoria do nível 4 ficou esperando a escolha de quem joga.
+    assert_eq!(n.visao("ana")["meus"][0]["escolhas"], json!([["atributos", 1]]));
+    for errado in [json!({ "DES": 1 }), json!({ "DES": 3 }), json!({ "XXX": 2 })] {
+        assert!(evoluir(&mut n, 1, json!({ "que": "atributos", "mais": errado })).is_err());
+    }
+    evoluir(&mut n, 1, json!({ "que": "atributos", "mais": { "DES": 1, "CON": 1 } })).unwrap();
+    let f = p(&n, 1)["ficha"].clone();
+    assert_eq!((f["atributos"]["DES"].clone(), f["ca"].clone(), f["pv"].clone()), (json!(18), json!(16), json!(38)));
+    assert_eq!((&f["ataques"][0][1], &f["ataques"][0][2]), (&json!("+7"), &json!("1d8+4 contundente")));
+    assert_eq!(p(&n, 1)["escolhas"], json!([]));
+    assert!(evoluir(&mut n, 1, json!({ "que": "atributos", "mais": { "DES": 2 } })).is_err(), "só uma vez");
+}
+
+#[test]
+fn escolhas_do_nivel_mexem_na_ficha() {
+    let mut n = mesa();
+    n.mudar("personagem", 1, |p| {
+        p["escolhas"] = json!([["atributos", 2], ["pericias", 1], ["estilo", 1]]);
+        p["nivel"] = 4.into();
+        p["ficha"] = json!({ "linha": ["Paladina 4"], "pv": 30, "prof": 2, "ca": 18, "caNota": "Cota de malha e escudo", "pericias": ["Religião", "Atletismo"], "atributos": { "FOR": 16, "DES": 10, "CAR": 15 },
+            "ataques": [["Espada longa", "+5", "1d8+3 cortante", ""], ["Chama Sagrada", "+4", "1d8 radiante", ""]],
+            "magia": { "atributo": "Carisma", "cd": 12, "ataque": "+4", "lista": [["Truque", "Chama Sagrada", "Causa 1d8 radiante."]] } })
+    });
+    evoluir(&mut n, 1, json!({ "que": "talento", "nome": "Pé de Ferro", "texto": "Não cai fácil.", "atributo": "CAR" })).unwrap();
+    evoluir(&mut n, 1, json!({ "que": "atributos", "mais": { "FOR": 2 } })).unwrap();
+    assert!(evoluir(&mut n, 1, json!({ "que": "pericias", "pericias": ["Furtividade"] })).is_err(), "só no que já é treinado");
+    evoluir(&mut n, 1, json!({ "que": "pericias", "pericias": ["Religião"] })).unwrap();
+    evoluir(&mut n, 1, json!({ "que": "poder", "escolha": "estilo", "nome": "Estilo: Defesa", "texto": "+1 na CA." })).unwrap();
+    let x = p(&n, 1);
+    assert_eq!(x["escolhas"], json!([]));
+    assert_eq!(x["ficha"]["ataques"], json!([["Espada longa", "+6", "1d8+4 cortante", ""], ["Chama Sagrada", "+5", "1d8 radiante", ""]]));
+    assert_eq!((x["ficha"]["ca"].clone(), x["ficha"]["magia"]["cd"].clone(), x["ficha"]["magia"]["ataque"].clone()), (json!(19), json!(13), json!("+5")));
+    assert_eq!(x["ficha"]["especialidades"], json!(["Religião"]));
+    subir_para(&mut n, 1, 5).unwrap();
+    assert_eq!(p(&n, 1)["ficha"]["ataques"][1], json!(["Chama Sagrada", "+6", "2d8 radiante", ""]));
+    assert_eq!(p(&n, 1)["ficha"]["magia"]["lista"][0][2], "Causa 2d8 radiante.");
+}
+
+#[test]
+fn o_turno_lembra_o_que_ja_foi_usado() {
+    let mut n = lutando();
+    let mut k = n.combate().unwrap();
+    let ana = k.participantes.iter().find(|p| p.personagem == Some(1)).unwrap().id;
+    k.abrir_vez(ana);
+    n.guardar_combate(Some(k));
+    n.mudar("personagem", 1, |p| p["ficha"]["recursos"] = json!([["Fúria", 1, "descanso longo"], ["Surto de Ação", 1, "descanso curto"]]));
+    let ana = Papel::Jogador("ana");
+    let turno = |n: &Nucleo| n.combate().map(|k| (k.acao, k.bonus, k.golpes)).unwrap();
+    n.usou(Some(1), "acao", "Espada", true);
+    n.usou(Some(1), "acao", "Espada", true);
+    n.usou(Some(2), "acao", "Arco", true); // fora da vez é reação
+    assert_eq!(turno(&n), ("Espada".into(), String::new(), 2));
+    // Com a ação gasta, a corrida sai da ação bônus; desistir devolve.
+    n.correr(ana, 1).unwrap();
+    assert_eq!(turno(&n).1, "Correr");
+    n.correr(ana, 0).unwrap();
+    assert_eq!(turno(&n).1, "");
+    let feito = n.marcar_turno(ana, "bonus", "Fúria", Some("Fúria".into())).unwrap();
+    assert!(feito.noticia.unwrap().ends_with("usa Fúria"));
+    assert_eq!(n.marcar_turno(ana, "bonus", "Fúria", Some("Fúria".into())).unwrap_err(), "sem_uso");
+    n.marcar_turno(ana, "acao", "", Some("Surto de Ação".into())).unwrap();
+    assert_eq!(turno(&n), (String::new(), "Fúria".into(), 0));
+    assert!(n.marcar_turno(Papel::Jogador("beto"), "acao", "Esquivar", None).is_err());
+    n.proximo_turno(ana).unwrap();
+    assert_eq!(turno(&n), (String::new(), String::new(), 0));
+}
+
+#[test]
+fn quem_espera_na_sala_aparece_quando_e_visto() {
+    let mut n = duas_salas(false);
+    let mapa = id_em(n.doc("peca", 50).unwrap(), "mapa").unwrap();
+    let guarda = |x: f64, y: f64, bando: &str| mapa_de(json!({ "mapa": mapa, "criatura": 7, "nome": "Vulto", "x": x, "y": y, "casas": 1, "revelada": false, "espera": true, "bando": bando }));
+    let (x, y) = { let p = n.doc("peca", 50).unwrap(); (numero(p, "x"), numero(p, "y")) };
+    n.mudar("imagem", mapa, |i| i["desenho"]["nevoa"] = false.into());
+    n.gravar("peca", 900, guarda(x, y, "Sala 1")).unwrap();
+    n.gravar("peca", 901, guarda(0.95, 0.5, "Sala 2")).unwrap();
+    n.gravar("peca", 902, guarda(0.9, 0.5, "Sala 2")).unwrap();
+    n.mover(Papel::Mestre, 50, x, y).unwrap();
+    let visto = |n: &Nucleo, id: Id| { let p = n.doc("peca", id).unwrap(); (ligado(p, "revelada"), ligado(p, "espera")) };
+    assert_eq!(visto(&n, 900), (true, false));
+    assert_eq!((visto(&n, 901), visto(&n, 902)), ((false, true), (false, true)), "a parede tapa");
+    n.mover(Papel::Mestre, 50, 0.85, 0.5).unwrap();
+    assert_eq!((visto(&n, 901), visto(&n, 902)), ((true, false), (true, false)));
 }

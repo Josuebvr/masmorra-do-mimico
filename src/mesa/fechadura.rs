@@ -24,6 +24,18 @@ pub enum Jeito {
 pub(super) fn e_porta(b: &Value) -> bool {
     matches!(texto(b, "tipo"), "porta" | "grade")
 }
+/// Alguma parte dele está fora da névoa? A porta fica em cima da linha: basta ver um dos lados.
+pub(super) fn a_vista(b: &Value, casas: f64, prop: f64, aberto: impl Fn([f64; 2]) -> bool) -> bool {
+    let (larg, alt) = (numero(b, "larg"), numero(b, "alt"));
+    let folga = |n: f64| (n / 2.0 - 0.25).clamp(0.0, 10.0);
+    let (dx, dy) = match e_porta(b) {
+        true if larg <= alt => (0.4, 0.0),
+        true => (0.0, 0.4),
+        false => (folga(larg), folga(alt)),
+    };
+    let meio = [numero(b, "x"), numero(b, "y")];
+    [(0.0, 0.0), (-dx, -dy), (dx, dy), (-dx, dy), (dx, -dy)].into_iter().any(|(x, y)| aberto([meio[0] + x / casas, meio[1] + y / casas / prop]))
+}
 fn o_que_e(b: &Value) -> &'static str {
     match texto(b, "tipo") {
         "porta" => "a porta",
@@ -48,7 +60,7 @@ struct Teste {
 }
 
 impl Nucleo {
-    fn carrega(p: &Value, nomes: &[&str]) -> bool {
+    pub(super) fn carrega(p: &Value, nomes: &[&str]) -> bool {
         let soltos = texto(p, "inventario").to_lowercase();
         let bolsa = textos(&p["ficha"], "equipamento").into_iter().map(|t| t.to_lowercase());
         bolsa.chain([soltos]).any(|t| nomes.iter().any(|n| t.contains(n)))
@@ -105,6 +117,7 @@ impl Nucleo {
                 return Err("ja_tentou");
             }
             k.tentou = true;
+            k.acao = "Abrir uma tranca".into();
             self.guardar_combate(Some(k));
         }
         let r = dados::rolar(&if bonus == 0 { "d20".into() } else { format!("d20{bonus:+}") }, modo, false, dado).ok_or("dados_invalidos")?;
@@ -136,6 +149,9 @@ impl Nucleo {
             b["aberto"] = (!aberta).into();
             b["trancado"] = false.into();
         });
+        if !aberta {
+            self.grupo_olha();
+        }
         Ok(Feito::default())
     }
 
@@ -173,7 +189,7 @@ impl Nucleo {
     }
 
     /// As portas fechadas do mapa, das que `servem`.
-    fn fechar_portas(&self, muro: &mut Muro, mapa: Id, servem: impl Fn(&Value) -> bool) {
+    pub(super) fn fechar_portas(&self, muro: &mut Muro, mapa: Id, servem: impl Fn(&Value) -> bool) {
         for (_, b) in self.todos("bau").filter(|(_, b)| e_porta(b) && id_em(b, "mapa") == Some(mapa) && !ligado(b, "aberto") && servem(b)) {
             muro.fechar([numero(b, "x"), numero(b, "y")], numero(b, "larg"), numero(b, "alt"));
         }

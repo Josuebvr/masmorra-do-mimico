@@ -18,6 +18,6 @@ const editor = editorDeMapa({
   rodape: (e) => h("div", { classe: "linha g-baixar" }, chave("Com a grade", quero.grade, (v) => (quero.grade = v)), chave("Com os números", quero.numeros, (v) => (quero.numeros = v)), botao("Baixar imagem", () => baixar(e), { classe: "principal" })),
 });
 $("#raiz").replaceChildren(h("main", { classe: "g-pagina" },
-  h("header", { classe: "linha" }, h("div", { classe: "cresce" }, h("h1", null, "Gerador de mapas"), h("p", { classe: "dica" }, "Masmorras, cavernas, florestas, estradas e acampamentos prontos para jogar. Sorteie, ajuste e baixe.")), h("a", { classe: "botao", href: "/mesa/" }, "Minhas mesas"), h("a", { classe: "botao", href: "/" }, "Voltar para o site")),
+  h("header", { classe: "linha" }, h("div", { classe: "cresce" }, h("h1", null, "Gerador de mapas"), h("p", { classe: "dica" }, "Masmorras, cavernas, florestas, estradas, acampamentos, tavernas, casas e cidades prontos para jogar. Sorteie, ajuste e baixe.")), h("a", { classe: "botao", href: "/mesa/" }, "Minhas mesas"), h("a", { classe: "botao", href: "/" }, "Voltar para o site")),
   editor.el,
   h("p", { classe: "dica" }, "Vai jogar numa mesa daqui? Na cena, clique em Imagem ou mapa e depois em Gerar um mapa: ele já chega com a grade, os lugares e a névoa."), obra()));

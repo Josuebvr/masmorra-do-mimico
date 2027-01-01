@@ -8,7 +8,9 @@ import { mostrarMapa, palco, pecasDoMapa, porPecas, rostoDe, trazerTodos } from 
 import { editarDoc, formulario } from "./form.js";
 import { deslocamentoDaVez, painelLuta, participanteDaPeca, quemEstaNaVez, vidaDoParticipante } from "./mestre-combate.js";
 import { atacarAlvo, naLutaPorId } from "./alvo.js";
-import { bausDo, porBaus, prepararBaus } from "./baus.js";
+import { bausDo, porBaus, prepararBaus, vivos } from "./baus.js";
+import { QUANTOS, avistados, esperando, mapaGerado, porGuardas, tirarGuardas } from "./guardas.js";
+import { comecarBando } from "./mestre-combate.js";
 import { ePorta } from "./fechadura.js";
 import { Muro, alternarLinhas } from "./paredes.js";
 import { novoBau, painelBaus, verBau } from "./mestre-baus.js";
@@ -41,6 +43,8 @@ const mapa = new Mapa({
   clicarBau: (b) => verBau(b.id),
   moverBau: (b, x, y, medida) => gravar("bau", b.id, { x, y, solto: true, ...medida }),
   novaParede: (linhas, { casas, x, y }) => { const p = desenhoDe(atual).paredes; mudar({ paredes: { ...p, casas, x: x || 0, y: y || 0, linhas: alternarLinhas(p?.linhas, linhas) } }); },
+  novaLuz: (x, y) => mudar({ luzes: [...(desenhoDe(atual).luzes || []), { x, y, casas: mapa.alcanceDaLuz || 8 }] }),
+  tirarLuz: (i) => mudar({ luzes: desenhoDe(atual).luzes.filter((_, j) => j !== i) }),
   novoBau: (x, y, borda) => { usar("mover"); novoBau(atual, x, y, borda); },
 }, { mestre: true });
 ouvir("apontar", (e) => e.mapa === atual && mapa.ping(e.x, e.y, e.nome));
@@ -100,7 +104,7 @@ function opcoesDaPeca(p, d) {
       solta && campo("Nome que os jogadores leem", h("input", { valor: d.nome || "", onchange: (e) => gravar("peca", p.id, { nome: e.target.value }) })),
       campo("Tamanho", escolha(d.casas || 1, [[1, "Pequeno ou médio, 1 casa"], [2, "Grande, 2 casas"], [3, "Enorme, 3 casas"], [4, "Imenso, 4 casas"]], (x) => gravar("peca", p.id, { casas: +x }))),
       h("div", { classe: "dialogo-botoes" }, botao("Tirar do mapa", () => { remover(["peca", p.id]); fechar(); }, { classe: "perigo esquerda" }),
-        d.personagem == null && botao(d.revelada === false ? "Revelar aos jogadores" : "Esconder dos jogadores", fazer({ revelada: d.revelada === false }), { classe: "principal" })),
+        d.personagem == null && botao(d.revelada === false ? "Revelar aos jogadores" : "Esconder dos jogadores", fazer({ revelada: d.revelada === false, espera: false }), { classe: "principal" })),
     ];
   });
 }
@@ -123,9 +127,9 @@ export async function novoMapa() {
 }
 /** Abre o gerador numa janela. O mapa chega com a grade certa e as salas já marcadas. Devolve o número dele, ou nada. */
 export async function gerarMapa() {
-  let editorDeMapa, paraMesa, aoArLivre, TIPOS;
-  try { [{ editorDeMapa }, { paraMesa, aoArLivre, TIPOS }] = await Promise.all([import("../../mapas/js/editor.js"), import("../../mapas/js/gerar.js")]); } catch { return avisar("Não consegui abrir o gerador. Confira a conexão."); }
-  let nevoa = true, nome = "", enviando = false;
+  let editorDeMapa, paraMesa, TIPOS;
+  try { [{ editorDeMapa }, { paraMesa, TIPOS }] = await Promise.all([import("../../mapas/js/editor.js"), import("../../mapas/js/gerar.js")]); } catch { return avisar("Não consegui abrir o gerador. Confira a conexão."); }
+  let nevoa = true, escuro = false, inimigos = 0, nome = "", enviando = false;
   return dialogo("Gerar um mapa", (fechar) => {
     const usarEste = async (e) => {
       if (enviando) return;
@@ -135,25 +139,31 @@ export async function gerarMapa() {
         const blob = await new Promise((ok) => e.tela().toBlob(ok, "image/webp", 0.9));
         if (!blob) throw new Error("Não consegui montar a imagem. Tente um mapa menor.");
         const id = novoId(), campos = await subirImagem(new File([blob], "mapa.webp", { type: blob.type }));
-        if (!gravar("imagem", id, { nome: nome.trim() || (aoArLivre(e.mapa.tipo) ? TIPOS[e.mapa.tipo] : e.mapa.salas.find((s) => s.id === e.mapa.salas.filter((x) => !x.corredor).length).nome), tipo: "Mapa", ...campos, notas: `Feito no gerador de mapas. Código: ${e.mapa.codigo}`, desenho: paraMesa(e.mapa, nevoa) })) throw new Error("Sem conexão com a mesa. Tente de novo.");
+        if (!gravar("imagem", id, { nome: nome.trim() || (!"MC".includes(e.mapa.tipo) ? TIPOS[e.mapa.tipo] : e.mapa.salas.find((s) => s.id === e.mapa.salas.filter((x) => !x.corredor).length).nome), tipo: "Mapa", ...campos, notas: `Feito no gerador de mapas. Código: ${e.mapa.codigo}`, desenho: paraMesa(e.mapa, nevoa, escuro), baus: true, portas: true })) throw new Error("Sem conexão com a mesa. Tente de novo.");
         atual = id;
-        const quantos = await porBaus(id, e.mapa);
+        const quantos = await porBaus(id, e.mapa), salas = await porGuardas(id, e.mapa, inimigos);
         repintar();
-        avisar(["O mapa está pronto", nevoa ? ", coberto de névoa. Ela some em volta dos jogadores conforme eles andam." : ".", quantos > 0 && ` Baús, caixotes e portas para abrir: ${quantos}.`].filter(Boolean).join(""), 7000);
+        avisar(["O mapa está pronto", nevoa ? ", coberto de névoa. Ela some em volta dos jogadores conforme eles andam." : ".", quantos > 0 && ` Baús, caixotes e portas para abrir: ${quantos}.`, salas > 0 && ` Inimigos à espera em ${salas === 1 ? "1 sala" : `${salas} salas`}: só aparecem quando alguém chega.`].filter(Boolean).join(""), 7000);
         fechar(id);
       } catch (erro) { avisar(erro.message); enviando = false; e.atualizar(); }
     };
     return editorDeMapa({ rodape: (e) => h("div", { classe: "linha g-baixar" },
       h("input", { classe: "cresce", valor: nome, maxlength: 80, placeholder: "Nome do mapa", "aria-label": "Nome do mapa", oninput: (x) => (nome = x.target.value) }),
-      chave("Coberto de névoa", nevoa, (v) => (nevoa = v)), botao(enviando ? "Enviando…" : "Usar este mapa", () => usarEste(e), { classe: "principal", disabled: enviando })) }).el;
+      chave("Coberto de névoa", nevoa, (v) => (nevoa = v)), chave("Escuro", escuro, (v) => (escuro = v)), escolha(String(inimigos), QUANTOS, (v) => (inimigos = +v), { "aria-label": "Inimigos nas salas", title: "Na medida do nível do grupo. Ficam escondidos até alguém chegar" }), botao(enviando ? "Enviando…" : "Usar este mapa", () => usarEste(e), { classe: "principal", disabled: enviando })) }).el;
   }, { classe: "gigante" });
 }
 const outroMapa = async () => {
   const f = await dialogo("Novo mapa", (fechar) => h("div", { classe: "escolhas" },
-    h("button", { type: "button", onclick: () => fechar(gerarMapa) }, h("b", null, "Gerar um mapa"), h("small", null, "Masmorra, caverna, floresta, estrada ou acampamento, sorteado na hora.")),
+    h("button", { type: "button", onclick: () => fechar(gerarMapa) }, h("b", null, "Gerar um mapa"), h("small", null, "Masmorra, caverna, floresta, estrada, acampamento, taverna, casa ou cidade, sorteado na hora.")),
     h("button", { type: "button", onclick: () => fechar(novoMapa) }, h("b", null, "Enviar uma imagem"), h("small", null, "Um mapa que você já tem no computador."))));
   return f?.();
 };
+async function espalhar() {
+  const onde = atual, quanto = await dialogo("Espalhar inimigos", (fechar) => h("div", { classe: "secoes" }, h("p", { classe: "dica" }, "O site sorteia na medida do nível do grupo. Eles ficam escondidos até alguém enxergá-los, e a sala do fundo é a mais difícil."),
+    h("div", { classe: "escolhas" }, QUANTOS.slice(1).map(([n, t]) => h("button", { type: "button", onclick: () => fechar(+n) }, h("b", null, t))))));
+  const m = quanto && await mapaGerado(onde), salas = m ? await porGuardas(onde, m, quanto) : 0;
+  if (quanto) avisar(salas ? `Inimigos à espera em ${salas === 1 ? "1 sala" : `${salas} salas`}.` : "Não consegui pôr ninguém neste mapa.");
+}
 function pecaSolta() {
   const gente = [...todos("npc").map((n) => ({ nome: n.nome, publico: n.nome_publico || n.nome, retrato: n.retrato, lado: "Aliado" })), ...todos("criatura").map((n) => ({ nome: n.nome, publico: n.nome_publico || n.nome, retrato: n.retrato, lado: n.lado, casas: n.casas }))];
   dialogo("Pôr no mapa", (fechar) => [
@@ -183,6 +193,9 @@ function porPersonagens(gente) {
   porPecas(atual, gente.map((p, j) => ({ personagem: p.id, ...(lugares[j] && { x: lugares[j][0], y: lugares[j][1] }) })), entrada());
   avisar(`${gente.map((p) => p.nome).join(", ")} ${gente.length > 1 ? "entraram" : "entrou"} no mapa.`);
 }
+/** Para a próxima cena: quem falta entra junto, na entrada do mapa. */
+export const faltamNoMapa = (id) => vivos().filter((p) => !todos("peca").some((x) => x.mapa === id && x.personagem === p.id));
+export function porGrupo(id) { atual = id; const faltam = faltamNoMapa(id); if (faltam.length) porPersonagens(faltam); }
 const quemEntra = (faltam) => (faltam.length === 1 ? porPersonagens(faltam) : dialogo("Quem entra no mapa?", (fechar) => [
   h("div", { classe: "lista-gente" }, faltam.map((p) => h("button", { type: "button", onclick: () => { porPersonagens([p]); fechar(); } }, rosto(rostoDe(p), p.nome, p.cor), p.nome))),
   h("div", { classe: "dialogo-botoes" }, botao("Pôr todos", () => { porPersonagens(faltam); fechar(); }, { classe: "principal" })),
@@ -196,6 +209,19 @@ function mostrarDados() {
   mapa.mostrar(i && { id: atual, arquivo: i.arquivo, largura: i.largura, altura: i.altura, desenho: desenhoDe(atual), marcadores: i.marcadores, pecas: pecasDoMapa(atual), baus: bausDo(atual), areas: todos("area").filter((a) => a.mapa === atual) });
 }
 
+/** O grupo deu de cara com alguém: a luta começa daqui. */
+const aVista = () => avistados(atual).map((b) => h("section", { classe: "avistado", chave: "a" + b.bando, role: "status" }, icone("espadas"),
+  h("div", { classe: "cresce" }, h("b", null, `${b.bando}: o grupo avistou inimigos`), h("small", null, b.criaturas.map(([id, n]) => `${n > 1 ? `${n}× ` : ""}${doc("criatura", id).nome}`).join(", "))),
+  botao(doc("combate", 0) ? "Entram na luta" : "Começar a luta", () => comecarBando(b, atual), { classe: "ouro" }),
+  botaoIcone("lixo", "Tirar estes do mapa", () => remover(...b.pecas.map((p) => ["peca", p.id])))));
+/** Em outra aba, o mestre fica sabendo na hora. */
+const jaVistos = new Set();
+export function avisarAvistados() {
+  const p = palco();
+  if (p.modo !== "mapa" || p.mapa == null) return;
+  for (const { bando } of avistados(p.mapa)) { const k = `${p.mapa}:${bando}`; if (!jaVistos.has(k)) { jaVistos.add(k); avisar(`${bando}: o grupo avistou inimigos. Comece a luta na aba Mapa.`, 7000); } }
+}
+
 export function abaMapa(refazer) {
   repintar = refazer;
   const lista = mapas(), noAr = palco().modo === "mapa" ? palco().mapa : null;
@@ -207,12 +233,13 @@ export function abaMapa(refazer) {
   const d = desenhoDe(atual), f = mapa.ferramenta, faltam = deFora();
   mostrarDados();
   const bt = ([id, ic, nome, t]) => h("button", { type: "button", chave: "f" + id, title: t, "aria-pressed": String(f === id), onclick: () => usar(f === id ? "mover" : id) }, icone(ic), h("span", null, nome));
-  const extras = [["cobrir", "semOlho", "Cobrir", "Cobrir de névoa com o pincel"], ["poligono", "poligono", "Nova sala", "Desenhar uma sala"], ["area", "chama", "Área", "Área de efeito"], ["bau", "bolsa", "Baú ou porta", "Pôr um baú, caixote, barril, porta ou grade"], ["parede", "parede", "Paredes", "Desenhar paredes, que seguram os jogadores"], ["marcador", "marca", "Marcador", "Pôr um marcador"], ["grade", "grade", "Grade", "Acertar a grade pelo desenho do mapa"]];
+  const extras = [["cobrir", "semOlho", "Cobrir", "Cobrir de névoa com o pincel"], ["poligono", "poligono", "Nova sala", "Desenhar uma sala"], ["area", "chama", "Área", "Área de efeito"], ["bau", "bolsa", "Baú ou porta", "Pôr um baú, caixote, barril, porta ou grade"], ["parede", "parede", "Paredes", "Desenhar paredes, que seguram os jogadores"], ...(d.escuro ? [["luz", "chama", "Luz", "Pôr uma tocha, fogueira ou janela"]] : []), ["marcador", "marca", "Marcador", "Pôr um marcador"], ["grade", "grade", "Grade", "Acertar a grade pelo desenho do mapa"]];
   const abertas = todasFerramentas || extras.some(([id]) => id === f);
   const dicas = {
     sala: d.salas.length ? "Clique numa sala para abrir ou cobrir." : "Este mapa não tem salas. Desenhe uma em Mais, Nova sala.", poligono: "Clique nos cantos e feche no primeiro, ou arraste à mão livre.",
     abrir: "Pinte por onde o grupo passou.", cobrir: "Pinte o que deve voltar a ficar coberto.", regua: "Arraste para medir.", apontar: "Clique: todos veem o ponto piscar.",
     parede: "Arraste de canto a canto: em linha reta faz um muro, na diagonal faz uma sala. Repetir o mesmo traço apaga. As portas se põem em Baú ou porta.",
+    luz: "Clique para pôr uma luz. Clique nela para apagar.",
     marcador: "Clique onde fica o marcador.", bau: "Clique onde fica o baú, o caixote ou a porta. A porta vai para a linha mais perto.", area: "Clique na origem e arraste na direção.",
   };
   return h("div", { classe: "aba-mapa", chave: "aba-mapa" },
@@ -223,6 +250,7 @@ export function abaMapa(refazer) {
       botao("Mostrar este ponto a todos", () => trazerTodos(mapa.vista, mapa.el.clientWidth / mapa.medidas().larg), { title: "A tela dos jogadores vem para este ponto. Não põe peças." }),
       botaoIcone("mais", "Outro mapa", outroMapa),
       botaoIcone("engrenagem", "Nome e notas do mapa", () => editarDoc("imagem", atual, "Mapa", [["nome", "Nome", "texto", { largo: true }], ["ato", "Ato", "numero"], ["notas", "Notas, só para você", "area"]]))),
+    h("div", { classe: "avistados", chave: "avistados" }, aVista()),
     h("div", { classe: "mapa-corpo" },
       h("div", { classe: "mapa-area", chave: "area" }, mapa.el,
         h("div", { classe: "ferramentas" }, [["mover", "mover", "Mover", "Mover peças"], d.salas.length > 0 && ["sala", "sala", "Salas", "Abrir ou cobrir uma sala"], d.nevoa && ["abrir", "pincel", "Abrir", "Abrir a névoa com o pincel"], ["regua", "regua", "Medir", "Medir distância"], ["apontar", "alvo", "Apontar", "Apontar para todos"], ...(abertas ? extras : [])].filter(Boolean).map(bt),
@@ -230,13 +258,16 @@ export function abaMapa(refazer) {
           h("button", { type: "button", chave: "mais", "aria-expanded": String(abertas), onclick: () => { todasFerramentas = !abertas; if (abertas) usar("mover"); else refazer(); } }, icone(abertas ? "fechar" : "mais"), h("span", null, abertas ? "Menos" : "Mais"))),
         (dicas[f] || ["abrir", "cobrir", "area", "grade"].includes(f)) && h("div", { classe: "opcoes-ferramenta" }, dicas[f],
           (f === "abrir" || f === "cobrir") && h("label", null, " Tamanho ", h("input", { type: "range", min: 0.01, max: 0.15, step: 0.005, valor: mapa.raio, oninput: (e) => { mapa.raio = +e.target.value; mapa.desenhar(); } })),
+          f === "luz" && escolha(mapa.alcanceDaLuz || 8, [[2, "Vela, 2 casas"], [4, "Brasa, 4 casas"], [8, "Tocha ou fogueira, 8 casas"], [12, "Lustre ou janela, 12 casas"], [24, "Luz do dia, 24 casas"]], (x) => (mapa.alcanceDaLuz = +x), { "aria-label": "Tamanho da luz" }),
           f === "area" && [escolha(mapa.forma, [["esfera", "Esfera"], ["cone", "Cone"], ["linha", "Linha"], ["cubo", "Cubo"]], (x) => (mapa.forma = x)), h("input", { type: "number", min: 1.5, step: 1.5, valor: mapa.tamanho, "aria-label": "Metros", onchange: (e) => (mapa.tamanho = +e.target.value || 6) }), " m"],
           f === "grade" && ["Arraste por cima de ", h("input", { type: "number", min: 1, max: 50, valor: mapa.casasDoGesto || 5, "aria-label": "Casas", onchange: (e) => (mapa.casasDoGesto = +e.target.value || 5) }), " casas do desenho, de canto a canto."])),
       lado));
 }
-/** Na trilha de quem andou, só o último trecho volta a ficar coberto. */
+/** Na trilha de quem andou, só o último trecho volta a ficar coberto; no que o grupo viu, só a última descoberta. */
 const semUltimo = (passos) => {
   const ultimo = passos.at(-1), v = ultimo.peca != null ? ultimo.pontos.split(" ") : [];
+  const corte = ultimo.casas?.lastIndexOf(";");
+  if (corte > 0) return [...passos.slice(0, -1), { ...ultimo, casas: ultimo.casas.slice(0, corte) }];
   return v.length > 2 ? [...passos.slice(0, -1), { ...ultimo, pontos: v.slice(0, -1).join(" ") }] : passos.slice(0, -1);
 };
 function painelMapa() {
@@ -244,9 +275,10 @@ function painelMapa() {
   const grupo = todos("personagem").map((p) => ({ personagem: p.id })), inimigos = (k?.participantes || []).filter((p) => p.personagem == null).map((p) => ({ participante: p.id, casas: p.ficha.casas || 1 }));
   return [
     h("h3", null, "Peças"),
-    h("div", { classe: "pilha" }, grupo.length > 0 && botao("Pôr o grupo", () => porPecas(atual, grupo, entrada())), inimigos.length > 0 && botao("Pôr os inimigos da luta", () => porPecas(atual, inimigos, centro())), botao("Pôr outra peça", pecaSolta)),
+    h("div", { classe: "pilha" }, grupo.length > 0 && botao("Pôr o grupo", () => porPecas(atual, grupo, entrada())), inimigos.length > 0 && botao("Pôr os inimigos da luta", () => porPecas(atual, inimigos, centro())), botao("Pôr outra peça", pecaSolta),
+      /Código: /.test(i.notas || "") && !esperando(atual).length && botao("Espalhar inimigos pelas salas", espalhar), esperando(atual).length > 0 && botao(`Tirar quem espera nas salas (${esperando(atual).length})`, async () => { if (await confirmar("Tirar os inimigos", "Saem só os que os jogadores ainda não viram.", "Tirar")) tirarGuardas(atual); })),
     h("ul", { classe: "simples" }, pecasDoMapa(atual).map((p) => h("li", { chave: "p" + p.id, classe: "linha-sala" }, h("button", { type: "button", title: "Ir até a peça", classe: p.revelada === false || p.oculto ? "oculta" : "", onclick: () => mapa.focar(p.x, p.y) }, rosto(p.mini, p.nome, p.cor), p.nome),
-      p.personagem == null && p.participante == null && botaoIcone(p.revelada === false ? "semOlho" : "olho", p.revelada === false ? "Escondida. Revelar aos jogadores" : "Os jogadores veem. Esconder", () => gravar("peca", p.id, { revelada: p.revelada === false })),
+      p.personagem == null && p.participante == null && botaoIcone(p.revelada === false ? "semOlho" : "olho", p.revelada === false ? "Escondida. Revelar aos jogadores" : "Os jogadores veem. Esconder", () => gravar("peca", p.id, { revelada: p.revelada === false, espera: false })),
       botaoIcone("engrenagem", `Opções de ${p.nome || "peça"}`, () => opcoesDaPeca(p, doc("peca", p.id)))))),
     painelBaus(atual, (x, y) => mapa.focar(x, y), () => usar("bau")),
     h("h3", null, "Paredes"),
@@ -256,7 +288,11 @@ function painelMapa() {
     h("h3", null, "Névoa"),
     chave("Cobrir este mapa de névoa", d.nevoa, (v) => mudar({ nevoa: v })),
     d.nevoa && chave("Some em volta de quem anda", d.segue !== false, (v) => mudar({ segue: v })),
-    d.nevoa && d.segue !== false && campo("Até onde o grupo enxerga", escolha(d.visao || 4, [[2, "Perto, 2 casas"], [4, "Normal, 4 casas"], [6, "Longe, 6 casas"], [10, "Muito longe, 10 casas"]], (x) => mudar({ visao: +x }))),
+    d.nevoa && d.segue !== false && !d.escuro && campo("Até onde o grupo enxerga", escolha(d.visao || 4, [[2, "Perto, 2 casas"], [4, "Normal, 4 casas"], [6, "Longe, 6 casas"], [10, "Muito longe, 10 casas"], [24, d.paredes?.linhas && !d.paredes.soltas ? "A sala toda, até as paredes" : "Até 24 casas"]], (x) => mudar({ visao: +x }))),
+    h("h3", null, "Luz"),
+    chave("Este lugar é escuro", !!d.escuro, (v) => mudar({ escuro: v })),
+    h("p", { classe: "dica" }, d.escuro ? "Cada um vê só até onde vai a própria luz ou a visão no escuro. Quem espreita no escuro não aparece para os jogadores. Tocha, lanterna e o truque Luz se acendem na ficha." : "Ligue em cavernas e masmorras sem luz: aí tochas e visão no escuro passam a contar."),
+    d.escuro && h("div", { classe: "pilha" }, botao("Pôr uma luz no mapa", () => usar("luz")), d.luzes?.length > 0 && botao(`Apagar as luzes do mapa (${d.luzes.length})`, () => mudar({ luzes: [] }))),
     h("ul", { classe: "simples" }, d.salas.map((s) => {
       const aberta = [...d.passos].reverse().find((p) => p.sala === s.id)?.abre;
       return h("li", { classe: "linha-sala", chave: "s" + s.id }, h("button", { type: "button", "aria-pressed": String(!!aberta), title: aberta ? "Cobrir" : "Abrir", onclick: () => gravar("imagem", atual, { desenho: alternarSala({ ...d, nevoa: true }, s.id) }) }, h("span", { classe: "luz" + (aberta ? " acesa" : "") }), s.nome),

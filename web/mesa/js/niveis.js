@@ -1,12 +1,10 @@
 /* Níveis e XP pelas regras de 2024: as tabelas, e o que o mestre e o jogador veem delas.
    Quem soma o XP e sobe o nível é o servidor (src/mesa/progresso.rs). */
 
-import { doc, enviar, mesa } from "./conexao.js";
+import { doc, enviar, mesa, ouvir } from "./conexao.js";
 import { botao, dialogo, h, sinal } from "./base.js";
-import { chegam } from "./escolhas.js";
+import { abrirSubida, faltaEscolher } from "./subida.js";
 import { LIMIARES } from "./tabelas.js";
-import { maiorCirculo, quantasMagias } from "./magias.js";
-import { classeDe } from "./equipamento.js";
 export * from "./tabelas.js";
 
 export const mil = (n) => n.toLocaleString("pt-BR");
@@ -22,20 +20,6 @@ export function barraXp(p) {
   return h("div", { classe: "barra xp", role: "img", "aria-label": texto }, h("i", { estilo: { width: `${Math.round(parte * 100)}%` } }), h("span", null, texto));
 }
 
-/** O que muda no nível novo, além do que o servidor já faz sozinho. */
-function lembretes(novo, f) {
-  const novas = chegam(f, novo), classe = classeDe(f), q = quantasMagias(classe, novo), antes = quantasMagias(classe, novo - 1), circulo = maiorCirculo(classe, novo);
-  return [
-    novas.length && `Entra sozinho na ficha: ${novas.join(", ")}.`,
-    q && `Magias: ${q.truques ? `${q.truques} truques e ` : ""}${q.magias} preparadas${q.magias + q.truques > antes.magias + antes.truques ? `, ${q.magias + q.truques - antes.magias - antes.truques} a mais` : ""}. ${circulo > maiorCirculo(classe, novo - 1) ? `Chegou o ${circulo}º círculo!` : `Até o ${circulo}º círculo.`} Use Escolher magias, na ficha.`,
-    `Escolha as novidades da sua classe neste nível: características${q ? " e espaços de magia" : ""}.`,
-    novo === 3 && !novas.length && "No nível 3 toda classe escolhe a subclasse.",
-    [4, 8, 12, 16].includes(novo) && "Escolha um talento ou aumente atributos. Se o modificador de Constituição subir, some 1 PV por nível.",
-    novo === 19 && "Escolha uma dádiva épica.",
-    [5, 11, 17].includes(novo) && "Os truques de dano ficam mais fortes.",
-    [5, 9, 13, 17].includes(novo) && "A proficiência aumentou: some 1 ao bônus dos ataques, à CD e ao ataque de magia escritos na ficha. Os poderes usados tantas vezes quanto a proficiência ganham mais um uso.",
-  ].filter(Boolean);
-}
 export async function subirDeNivel(p, mestre = false) {
   const nivel = nivelDe(p), novo = nivel + 1, f = p.ficha || {}, con = Math.floor(((f.atributos?.CON ?? 10) - 10) / 2);
   const lados = +(/^\s*\d+\s*d\s*(\d+)\s*$/.exec(f.dv || "")?.[1] || 0), extra = f.pvNivel || 0, fixo = Math.max(1, lados / 2 + 1 + con) + extra;
@@ -45,10 +29,12 @@ export async function subirDeNivel(p, mestre = false) {
     h("div", { classe: "dialogo-botoes meio" }, lados
       ? [botao(`Rolar 1d${lados}${con + extra ? sinal(con + extra) : ""}`, () => fechar("rolar")), botao(`Fixo: +${fixo} PV`, () => fechar("fixo"), { classe: "principal" })]
       : botao(`Subir para o nível ${novo}`, () => fechar("fixo"), { classe: "principal" })),
-    h("h3", null, "Depois, na ficha"),
-    h("ul", { classe: "lembretes" }, lembretes(novo, f).map((t) => h("li", null, t))),
+    h("p", { classe: "dica" }, "Poderes, contadores, magias e proficiência entram sozinhos na ficha. Em seguida você vê o que mudou e faz as escolhas do nível."),
   ]);
-  if (como) enviar({ tipo: "personagem", id: p.id, acao: "subir_nivel", rolar: como === "rolar" });
+  if (!como || !enviar({ tipo: "personagem", id: p.id, acao: "subir_nivel", rolar: como === "rolar" }) || !mestre) return;
+  // A tela de quem joga abre sozinha quando o nível muda (jogador.js). A do mestre, só para quem ele subiu.
+  const parar = ouvir("docs", (t) => { if (t.has("personagem") && doc("personagem", p.id)?.nivel === novo) { parar(); abrirSubida(p.id, true); } });
+  setTimeout(parar, 8000);
 }
 
 /** A faixa de XP da ficha. */
@@ -58,5 +44,6 @@ export function progresso(p, mestre) {
     sobe && !mesa.ver && (mestre || mesa.visao.config?.subir_sozinho !== false
       ? botao(`Subir para o nível ${nivel + 1}`, () => subirDeNivel(p, mestre), { classe: "principal" })
       : h("p", null, `Você já tem XP para o nível ${nivel + 1}. Combine com o mestre quando subir.`)),
+    faltaEscolher(p) > 0 && !mesa.ver && botao(faltaEscolher(p) > 1 ? `Fazer ${faltaEscolher(p)} escolhas do nível` : "Fazer a escolha do nível", () => abrirSubida(p.id, mestre), { classe: "ouro" }),
     !sobe && h("small", null, nivel < 20 && `Faltam ${mil(LIMIARES[nivel] - xpDe(p))} XP`, g && `${nivel < 20 ? " · " : ""}último: ${comSinal(g.n)}${g.motivo ? `, ${g.motivo}` : ""}`));
 }

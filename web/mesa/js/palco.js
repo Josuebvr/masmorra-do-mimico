@@ -5,6 +5,7 @@ import { avisar, novoId } from "./base.js";
 import { subir } from "./arquivos.js";
 import { comporPublica, ondeMudou } from "./mapa.js";
 import { prepararBaus } from "./baus.js";
+import { pvDe } from "./mira.js";
 
 export const palco = () => doc("palco", 0) || {};
 export const comPalco = (campos) => gravar("palco", 0, { vez: Date.now(), escondido: false, ...campos });
@@ -109,7 +110,7 @@ export function pecasDoMapa(mapa) {
   return todos("peca").filter((p) => p.mapa === mapa).map((p) => {
     if (p.personagem != null) {
       const x = doc("personagem", p.personagem) || {};
-      return { ...p, nome: x.nome, cor: x.cor, lado: "personagem", mini: rostoDe(x), caido: (x.ferimento || 0) >= (x.ficha?.pv || 1), ativo: vez?.personagem === p.personagem };
+      return { ...p, nome: x.nome, cor: x.cor, lado: "personagem", mini: rostoDe(x), caido: pvDe(x) === 0, ativo: vez?.personagem === p.personagem };
     }
     const x = p.participante != null && k?.participantes.find((y) => y.id === p.participante);
     if (x) return { ...p, nome: x.ficha.nome, lado: x.ficha.lado, mini: mini(p.retrato ?? x.ficha.retrato), caido: x.ficha.pv > 0 && x.ferimento >= x.ficha.pv, oculto: x.oculto, ativo: vez?.id === x.id };

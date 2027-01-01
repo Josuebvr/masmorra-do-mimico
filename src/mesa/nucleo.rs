@@ -6,7 +6,7 @@
 //! nenhum: recebe a **visão** dele, montada aqui campo por campo. O que não está escrito em
 //! `visao` não sai do servidor.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -38,6 +38,17 @@ use descanso::EXAUSTO;
 #[path = "fechadura.rs"]
 mod fechadura;
 pub use fechadura::Jeito;
+#[path = "encanto.rs"]
+mod encanto;
+use encanto::{Encanto, Marca, Salva};
+#[path = "luz.rs"]
+mod luz;
+#[path = "classe.rs"]
+mod classe;
+/// O que já foi usado neste turno.
+#[path = "turno.rs"]
+mod turno;
+pub use classe::Evolucao;
 #[path = "magia.rs"]
 mod magia;
 pub use magia::Conjuro;
@@ -54,6 +65,7 @@ pub const TIPOS: &[&str] = &[
 
 const CONCENTRANDO: &str = "Concentrando";
 const INCONSCIENTE: &str = "Inconsciente";
+const CORRER: &str = "Correr";
 /// Com uma destas, o deslocamento é zero.
 const PRENDEM: &[&str] = &["Agarrado", "Contido", INCONSCIENTE, "Paralisado", "Petrificado"];
 /// Quem tem uma destas não consegue se concentrar.
@@ -143,6 +155,8 @@ pub enum AcaoPersonagem {
     Abrir { bau: Id },
     /// Testa para abrir o que está trancado: com ferramentas de ladrão ou na força.
     Destrancar { bau: Id, jeito: Jeito, #[serde(default)] modo: Modo },
+    /// Acende uma tocha, vela, lâmpada ou lanterna da bolsa.
+    Acender { fonte: String },
     /// Uma magia sem alvo a ferir ou curar. Com alvo, o conjuro vai junto do ataque.
     Conjurar(Conjuro),
     DescansoCurto,
@@ -151,6 +165,8 @@ pub enum AcaoPersonagem {
     Exaustao { n: i32 },
     Reviver,
     SubirNivel { #[serde(default)] rolar: bool },
+    /// Resolve uma escolha do nível: atributos, talento, perícias, estilo…
+    Evoluir(Evolucao),
 }
 
 #[derive(Deserialize, Debug)]
@@ -227,6 +243,8 @@ pub struct Participante {
     pub lendarias_gastas: u32,
     pub resistencias_gastas: u32,
     pub fase: usize,
+    /// Efeitos de magia, pelo nome da marca que está em `condicoes`.
+    pub magias: BTreeMap<String, Encanto>,
     /// O personagem da vez quando a criatura caiu. É palpite: o mestre corrige no fim da luta.
     pub derrubado_por: Option<Id>,
 }
@@ -263,6 +281,10 @@ pub struct Combate {
     /// Quantas vezes correu neste turno: cada uma soma o deslocamento de novo.
     pub corridas: u32,
     pub sem_limite: bool,
+    /// O que usou a ação e a ação bônus deste turno, e quantos ataques ela já fez.
+    pub acao: String,
+    pub bonus: String,
+    pub golpes: u32,
     /// Já usou a ação deste turno tentando abrir algo trancado.
     pub tentou: bool,
     /// Personagens que já gastaram um espaço de magia neste turno.
@@ -287,6 +309,7 @@ impl Combate {
     fn abrir_vez(&mut self, id: Id) {
         (self.vez, self.andou, self.corridas, self.sem_limite, self.tentou) = (id, 0.0, 0, false, false);
         self.gastaram.clear();
+        (self.acao, self.bonus, self.golpes) = (String::new(), String::new(), 0);
     }
     fn personagem_da_vez(&self) -> Option<Id> {
         (self.rodada > 0).then(|| self.participantes.iter().find(|p| p.id == self.vez)?.personagem).flatten()
@@ -359,7 +382,12 @@ impl Nucleo {
             _ => Map::new(),
         };
         corpo.extend(campos);
-        self.por(tipo, id, Value::Object(corpo));
+        let corpo = Value::Object(corpo);
+        let olha = Self::muda_a_vista(tipo, self.doc(tipo, id), &corpo);
+        self.por(tipo, id, corpo);
+        if olha {
+            self.grupo_olha();
+        }
         Ok(())
     }
 
@@ -438,7 +466,7 @@ impl Nucleo {
         Self::modificador(p, atributo) + if treinado { inteiro(&p["ficha"], "prof") } else { 0 }
     }
     fn pv_max(p: &Value) -> i32 {
-        inteiro(&p["ficha"], "pv").max(1)
+        inteiro(&p["ficha"], "pv").max(1) + Self::pv_de_magia(p)
     }
     fn pv(p: &Value) -> i32 {
         (Self::pv_max(p) - inteiro(p, "ferimento")).max(0)
@@ -561,7 +589,9 @@ impl Nucleo {
                 self.mudar("personagem", id, |p| p["ferimento"] = (Self::pv_max(p) - 1).into());
                 self.acordar(id);
             }
+            AcaoPersonagem::Acender { fonte } => return self.acender(id, &fonte, dado),
             AcaoPersonagem::Conjurar(c) => return self.conjurar_sem_alvo(quem, id, c),
+            AcaoPersonagem::Evoluir(evolucao) => return self.evoluir(id, evolucao),
             AcaoPersonagem::SubirNivel { rolar } => return self.subir_de_nivel(quem, id, rolar, dado),
         }
         Ok(feito)
@@ -664,12 +694,16 @@ impl Nucleo {
             if condicao == CONCENTRANDO {
                 p["concentra"] = Value::Null;
             }
+            Self::desfazer_encanto(p, condicao);
         });
         if let Some(mut k) = self.combate() {
             if let Some(x) = k.do_personagem(id) {
                 esquecer(x, condicao);
             }
             self.guardar_combate(Some(k));
+        }
+        if condicao == CONCENTRANDO {
+            self.soltar_encantos_de(id);
         }
     }
 
@@ -756,6 +790,7 @@ impl Nucleo {
             p.prazos.retain(|x| x.rodadas > 0);
             if p.personagem.is_none() {
                 p.condicoes.retain(|c| !acabaram.contains(c));
+                p.magias.retain(|c, _| !acabaram.contains(c));
             }
         }
         let personagem = k.personagem_da_vez();
@@ -967,6 +1002,7 @@ impl Nucleo {
                     resumo += &format!(" XP: {}.", quem.join(", "));
                     feito = self.premiar(premio, agora)?;
                 }
+                self.acabar_efeitos(&k);
                 self.soltar_pecas(limpar);
                 self.voltar_musica(&k, agora);
                 if k.rodada > 0 {
@@ -1015,6 +1051,8 @@ impl Nucleo {
             let criatura = p.ficha["criatura"].clone();
             self.mudar("peca", peca, |v| {
                 v["participante"] = Value::Null;
+                // Quem já lutou não volta ao aviso de "o grupo avistou inimigos".
+                v["bando"] = Value::Null;
                 v["nome"] = nome.into();
                 v["lado"] = lado;
                 v["criatura"] = criatura;
@@ -1063,7 +1101,20 @@ impl Nucleo {
         if let Papel::Jogador(_) = quem {
             self.conferir_dono(quem, k.personagem_da_vez().ok_or(SEM_PERMISSAO)?)?;
         }
-        k.corridas = vezes.min(3);
+        let vezes = vezes.min(3);
+        if vezes > k.corridas {
+            // Com a ação já gasta, correr só pode ter vindo da ação bônus.
+            let onde = if k.acao.is_empty() { &mut k.acao } else { &mut k.bonus };
+            if onde.is_empty() {
+                *onde = CORRER.into();
+            }
+        } else if vezes < k.corridas {
+            let onde = if k.bonus == CORRER { &mut k.bonus } else { &mut k.acao };
+            if onde == CORRER {
+                onde.clear();
+            }
+        }
+        k.corridas = vezes;
         self.guardar_combate(Some(k));
         Ok(Feito::default())
     }
@@ -1100,10 +1151,14 @@ impl Nucleo {
                 rota = self.a_pe(m, &desenho, prop, de, [x, y])?;
             }
         }
-        let pontos = rota.as_ref().map_or_else(|| vec![de, [x, y]], |r| r.pontos.clone());
         // A névoa some em volta de quem é do grupo, no mapa que está na tela.
-        let abre = personagem.is_some() && !self.sem_mestre && desenho.segue();
-        let caminho = id_em(p, "mapa").filter(|m| abre && self.mapa_ativo().is_some_and(|a| a.0 == *m)).and_then(|m| Some((m, pontos.windows(2).find_map(|t| desenho.abrir_caminho(t[0], t[1], prop))?)));
+        let ve = id_em(p, "mapa").filter(|m| personagem.is_some() && self.mapa_ativo().is_some_and(|a| a.0 == *m));
+        // O mestre põe a peça onde quer: só conta o caminho se dava para ir andando.
+        let pontos = match (&rota, id_em(p, "mapa").and_then(|m| self.muro_da_vista(m, &desenho, prop))) {
+            (Some(r), _) => r.pontos.clone(),
+            (None, Some(muro)) => muro.rota(de, [x, y], |_| true).filter(|r| r.passos <= r.direto + 2).map_or_else(|| vec![[x, y]], |r| r.pontos),
+            (None, None) => vec![de, [x, y]],
+        };
         if na_vez && let Some(k) = &mut k {
             // Quem dá a volta numa parede gasta o caminho que fez, e não a linha reta.
             let volta = rota.as_ref().filter(|r| r.passos > r.direto).map_or(0.0, |r| f64::from(r.passos) * CASA_M);
@@ -1116,8 +1171,9 @@ impl Nucleo {
             self.guardar_combate(Some(k.clone()));
         }
         self.mudar("peca", peca, |p| (p["x"], p["y"]) = (x.into(), y.into()));
-        if let Some((m, raio)) = caminho {
-            self.mudar("imagem", m, |v| pontos.windows(2).for_each(|t| andar_na_nevoa(&mut v["desenho"], peca, raio, t[0], t[1])));
+        if let Some(m) = ve {
+            self.olhar_de(m, peca, &pontos);
+            self.despertar(m);
         }
         Ok(Feito::default())
     }
@@ -1205,7 +1261,7 @@ impl Nucleo {
         for campo in [
             "nome", "epiteto", "ganho", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
             "inventario", "dinheiro", "achado", "anotacoes", "sucessos", "falhas", "ficha_aberta",
-            "curtos", "exaustao", "fome", "concentra", "conjurou",
+            "curtos", "exaustao", "fome", "concentra", "conjurou", "magias", "subida", "escolhas",
         ] {
             v[campo] = p[campo].clone();
         }
@@ -1229,6 +1285,7 @@ impl Nucleo {
         // Com névoa, só a cópia já coberta sai daqui. Sem ela ainda pronta, o jogador espera.
         let arquivo = if desenho.nevoa { &m["publica"] } else { &m["arquivo"] };
         let aberto = |v: &Value| desenho.aberto([numero(v, "x"), numero(v, "y")], prop);
+        let enxerga = self.enxerga(id, &desenho, prop);
         let pecas: Vec<Value> = self
             .todos("peca")
             .filter(|(_, p)| id_em(p, "mapa") == Some(id))
@@ -1237,7 +1294,7 @@ impl Nucleo {
                 let mut v = json!({ "id": i, "x": p["x"], "y": p["y"], "casas": casas, "nome": p["nome"], "lado": p["lado"], "mini": self.mini(id_em(p, "retrato")) });
                 let dono = id_em(p, "personagem").and_then(|x| Some((x, self.doc("personagem", x)?)));
                 let minha = dono.is_some_and(|(_, x)| texto(x, "dono") == nome);
-                let visivel = desenho.peca_aparece([numero(p, "x"), numero(p, "y")], casas, prop) && ligado(p, "revelada");
+                let visivel = desenho.peca_aparece([numero(p, "x"), numero(p, "y")], casas, prop) && ligado(p, "revelada") && (dono.is_some() || enxerga([numero(p, "x"), numero(p, "y")]));
                 if !minha && !visivel {
                     return None;
                 }
@@ -1282,7 +1339,7 @@ impl Nucleo {
         json!({
             "id": id, "nome": m["nome"], "arquivo": arquivo, "ate": m["publicaAte"], "largura": m["largura"], "altura": m["altura"],
             "grade": m["desenho"]["grade"], "pecas": pecas, "areas": areas, "marcadores": marcadores, "baus": self.visao_baus(id, &desenho, prop),
-            "paredes": self.paredes_a_vista(id, &desenho, prop),
+            "paredes": self.paredes_a_vista(id, &desenho, prop), "escuro": self.visao_da_luz(id, &desenho),
         })
     }
     /// Ocultos não entram nem deixam rastro: na vez de um deles, a marca continua em quem agiu antes.
@@ -1327,7 +1384,8 @@ impl Nucleo {
         let minha_vez = k.participantes.iter().any(|p| p.id == k.vez && meu(p));
         json!({ "rodada": rodada, "lista": ordem, "minha_vez": minha_vez, "andou": if minha_vez { json!(k.andou) } else { Value::Null },
             "limite": if minha_vez && !k.sem_limite && self.config("movimento") != "livre" { json!(self.limite(k)) } else { Value::Null },
-            "corridas": if minha_vez { k.corridas } else { 0 } })
+            "corridas": if minha_vez { k.corridas } else { 0 }, "acao": if minha_vez { k.acao.as_str() } else { "" },
+            "bonus": if minha_vez { k.bonus.as_str() } else { "" }, "golpes": if minha_vez { k.golpes } else { 0 } })
     }
     fn visao_biblioteca(&self, nome: &str) -> Value {
         let mut v = vec![];
@@ -1465,6 +1523,7 @@ fn cd_de_concentracao(dano: i32) -> i32 {
 /// O que vai embora junto com a condição.
 fn esquecer(p: &mut Participante, condicao: &str) {
     p.prazos.retain(|x| x.condicao != condicao);
+    p.magias.remove(condicao);
     if condicao == CONCENTRANDO {
         p.testes.clear();
     }

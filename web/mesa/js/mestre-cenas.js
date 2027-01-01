@@ -1,13 +1,13 @@
 /* A primeira aba, Aventura: cada cena é uma página onde o mestre escreve a história e junta o que ela usa
    (combates, mapa, personagens, tesouros e música). O texto se salva sozinho. */
 
-import { doc, gravar, remover, todos } from "./conexao.js";
-import { avisar, botao, botaoIcone, campo, confirmar, dialogo, escolha, h, icone, markdown, novoId, perguntar, vazio } from "./base.js";
+import { doc, enviar, gravar, remover, todos } from "./conexao.js";
+import { avisar, botao, botaoIcone, campo, chave, confirmar, dialogo, escolha, h, icone, markdown, novoId, perguntar, vazio } from "./base.js";
 import { escolherArquivos, imagem, rosto, subirImagem } from "./arquivos.js";
-import { comPalco, mostrarImagem, mostrarMapa, mostrarTexto, rostoDe } from "./palco.js";
+import { comPalco, mostrarImagem, mostrarMapa, mostrarTexto, palco, rostoDe } from "./palco.js";
 import { novoClima, porAmbientes, tocarClima, tocarEfeito } from "./mestre-som.js";
 import { comecarEncontro, editarCombate, resumoDoCombate } from "./mestre-combate.js";
-import { gerarMapa, novoMapa } from "./mestre-mapa.js";
+import { faltamNoMapa, gerarMapa, novoMapa, porGrupo } from "./mestre-mapa.js";
 import { editarNpc } from "./mestre-gente.js";
 import { dialogoTesouro, resumoDoTesouro } from "./tesouro.js";
 import { encarnar } from "./conversa.js";
@@ -111,6 +111,34 @@ export async function comecarCena(id) {
   if (c.clima != null) tocarClima(c.clima);
   porAmbientes(c.ambientes || []);
   if (c.efeito != null) tocarEfeito(c.efeito);
+}
+/** A cena que vem depois da que está no ar; sem nenhuma no ar, a primeira. */
+export function cenaSeguinte() {
+  const lista = emOrdem(), onde = lista.findIndex((c) => c.id === palco().cena);
+  return lista[onde + 1] || null;
+}
+/** Um clique troca mapa, música e texto. Antes, mostra ao mestre o que vem: o mapa novo aparece na hora para todos. */
+export async function proximaCena(irPara) {
+  salvar();
+  const c = cenaSeguinte();
+  if (!c) return avisar("Esta é a última cena. Escreva a próxima na aba Aventura.");
+  const ler = c.ler?.trim() || "", tipo = tipoDaImagem(c), chegam = tipo === "Mapa" ? faltamNoMapa(c.imagem).length : 0, lutas = todos("encontro").filter((e) => e.cena === c.id);
+  let texto = !!(ler && tipo), grupo = chegam > 0;
+  const foi = await dialogo(`Próxima cena: ${c.nome}`, (fechar) => h("div", { classe: "secoes" },
+    h("p", null, oQueAcontece(c)),
+    ler && h("div", { classe: "pergaminho" }, markdown(ler)),
+    doc("combate", 0) && h("p", { classe: "dica" }, "A luta que está aberta continua. Encerre-a antes, se já acabou."),
+    ler && tipo && chave("Pôr este texto na conversa, para todos", texto, (v) => (texto = v)),
+    chegam > 0 && chave(chegam === 1 ? "Pôr 1 personagem na entrada do mapa" : `Pôr os ${chegam} personagens na entrada do mapa`, grupo, (v) => (grupo = v)),
+    h("div", { classe: "dialogo-botoes" }, botao("Agora não", () => fechar()), botao("Começar a cena", () => fechar("cena"), { classe: lutas.length ? "" : "principal" }), lutas.length > 0 && botao("Começar já com a luta", () => fechar("luta"), { classe: "principal" }))));
+  if (!foi || !doc("cena", c.id)) return;
+  aberta = c.id;
+  if (grupo) porGrupo(c.imagem);
+  await comecarCena(c.id);
+  if (palco().escondido) gravar("palco", 0, { escondido: false });
+  if (texto) enviar({ tipo: "conversar", texto: ler.slice(0, 4000), para: null, como: null });
+  if (foi === "luta") return comecarEncontro(lutas[0].id, irPara);
+  if (tipo === "Mapa") irPara("mapa", c.imagem); else irPara("cenas");
 }
 function oQueAcontece(c) {
   const tipo = tipoDaImagem(c), nome = doc("imagem", c.imagem)?.nome, musica = doc("clima", c.clima)?.nome;

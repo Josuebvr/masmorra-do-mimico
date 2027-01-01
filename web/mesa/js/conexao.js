@@ -21,6 +21,7 @@ const ERROS = {
   ja_aberto: "Já está aberto, e não sobrou nada.",
   sem_ferramentas: "Faltam ferramentas de ladrão na bolsa.",
   nao_cede: "Isto não cede de jeito nenhum. Deve haver uma chave, ou outro caminho.",
+  sem_uso: "Sem usos agora. Volta com descanso.",
   ja_tentou: "Já tentou neste turno. Tente de novo no próximo.",
   arrombada: "A porta foi arrombada e não fecha mais.",
   sem_espaco: "Não sobrou espaço de magia para isso.",

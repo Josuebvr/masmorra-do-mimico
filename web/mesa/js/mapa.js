@@ -11,11 +11,16 @@ const CASA_M = 1.5;
 export const FERRAMENTAS = {
   mover: "Mover", regua: "Medir", apontar: "Apontar",
   sala: "Abrir ou fechar sala", poligono: "Desenhar sala", abrir: "Abrir a névoa", cobrir: "Cobrir de névoa",
-  area: "Área de efeito", grade: "Acertar a grade", marcador: "Marcador", bau: "Pôr um baú", parede: "Desenhar paredes",
+  area: "Área de efeito", grade: "Acertar a grade", marcador: "Marcador", bau: "Pôr um baú", parede: "Desenhar paredes", luz: "Pôr uma luz",
 };
 
 const lerPontos = (t = "") => t.trim().split(/\s+/).filter(Boolean).map((p) => p.split(",").map(Number));
 export const escreverPontos = (v) => v.map((p) => p.map((n) => n.toFixed(4)).join(",")).join(" ");
+/** "x,y,n": a casa em que começa e quantas seguem na mesma linha. */
+const lerCorridas = (t = "") => t.split(/[\s;]+/).filter(Boolean).map((p) => p.split(",").map(Number));
+/** Uma corrida em frações do mapa, com uma folga que deixa ver a parede. */
+const FOLGA = 0.22;
+const retangulo = ([x, y, n], [c, ox, oy], prop) => [(x + ox - FOLGA) / c, (y + oy - FOLGA) / c / prop, (x + ox + n + FOLGA) / c, (y + oy + 1 + FOLGA) / c / prop];
 const casasDa = (g) => Math.min(300, Math.max(4, g?.casas || 30));
 
 function dentro(v, [x, y]) {
@@ -66,6 +71,13 @@ function pintarNevoa(c, desenho, L, A) {
   c.lineCap = c.lineJoin = "round";
   c.strokeStyle = "#0b0714";
   for (const p of desenho.passos || []) {
+    if (p.casas) {
+      c.globalCompositeOperation = p.abre ? "destination-out" : "source-over";
+      c.beginPath();
+      for (const r of lerCorridas(p.casas)) { const [x0, y0, x1, y1] = retangulo(r, p.g, A / L); c.roundRect(x0 * L, y0 * A, (x1 - x0) * L, (y1 - y0) * A, (FOLGA * L) / p.g[0]); }
+      c.fill();
+      continue;
+    }
     const v = p.sala != null ? salas.get(p.sala) : lerPontos(p.pontos);
     if (!v?.length) continue;
     c.globalCompositeOperation = p.abre ? "destination-out" : "source-over";
@@ -101,10 +113,13 @@ export function ondeMudou(antes, agora, prop) {
   const chave = (p) => JSON.stringify(p), velhos = antes.passos || [], novos = agora.passos || [];
   const tinha = new Set(velhos.map(chave)), tem = new Set(novos.map(chave)), esticados = new Set(), salas = new Map((agora.salas || []).map((s) => [s.id, s.pontos])), r = [1, 1, 0, 0];
   const junta = (pontos, raio) => { for (const [x, y] of lerPontos(pontos)) { r[0] = Math.min(r[0], x - raio); r[1] = Math.min(r[1], y - raio / prop); r[2] = Math.max(r[2], x + raio); r[3] = Math.max(r[3], y + raio / prop); } };
-  const inteiro = (p) => (p.sala != null ? junta(salas.get(p.sala) || "", 0) : junta(p.pontos, p.raio));
+  const corridas = (t, g) => { for (const x of lerCorridas(t)) { const [x0, y0, x1, y1] = retangulo(x, g, prop); r[0] = Math.min(r[0], x0); r[1] = Math.min(r[1], y0); r[2] = Math.max(r[2], x1); r[3] = Math.max(r[3], y1); } };
+  const inteiro = (p) => (p.casas ? corridas(p.casas, p.g) : p.sala != null ? junta(salas.get(p.sala) || "", 0) : junta(p.pontos, p.raio));
   for (const p of novos) {
     if (tinha.has(chave(p))) continue;
-    // A trilha de quem anda só cresce: basta o pedaço novo dela.
+    // O que já foi visto só cresce, e a trilha de quem anda também: basta o pedaço novo.
+    const u = p.casas && velhos.find((x) => x.casas && x.abre === p.abre && String(x.g) === String(p.g) && p.casas.startsWith(x.casas + ";"));
+    if (u) { esticados.add(u); corridas(p.casas.slice(u.casas.length), p.g); continue; }
     const v = p.peca != null && velhos.find((x) => x.peca === p.peca && x.raio === p.raio && x.abre === p.abre && p.pontos.startsWith(x.pontos + " "));
     if (v) { esticados.add(v); junta(p.pontos.slice(v.pontos.lastIndexOf(" ") + 1), p.raio); } else inteiro(p);
   }
@@ -145,7 +160,7 @@ const semMovimento = () => matchMedia("(prefers-reduced-motion: reduce)").matche
 export class Mapa {
   /** `acoes`: mover(peca,x,y), apontar(x,y), clicarPeca(peca), tocarSala(id), novaSala(pontos),
       pincel(abre,raio,pontos), novaArea(a), medirGrade(casas,x,y), novoMarcador(x,y), clicarMarcador(i), moverArea(id,x,y),
-      clicarBau(bau), moverBau(bau,x,y), novoBau(x,y), novaParede(linhas) */
+      clicarBau(bau), moverBau(bau,x,y), novoBau(x,y), novaParede(linhas), novaLuz(x,y), tirarLuz(i) */
   constructor(acoes, { mestre = false } = {}) {
     Object.assign(this, { acoes, mestre, dados: null, ferramenta: "mover", raio: 0.04, forma: "esfera", tamanho: 6, vista: { x: 0.5, y: 0.5, z: 1 }, toques: new Map(), gesto: null, pings: [], animadas: new Map(), fundo: null, remendos: [], ate: 0 });
     const tela = (this.tela = document.createElement("canvas"));
@@ -173,6 +188,7 @@ export class Mapa {
     if (mudouMapa) { this.vista = { x: 0.5, y: 0.5, z: 1 }; this.animadas.clear(); this.gesto = null; this.guardado = null; this.fundo = this.antes = null; this.remendos = []; this.falhas = 0; this.ate = 0; this.selecionada = null; }
     this.dados = dados;
     this.muro = null;
+    this.breu = null;
     if (dados?.arquivo != null) {
       // A cópia nova só entra depois de baixada: a névoa abre sem piscar.
       const pedido = (this.pedido = dados.arquivo), ate = dados.ate || 0;
@@ -386,6 +402,11 @@ export class Mapa {
         }
       } break;
       case "marcadorNovo": a.novoMarcador?.(...p); break;
+      case "luz": {
+        const i = (this.dados.desenho?.luzes || []).findIndex((l) => this.perto(l, p));
+        if (!g.moveu) i >= 0 ? a.tirarLuz?.(i) : a.novaLuz?.(...encaixar(p, 1, this.grade, this.prop));
+        break;
+      }
       case "parede": { const t = this.traco(g); if (t.length) a.novaParede?.(t, this.gradeDasParedes); break; }
       case "bauNovo": if (!g.moveu) a.novoBau?.(...encaixar(p, 1, this.grade, this.prop), naBorda(p, this.grade, this.prop)); break;
     }
@@ -441,7 +462,9 @@ export class Mapa {
       const cx = v.reduce((a, p) => a + p[0], 0) / v.length, cy = v.reduce((a, p) => a + p[1], 0) / v.length;
       this.rotulo(c, s.nome || "Sala", cx, cy);
     }
+    if (d.escuro) this.pintarBreu(c, x0, y0, larg, alt);
     for (const b of d.baus || []) this.bau(c, b, P, casa);
+    if (this.mestre) for (const l of d.desenho?.luzes || []) this.luz(c, l, P, casa);
     for (const a of d.areas || []) this.area(c, a, P, casa);
     (d.marcadores || []).forEach((m) => this.marcador(c, m, P([m.x, m.y])));
     let anima = false;
@@ -466,6 +489,34 @@ export class Mapa {
     for (let x = ((g.x || 0) % 1) * casa; x <= larg; x += casa) { c.moveTo(x0 + x, y0); c.lineTo(x0 + x, y0 + alt); }
     for (let y = ((g.y || 0) % 1) * casa; y <= alt; y += casa) { c.moveTo(x0, y0 + y); c.lineTo(x0 + larg, y0 + y); }
     c.stroke();
+  }
+  /** No escuro, o que ninguém do grupo está vendo agora fica apagado. Um pixel por casa: a beirada sai macia. */
+  pintarBreu(c, x0, y0, larg, alt) {
+    if (!this.breu) {
+      const p = this.dados.paredes, g = this.grade, portas = (this.dados.baus || []).filter((b) => b.tipo === "porta" && !b.aberto);
+      const muro = new Muro(p?.linhas ? p : { casas: casasDa(g), x: g?.x || 0, y: g?.y || 0, linhas: "" }, this.prop, portas), claro = new Map();
+      const { olhos = [], luzes = [] } = this.dados.escuro, k = (x, y) => x * 4096 + y, por = (x, y, q) => claro.set(k(x, y), Math.max(claro.get(k(x, y)) || 0, q));
+      for (const [x, y, raio] of olhos) muro.clarear([x, y], raio, por);
+      const acesas = new Map();
+      for (const [x, y, raio] of luzes) muro.clarear([x, y], raio, (a, b, q) => acesas.set(k(a, b), Math.max(acesas.get(k(a, b)) || 0, q)));
+      if (acesas.size) for (const [x, y] of olhos) muro.clarear([x, y], 24, (a, b) => { const q = acesas.get(k(a, b)); if (q) por(a, b, q); });
+      const L = Math.ceil(muro.c) + 1, A = Math.ceil(muro.c * this.prop) + 1, t = Object.assign(document.createElement("canvas"), { width: L, height: A }), n = t.getContext("2d"), i = n.createImageData(L, A);
+      for (let y = 0; y < A; y++) for (let x = 0; x < L; x++) i.data.set([5, 3, 14, Math.round(190 * (1 - (claro.get(k(x, y)) || 0)))], (y * L + x) * 4);
+      n.putImageData(i, 0, 0);
+      this.breu = { t, c: muro.c, x: muro.x, y: muro.y, L, A };
+    }
+    const b = this.breu, e = larg / b.c;
+    c.save();
+    c.beginPath(); c.rect(x0, y0, larg, alt); c.clip();
+    c.imageSmoothingEnabled = true;
+    c.drawImage(b.t, x0 + b.x * e, y0 + b.y * e, b.L * e, b.A * e);
+    c.restore();
+  }
+  /** Só o mestre vê onde as luzes do mapa estão. */
+  luz(c, l, P, casa) {
+    const [x, y] = P([l.x, l.y]);
+    c.strokeStyle = "#f3c35866"; c.lineWidth = 1; c.setLineDash([4, 5]); c.beginPath(); c.arc(x, y, l.casas * casa, 0, 7); c.stroke(); c.setLineDash([]);
+    c.fillStyle = "#f3c358"; c.strokeStyle = "#07050d"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 6, 0, 7); c.fill(); c.stroke();
   }
   pintarNevoaDoMestre(c, x0, y0, larg, alt) {
     if (this.nevoaVelha || !this.nevoa) {

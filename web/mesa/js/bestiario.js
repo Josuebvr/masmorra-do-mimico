@@ -11,12 +11,14 @@ import { XP_POR_ND, mil } from "./niveis.js";
 const FAIXAS = [["", "Qualquer desafio"], ["0-25", "ND 0 a 1/8"], ["50-100", "ND 1/4 e 1/2"], ["200-1100", "ND 1 a 4"], ["1800-5900", "ND 5 a 10"], ["7200-15000", "ND 11 a 16"], ["18000-999999", "ND 17 ou mais"]];
 export const numerosDe = (c) => [c.nd && `ND ${c.nd}`, c.pv > 0 && `${c.pv} PV`, c.ca && `CA ${c.ca}`, (c.xp ?? XP_POR_ND[c.nd]) > 0 && `${mil(c.xp ?? XP_POR_ND[c.nd])} XP`].filter(Boolean).join(" · ");
 
+/** As seis salvaguardas, na ordem da ficha: é com elas que a criatura resiste às magias. */
+export const salvasDe = (f) => f.atributos.map(([v, s]) => s ?? Math.floor((v - 10) / 2));
 /** Traz uma criatura pronta para a campanha. Se já veio antes, usa a mesma. */
 export function trazer({ id: _, en, busca, grupo, ficha, ...c }) {
   const ja = todos("criatura").find((x) => x.pronta === c.nome);
   if (ja) return ja.id;
   const id = novoId();
-  gravar("criatura", id, { ...structuredClone(c), lado: "Inimigo", mostrar_ferido: true, xp: XP_POR_ND[c.nd] || 0, pronta: c.nome });
+  gravar("criatura", id, { ...structuredClone(c), salvas: salvasDe(ficha), lado: "Inimigo", mostrar_ferido: true, xp: XP_POR_ND[c.nd] || 0, pronta: c.nome });
   return id;
 }
 

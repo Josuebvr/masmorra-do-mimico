@@ -61,6 +61,15 @@ impl Muro {
         let linhas = p.linhas.split_whitespace().filter_map(trecho).flatten().filter(|l| l.0.abs() < 1000 && l.1.abs() < 100_000).take(LINHAS_DE_UMA_VEZ).collect();
         Some(Muro { casas: p.casas, x: p.x, y: p.y, prop, linhas })
     }
+    pub fn vazio(casas: f64, x: f64, y: f64, prop: f64) -> Muro {
+        Muro { casas, x, y, prop, linhas: BTreeSet::new() }
+    }
+    pub fn casas(&self) -> f64 {
+        self.casas
+    }
+    pub fn grade(&self) -> [f64; 3] {
+        [self.casas, self.x, self.y]
+    }
     fn em_casas(&self, p: P) -> P {
         [p[0] * self.casas - self.x, p[1] * self.prop * self.casas - self.y]
     }
@@ -150,6 +159,34 @@ impl Muro {
         pontos.push(ate);
         Some(Rota { passos, direto, pontos })
     }
+    /// Nenhuma parede corta a linha reta entre os dois pontos, em casas.
+    fn livre(&self, a: P, b: P) -> bool {
+        let entre = |p: f64, q: f64| (p.min(q).floor() as i32 + 1)..=(p.max(q).ceil() as i32 - 1);
+        let onde = |i: usize, n: i32| (a[1 - i] + (b[1 - i] - a[1 - i]) * (f64::from(n) - a[i]) / (b[i] - a[i])).floor() as i32;
+        entre(a[0], b[0]).all(|x| !self.linhas.contains(&(x, onde(0, x), true))) && entre(a[1], b[1]).all(|y| !self.linhas.contains(&(onde(1, y), y, false)))
+    }
+    /// Dali se vê alguma parte desta casa? Os pontos são tortos de propósito: a linha nunca passa bem em cima de uma quina.
+    fn ve(&self, de: P, (x, y): Casa) -> bool {
+        let alvo = |[i, j]: P| [f64::from(x) + i, f64::from(y) + j];
+        [[0.51, 0.47], [0.2, 0.23], [0.8, 0.17], [0.17, 0.8], [0.83, 0.77]].into_iter().any(|p| self.livre(de, alvo(p)))
+    }
+    /// De `de`, com `raio` casas de alcance, ou mais longe onde uma luz bate, se vê esta casa?
+    pub fn alguem_ve(&self, de: P, raio: f64, luzes: &[(P, f64)], longe: f64, c: Casa) -> bool {
+        let (olho, meio) = (self.em_casas(de), [f64::from(c.0) + 0.5, f64::from(c.1) + 0.5]);
+        // Meia casa de folga: a roda fica redonda e pega quem está na beirada.
+        let ate = |p: P, r: f64| (p[0] - meio[0]).hypot(p[1] - meio[1]) <= r + 0.5;
+        let acesa = || luzes.iter().any(|(l, r)| { let l = self.em_casas(*l); ate(l, *r) && self.ve(l, c) });
+        (ate(olho, raio) || (ate(olho, longe) && acesa())) && self.ve(olho, c)
+    }
+    /// Todas as casas do mapa que se veem dali.
+    pub fn vistas(&self, de: P, raio: f64, luzes: &[(P, f64)], longe: f64, mut viu: impl FnMut(Casa)) {
+        let (a, n) = (self.casa(de), if luzes.is_empty() { raio } else { longe }.ceil() as i32 + 1);
+        for c in (-n..=n).flat_map(|y| (-n..=n).map(move |x| (a.0 + x, a.1 + y))) {
+            if self.no_mapa(c) && self.alguem_ve(de, raio, luzes, longe, c) {
+                viu(c);
+            }
+        }
+    }
     /// Só as linhas que encostam em casas à vista: o resto entregaria o mapa debaixo da névoa.
     pub fn a_vista(&self, aberto: impl Fn(P) -> bool) -> Value {
         let mut vistas: HashMap<Casa, bool> = HashMap::new();
@@ -183,6 +220,23 @@ mod testes {
         Muro::de(&Paredes { casas: 10.0, linhas: "v5,0,7 v5,8,2".into(), ..Default::default() }, 1.0).unwrap()
     }
 
+    #[test]
+    fn a_parede_tapa_a_vista() {
+        let m = muro();
+        let vistas = |de, raio, luzes: &[(P, f64)]| {
+            let mut v = HashSet::new();
+            m.vistas(de, raio, luzes, 24.0, |c| { v.insert(c); });
+            v
+        };
+        let v = vistas([0.45, 0.15], 3.0, &[]);
+        assert!(v.contains(&(4, 1)) && v.contains(&(2, 1)) && v.contains(&(4, 4)) && !v.contains(&(4, 5)));
+        assert!(!v.contains(&(5, 1)) && !v.contains(&(6, 2)), "atrás da parede");
+        let v = vistas([0.35, 0.75], 4.0, &[]);
+        assert!(v.contains(&(5, 7)) && v.contains(&(7, 7)) && !v.contains(&(5, 3)), "pela passagem, só o que está na linha dela");
+        // No escuro, uma luz do outro lado aparece de longe. Atrás da parede, não.
+        let v = vistas([0.05, 0.75], 1.0, &[([0.85, 0.75], 1.0), ([0.85, 0.15], 1.0)]);
+        assert!(v.contains(&(0, 7)) && v.contains(&(8, 7)) && !v.contains(&(5, 7)) && !v.contains(&(8, 1)));
+    }
     #[test]
     fn da_a_volta_e_conta_os_passos() {
         let m = muro();

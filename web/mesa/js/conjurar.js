@@ -8,6 +8,7 @@ import { grimorio } from "./prontos.js";
 import { nivelDe } from "./niveis.js";
 import { verMagia } from "./magias.js";
 import { classeDe } from "./equipamento.js";
+import { miraDe } from "./mira.js";
 
 const ESPACO = /^Magias de (\d)º círculo$/;
 export const eEspaco = (nome) => ESPACO.test(nome || "");
@@ -54,13 +55,25 @@ const fere = (l) => /causa|cura|recupera|dano/i.test(l[2] || "");
 /** Magia de vários raios: cada um rola o seu ataque e pode ter outro alvo. */
 const RAIOS = ["scorching-ray"];
 
-/** O que a magia faz ao sair desta forma, ou nada se não fere nem cura. */
+const mirar = (p, l, m, acima = 0) => miraDe(m, l, { cd: +p.ficha?.magia?.cd || 0, acima, nivel: nivelDe(p) });
+let livro = null; // fica à mão depois da primeira vez; sem ele, as listas funcionam do mesmo jeito
+/** Em quem a magia cai, para quem já tem o livro aberto. Nada enquanto ele não chega. */
+export const miraDaFicha = (p, l) => { const m = livro?.achar(l[1]); if (!livro) grimorio().then((g) => (livro = g)); return m ? mirar(p, l, m) : null; };
+
+/** O que a magia faz ao sair desta forma, ou nada se ela não cai em ninguém. */
 function golpeDa(p, l, m, forma) {
-  const g = fere(l) && dadosDaMagia(l, bonusDe(p.ficha?.magia?.ataque));
-  if (!g || (soDepois(l) && forma.como !== "de_novo")) return null;
-  const gasto = forma.como === "espaco" ? forma.espaco : 0;
+  const gasto = forma.como === "espaco" ? forma.espaco : 0, seguindo = forma.como === "de_novo", mira = mirar(p, l, m, Math.max(0, gasto - circuloDe(l)));
+  // Seguir com a magia só repete o dano; a marca já está lá.
+  if (seguindo) mira.marca = null;
+  let g = fere(l) && (!soDepois(l) || seguindo) ? dadosDaMagia(l, bonusDe(p.ficha?.magia?.ataque)) : null;
+  // Só o efeito: proteção, encanto, prisão.
+  if (!g) return !seguindo && mira.quem !== "nada" && (mira.quem !== "eu" || mira.marca) ? { nome: l[1], efeito: "", magia: true, cura: false, bonus: null, mira } : null;
+  g.mira = mira;
+  g.conhecida = !!m;
+  if (m && !g.cura && g.bonus != null) g.teste = !!m.ataque;
+  if (g.cura) mira.quem = "aliado";
   // Fichas antigas dizem quanto causa cada dardo; aqui vão os três de uma vez.
-  if (m?.id === "magic-missile") g.efeito = "3d4+3";
+  if (m?.id === "magic-missile") { g.efeito = "3d4+3"; g.dardos = mira.max = 3 + Math.max(0, gasto - circuloDe(l)); }
   g.efeito = maisForte(g.efeito, m, gasto - circuloDe(l));
   // Domínio da Vida: cura com espaço recupera mais 2 + o círculo.
   if (g.cura && gasto && (p.ficha.caracteristicas || []).some(([n]) => n === "Discípulo da Vida")) g.efeito = `${g.efeito}+0`.replace(/(?:\s*\+\s*(\d+))?\+0$/, (_, k) => `+${+(k || 0) + 2 + gasto}`);
@@ -81,26 +94,40 @@ function formasDe(p, l, m) {
   ].filter(Boolean);
 }
 
+/** Em que coisa ou lugar: uma porta, uma espada, quem aparece no mapa. Pode ficar em branco. */
+function emQue(nome) {
+  const pecas = mesa.mestre ? [] : mesa.visao.mapa?.pecas || [], nomes = [...new Set(pecas.map((x) => x.nome).filter(Boolean))].slice(0, 12);
+  return dialogo(nome, (fechar) => {
+    const texto = h("input", { type: "text", maxlength: 60, placeholder: "a porta, a minha espada, aquele canto…", onkeydown: (e) => e.key === "Enter" && (e.preventDefault(), fechar({ em: e.target.value.trim() })) });
+    return h("div", { classe: "secoes" }, h("label", { classe: "campo" }, h("span", null, "Em quê, ou onde? Pode deixar em branco."), texto),
+      nomes.length > 0 && h("div", { classe: "gente-xp alvos", role: "group", "aria-label": "No mapa" }, nomes.map((n) => h("button", { type: "button", onclick: () => fechar({ em: n }) }, h("span", null, n)))),
+      h("div", { classe: "dialogo-botoes" }, botao("Desistir", () => fechar()), botao("Conjurar", () => fechar({ em: texto.value.trim() }), { classe: "principal" })));
+  });
+}
+
 /** Escolhe como a magia sai. Só há um jeito? Vai direto. Devolve { conjuro, golpe } ou nada. */
 export async function preparar(p, l) {
-  const m = (await grimorio())?.achar(l[1]), formas = formasDe(p, l, m);
+  livro ||= await grimorio();
+  const m = livro?.achar(l[1]), formas = formasDe(p, l, m);
   if (!formas.length) { avisar(`Sem espaço de ${circuloDe(l)}º círculo ou maior. Eles voltam com descanso.`); return null; }
   const forma = formas.length === 1 ? formas[0] : await dialogo(l[1], (fechar) => h("div", { classe: "secoes" }, h("p", { classe: "dica" }, "Como conjurar?"),
     h("ul", { classe: "linhas armas" }, formas.map((f) => { const g = golpeDa(p, l, m, f); return h("li", null, h("button", { type: "button", onclick: () => fechar(f) }, h("b", null, f.nome), h("span", null, [f.nota, g && `${g.cura ? "cura " : ""}${g.efeito}`].filter(Boolean).join(" · ")))); })),
     m?.mais && formas.some((f) => f.acima) && h("p", { classe: "dica" }, h("b", null, "Num espaço maior: "), m.mais)));
   if (!forma) return null;
-  return { golpe: golpeDa(p, l, m, forma), conjuro: { nome: l[1], como: forma.como, espaco: forma.espaco || 0, concentra: !!(m ? m.conc : /concentração/i.test(l[2] || "")) } };
+  return { golpe: golpeDa(p, l, m, forma), conjuro: { nome: l[1], como: forma.como, espaco: forma.espaco || 0, concentra: !!(m ? m.conc : /concentração/i.test(l[2] || "")), gasta: forma.como === "de_novo" && soDepois(l) ? "" : /^Ação Bônus/.test(m?.tempo || "") ? "bonus" : /^Ação/.test(m?.tempo || "Ação") ? "acao" : "" } };
 }
 let explicado = false; // uma vez basta
-/** O botão Conjurar. Com quem ferir ou curar, escolhe o alvo; sem isso, só gasta o espaço e avisa a mesa. */
+/** O botão Conjurar. Se a magia cai em alguém, escolhe em quem; se não, diz em quê, gasta o espaço e avisa a mesa. */
 export async function conjurar(p, l, golpear = (g) => atacar({ personagem: p.id, ...g })) {
   if (mesa.ver) return;
   const x = await preparar(p, l);
   if (!x) return;
-  // Fora da luta não há em quem rolar o dano: a magia sai, e o mestre conta o que acontece.
   if (x.conjuro.como === "truque" && !explicado) { explicado = true; avisar(`${l[1]} é um truque: não gasta espaço de magia.`); }
-  if (x.golpe && (x.golpe.cura || temLuta() || mesa.mestre)) return golpear({ ...x.golpe, conjuro: x.conjuro });
-  return agir(p, "conjurar", x.conjuro);
+  const quem = x.golpe?.mira.quem, soltar = async () => { const r = await emQue(l[1]); return !!r && agir(p, "conjurar", { ...x.conjuro, em: r.em }); };
+  // Fora da luta não há em quem rolar o dano: a magia sai, e o mestre conta o que acontece.
+  if (x.golpe && (["aliado", "eu"].includes(quem) || temLuta() || mesa.mestre)) return golpear({ ...x.golpe, conjuro: x.conjuro, emOutraCoisa: quem !== "eu" && !x.golpe.efeito && soltar });
+  if (!x.golpe && mirar(p, l, livro?.achar(l[1])).quem === "eu") return agir(p, "conjurar", x.conjuro);
+  return soltar();
 }
 
 /* ---------- Recuperar espaços ---------- */
@@ -145,7 +172,6 @@ function recuperacoes(p) {
 
 /* ---------- A aba Magias ---------- */
 
-let livro = null; // só para saber o que é ritual; sem ele, a lista funciona do mesmo jeito
 const VOLTAM = (v) => (/curto/.test(v || "") ? "Voltam no descanso curto." : "Voltam no descanso longo.");
 /** `topo` são os botões de escolher magias, que só alguns veem. */
 export function painelDeMagias(p, { pode, topo, golpear }) {

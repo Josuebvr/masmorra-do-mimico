@@ -14,7 +14,7 @@ Op. 0011 do [Opifício](https://josuebvr.github.io/opificio/). A marca está em 
 | `/`             | Página inicial: cartas no estilo TCG, o Mímico e as redes |
 | `/comunidade/`  | Chat da comunidade, no estilo Discord: salas, tempo real, membros online |
 | `/mesa/`        | Mesas de RPG online: tela do mestre e tela do jogador, com mapa, turnos, fichas, sons, voz e conversa |
-| `/mapas/`       | Gerador de mapas: masmorras, cavernas, florestas, estradas e acampamentos para baixar ou usar na mesa. Funciona sem conta |
+| `/mapas/`       | Gerador de mapas: masmorras, cavernas, florestas, estradas, acampamentos, tavernas, casas e cidades para baixar ou usar na mesa. Funciona sem conta |
 
 ## Como funciona
 
@@ -160,10 +160,19 @@ por minuto e seis por dia para cada endereço.
   O texto se salva sozinho. A cena inteira só vai para o mestre. As abas Aventura e Diário se chamam `cenas` e `historia` no código.
 - A mesa nova mostra os primeiros passos e pode carregar uma aventura de exemplo (`web/mesa/exemplo/`), que sai inteira por Ajustes.
 - Jogador sem personagem cria o próprio em até sete passos (`js/criar.js`; quem não usa magia pula o das magias). As escolhas dentro da raça e da classe (cor do dragão, linhagem, patrono, deus, domínio, estilo) estão em `js/escolhas.js`; o que só chega num nível maior fica na ficha como “Nível 3 · …”, e o servidor entrega ao subir (`src/mesa/progresso.rs`). O equipamento inicial de cada classe está em `js/equipamento.js`. O mestre pode desligar isso em Ajustes.
-- Gerador de mapas (`web/mapas/js/`): `gerar.js` decide salas, corredores e portas a partir do código, `natureza.js` faz as cavernas, florestas, estradas e acampamentos (com trilhas e rios), `lugares.js` escolhe o que há em cada
+- Gerador de mapas (`web/mapas/js/`): `gerar.js` decide salas, corredores e portas a partir do código, `natureza.js` faz as cavernas, florestas, estradas e acampamentos (com trilhas e rios), `construcoes.js` faz as tavernas, casas e cidades, `lugares.js` escolhe o que há em cada
   sala, `objetos.js` tem os objetos, `desenhar.js` pinta e `editor.js` é a tela, usada na página `/mapas/` e na janela da mesa.
   O mesmo código dá sempre o mesmo mapa: mudar o sorteio muda os mapas dos códigos antigos (os que já estão numa mesa são imagens e não mudam).
   `paraMesa` devolve o campo `desenho` com a grade e o contorno de cada sala para a névoa. Porta secreta aparece como parede na imagem.
+- Inimigos pelas salas (`js/guardas.js`): ao gerar um mapa, o mestre pode espalhar inimigos na medida do grupo. Eles ficam escondidos até alguém
+  do grupo ter vista para a sala; aí o servidor mostra a turma inteira (`src/mesa/luz.rs`, `despertar`) e o mestre ganha o botão de começar a luta só com ela.
+- Luz e vista: a névoa só sai onde alguém enxerga, e paredes e portas fechadas tapam. Num mapa marcado como escuro conta também a luz (tochas, lanternas,
+  fogueiras, magia) e a visão no escuro da ficha. As contas ficam em `src/mesa/luz.rs` e `parede.rs`.
+- Magias têm alvo, como os ataques: `js/mira.js` lê do livro em quem a magia cai, quantos pega, a salvaguarda e a marca que deixa; `src/mesa/encanto.rs`
+  guarda o efeito em quem recebeu (CA, vida, condição), por quanto tempo, e o tira quando a concentração, a luta ou o tempo acaba.
+- Na vez do jogador, `js/vez.js` mostra o que dá para fazer em Movimento, Ação e Ação bônus. `src/mesa/turno.rs` lembra o que já foi gasto.
+- Subir de nível: `src/mesa/classe.rs` tem o que cada classe ganha, e `js/subida.js` mostra as novidades e pede as escolhas (atributos, talento, perícias, magias).
+- "Próxima cena", no alto da tela do mestre, troca mapa, música e texto de uma vez e põe o grupo na entrada do mapa.
 - "Começar a luta" põe as peças no mapa, rola pelos inimigos e pelos personagens sem jogador e troca a música.
   A luta fica ao lado do mapa. No fim, a música volta e os derrotados saem do mapa.
 - O bestiário (`web/mesa/bestiario.json`) tem 329 criaturas com a ficha inteira, das regras de 2024. Ele é gerado por

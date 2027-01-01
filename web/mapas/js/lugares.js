@@ -1,13 +1,14 @@
 /* O que há em cada sala: nome, objetos, água e buracos. Cada lugar é [nome, casas que pede, como arrumar]. */
 
 import { OBJETOS } from "./objetos.js";
+import { par } from "./construcoes.js";
 
 const VIZ = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
 /** As mãos que arrumam uma sala. Nada fica na frente de uma passagem. */
 function arrumador(m, r, s, n) {
   const { L } = m, eh = (x, y) => x >= 0 && y >= 0 && x < m.L && y < m.A && m.regiao[y * L + x] === n, livre = new Set(s.casas);
-  const passa = (c) => VIZ.some(([a, b]) => { const o = m.regiao[c + a + b * L]; return o >= 0 && o !== n; });
+  const passa = (c) => VIZ.some(([a, b]) => { const q = c + a + b * L, o = m.regiao[q]; return o >= 0 && o !== n && (!m.vaos || m.vaos.has(par(c, q))); });
   const trilha = new Set(m.pisadas && s.casas.filter((c) => m.pisadas.has(c) && !m.molhadas.has(c)));
   for (const c of [...livre]) if (m.pisadas?.has(c) || m.molhadas?.has(c)) livre.delete(c);
   for (const c of s.casas) if (passa(c)) { trilha.delete(c); livre.delete(c); if (m.tipo === "M") for (const [a, b] of VIZ) { const x = c % L, y = Math.floor(c / L), o = m.regiao[(y + b) * L + x + a]; if (o >= 0 && o !== n) livre.delete((y - b) * L + x - a); } }
@@ -159,13 +160,55 @@ const ULTIMO = {
   C: ["Covil", (S) => { S.parede("bau", 2); S.espalhar("ossos", 4); S.parede("estalagmite", 3); S.espalhar("entulho", 1); }],
 };
 
+Object.assign(LUGARES, {
+  T: [
+    ["Cozinha", 9, (S) => { S.parede("fogao", 1); S.parede("mesa", 1); S.parede("barril", 1); S.parede("caixa", 1); }], ["Quarto de hóspedes", 9, (S) => { S.parede("cama", 2); S.parede("bau", 1); }], ["Adega", 9, (S) => { S.parede("barril", 5); S.parede("caixa", 1); }],
+    ["Quarto de hóspedes", 9, (S) => { S.parede("cama", 1); S.parede("bau", 1); S.parede("mesinha", 1); }], ["Despensa", 9, (S) => { S.parede("caixa", 3); S.parede("barril", 2); }], ["Quarto do dono", 9, (S) => { S.parede("cama", 1); S.parede("estante", 1); S.parede("bau", 1); S.talvez(0.6, () => S.meio("tapete")); }],
+    ["Sala reservada", 9, (S) => { S.meio("mesinha"); S.parede("velas", 1); S.parede("vaso", 1); }], ["Dormitório", 12, (S) => { S.parede("cama", 3); S.parede("bau", 1); }],
+  ],
+  H: [
+    ["Cozinha", 9, (S) => { S.parede("fogao", 1); S.parede("mesa", 1); S.parede("barril", 1); }], ["Quarto", 9, (S) => { S.parede("cama", 1); S.parede("bau", 1); S.parede("vaso", 1); }], ["Despensa", 9, (S) => { S.parede("caixa", 2); S.parede("barril", 2); }],
+    ["Escritório", 9, (S) => { S.parede("estante", 2); S.parede("mesinha", 1); S.parede("velas", 1); }], ["Quarto", 9, (S) => { S.parede("cama", 2); S.parede("estante", 1); }], ["Oficina", 9, (S) => { S.parede("mesa", 1); S.parede("armas", 1); S.parede("caixa", 1); }],
+    ["Biblioteca", 12, (S) => { S.parede("estante", 3); S.meio("mesinha"); }], ["Lavanderia", 9, (S) => { S.parede("caldeirao", 1); S.parede("barril", 2); }], ["Capela da família", 9, (S) => { S.parede("altar", 1); S.parede("velas", 2); }],
+  ],
+});
+/** Cômodos com lugar marcado: o salão, a rua da frente e o que há em volta. */
+const frente = (...v) => (S) => { S.espalhar("lampiao", 1); v.forEach(([t, n]) => S.espalhar(t, n)); };
+const quintal = (S) => { S.espalhar("arvore", 3); S.espalhar("arbusto", 4); S.espalhar("flores", 3); S.espalhar("lenha", 1); };
+const CASA = {
+  T: {
+    rua: [["Frente da taverna", frente(["barril", 2], ["placa", 1], ["carroca", 1])], ["Frente da taverna", frente(["barril", 1], ["placa", 1], ["cerca", 2])]],
+    quintal: [["Quintal", (S) => { quintal(S); S.espalhar("caixa", 2); }]],
+    salao: [["Salão da taverna", (S) => { S.parede("balcao", 1); S.parede("lareira", 1); S.parede("barril", 2); S.talvez(0.6, () => S.parede("escada", 1)); S.espalhar("mesinha", S.grande ? 8 : 4); S.espalhar("mesa", S.grande ? 4 : 2); }]],
+  },
+  H: {
+    rua: [["Frente da casa", frente(["flores", 2], ["cerca", 2])]],
+    quintal: [["Quintal", quintal]],
+    salao: [["Sala", (S) => { S.meio("tapete"); S.parede("lareira", 1); S.parede("mesa", 1); S.parede("estante", 1); S.parede("vaso", 2); S.grande && S.parede("escada", 1); }]],
+  },
+  U: {
+    praca: [["Praça do mercado", (S) => { S.meio("poco"); S.espalhar("banca", S.grande ? 6 : 3); S.espalhar("lampiao", 2); S.espalhar("caixa", 2); S.espalhar("barril", 1); }],
+      ["Praça da estátua", (S) => { S.meio("estatua"); S.espalhar("lampiao", 3); S.espalhar("flores", 5); S.espalhar("arvore", 2); S.espalhar("banca", 1); }],
+      ["Praça da forca", (S) => { S.meio("jaula"); S.espalhar("lampiao", 2); S.espalhar("banca", 2); S.espalhar("carroca", 1); S.espalhar("entulho", 1); }]],
+  },
+};
+const RUAS = [
+  ["Rua do Ferreiro", (S) => { S.parede("lampiao", 2); S.parede("armas", 2); S.parede("barril", 2); }], ["Rua dos Padeiros", (S) => { S.parede("lampiao", 2); S.espalhar("banca", 1); S.parede("caixa", 2); }], ["Beco do Corvo", (S) => { S.parede("caixa", 2); S.parede("entulho", 2); S.espalhar("ossos", 1); }],
+  ["Ladeira do Poço", (S) => { S.parede("lampiao", 2); S.parede("barril", 2); }], ["Rua das Lanternas", (S) => S.parede("lampiao", 5)], ["Travessa do Sapateiro", (S) => { S.parede("lampiao", 1); S.espalhar("banca", 1); S.parede("caixa", 1); }],
+  ["Rua do Templo", (S) => { S.parede("lampiao", 2); S.parede("estatua", 2); S.parede("velas", 1); }], ["Viela dos Gatos", (S) => { S.parede("barril", 2); S.parede("caixa", 2); }], ["Rua dos Carroceiros", (S) => { S.espalhar("carroca", 1); S.parede("lampiao", 2); S.parede("lenha", 1); }],
+  ["Rua Velha", (S) => { S.parede("lampiao", 1); S.parede("entulho", 1); S.parede("barril", 1); }], ["Rua da Feira", (S) => { S.espalhar("banca", 2); S.parede("lampiao", 1); S.parede("caixa", 2); }],
+];
+
 export function mobiliar(m, r) {
   const chave = m.tipo === "M" ? "M" + m.tema : m.tipo, salas = m.salas.filter((s) => !s.corredor), usados = new Map(), frio = m.tipo === "C" && m.tema === "G", morto = m.tipo === "C" && m.tema === "C";
+  const ruas = m.predios ? r.embaralhar(RUAS) : [];
   let baralho = [];
   salas.forEach((s, n) => {
     const S = arrumador(m, r, s, m.salas.indexOf(s));
     let nome, arrumar;
-    if (s.marca === "centro") [nome, arrumar] = r.um(PATIOS);
+    if (CASA[m.tipo]?.[s.marca]) [nome, arrumar] = r.um(CASA[m.tipo][s.marca]);
+    else if (s.marca === "rua") [nome, arrumar] = n === 0 ? ["Rua principal", (Q) => { Q.parede("lampiao", 4); Q.parede("caixa", 1); Q.parede("barril", 1); Q.espalhar("carroca", 1); }] : ruas.pop() || ["Beco", (Q) => { Q.parede("caixa", 2); Q.parede("entulho", 1); }];
+    else if (s.marca === "centro") [nome, arrumar] = r.um(PATIOS);
     else if (s.marca === "ponte") [nome, arrumar] = ["A ponte", () => { S.espalhar("pedra", 4); S.espalhar("placa", 1); }];
     else if (s.marca === "cruza") [nome, arrumar] = ["Encruzilhada", () => { S.meio("placa"); S.espalhar("menir", 1); S.espalhar("tronco", 1); }];
     else if (s.marca === "ramal") [nome, arrumar] = ["Desvio", () => S.talvez(0.5, () => S.naTrilha("tronco"))];
@@ -173,7 +216,7 @@ export function mobiliar(m, r) {
     else if (n === 0) [nome, arrumar] = ["Entrada", () => { S.parede("escada", 1) || S.meio("escada") || S.espalhar("escada", 1); S.parede(m.tipo === "C" ? "estalagmite" : "braseiro", 2); }];
     else if (n === salas.length - 1 && ULTIMO[chave]) [nome, arrumar] = ULTIMO[chave];
     else {
-      if (!baralho.some((l) => l[1] <= s.casas.length)) baralho = [...baralho, ...r.embaralhar(LUGARES[chave])];
+      if (!baralho.some((l) => l[1] <= s.casas.length)) baralho = [...baralho, ...(m.dentro && !baralho.length ? [LUGARES[chave][0], ...r.embaralhar(LUGARES[chave].slice(1))] : r.embaralhar(LUGARES[chave]))];
       const k = baralho.findIndex((l) => l[1] <= s.casas.length);
       [nome, , arrumar] = k < 0 ? ["Cela", 0, (Q) => Q.espalhar("entulho", 1)] : baralho.splice(k, 1)[0];
     }
@@ -181,7 +224,8 @@ export function mobiliar(m, r) {
     arrumar(S);
     if (frio) { m.pocas.slice(antes).forEach((p) => p.tipo === "agua" && (p.tipo = "gelo")); S.parede("cristais", 1); }
     if (morto) S.espalhar("ossos", 2);
-    if (m.fora) { S.mato(s.marca === "centro" ? 0.25 : m.tipo === "A" ? 0.5 : 1); if (m.tema === "N") m.pocas.slice(antes).forEach((p) => (p.tipo = "gelo")); }
+    if (m.dentro) { s.pedra = /Cozinha|Adega|Despensa|Porão|Lavanderia/.test(nome); if (m.tema === "B" && !s.aberto) { S.espalhar("entulho", 1); S.talvez(0.4, () => S.espalhar("ossos", 1)); } }
+    else if (m.fora && !m.predios) { S.mato(s.marca === "centro" ? 0.25 : m.tipo === "A" ? 0.5 : 1); if (m.tema === "N") m.pocas.slice(antes).forEach((p) => (p.tipo = "gelo")); }
     const vez = (usados.get(nome) || 0) + 1;
     usados.set(nome, vez);
     s.nome = vez > 1 ? `${nome} ${vez}` : nome;

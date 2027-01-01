@@ -74,7 +74,7 @@ impl Nucleo {
         let (mapa, m) = self.mapa_ativo().filter(|_| !self.doc("palco", 0).is_some_and(|p| ligado(p, "escondido"))).ok_or(INEXISTENTE)?;
         let (desenho, prop) = (Desenho::de(&m["desenho"]), Self::prop(m));
         let ponto = |v: &Value| [numero(v, "x"), numero(v, "y")];
-        if id_em(b, "mapa") != Some(mapa) || ligado(b, "oculto") || !desenho.aberto(ponto(b), prop) {
+        if id_em(b, "mapa") != Some(mapa) || ligado(b, "oculto") || !fechadura::a_vista(b, desenho.grade.casas(), prop, desenho.olhar(prop)) {
             return Err(INEXISTENTE);
         }
         if Self::pv(p) == 0 {
@@ -97,7 +97,8 @@ impl Nucleo {
     /// O que está fechado atrás de uma parede ou de uma porta também não aparece: seria contar o que há do outro lado.
     pub(super) fn visao_baus(&self, mapa: Id, desenho: &Desenho, prop: f64) -> Value {
         let ponto = |v: &Value| [numero(v, "x"), numero(v, "y")];
-        let a_vista: Vec<_> = self.todos("bau").filter(|(_, b)| id_em(b, "mapa") == Some(mapa) && !ligado(b, "oculto") && desenho.aberto(ponto(b), prop)).collect();
+        let aberto = desenho.olhar(prop);
+        let a_vista: Vec<_> = self.todos("bau").filter(|(_, b)| id_em(b, "mapa") == Some(mapa) && !ligado(b, "oculto") && fechadura::a_vista(b, desenho.grade.casas(), prop, &aberto)).collect();
         let fechado = |b: &Value| !fechadura::e_porta(b) && !ligado(b, "aberto");
         let chao = if a_vista.iter().any(|(_, b)| fechado(b)) { self.onde_o_grupo_chega(mapa, desenho, prop) } else { None };
         a_vista

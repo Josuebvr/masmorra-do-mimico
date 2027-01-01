@@ -241,6 +241,9 @@ const CLASSE = {
 export const gruposDaEspecie = (s) => ESPECIE[s.especie] || [];
 export const gruposDaClasse = (s, nivel = 1) => CLASSE[s.classe].filter((g) => (g.nivel || 1) <= nivel).map((g) => (g.quantas ? { ...g, opcoes: Object.fromEntries(Object.entries(g.opcoes).filter(([, o]) => (o.nivel || 1) <= nivel)) } : g));
 
+/** O que dá para escolher num nível novo, sem o que já está na ficha: [nome do poder, texto, nome da opção]. */
+export const opcoesPara = (classe, tipo, nivel, f) => Object.entries((CLASSE[classe] || []).find((g) => g.id === tipo)?.opcoes || {}).filter(([, o]) => (o.nivel || 1) <= nivel)
+  .map(([nome, o]) => [o.tracos?.[0]?.[1] || nome, o.tracos?.[0]?.[2] || o.resumo || "", nome]).filter(([poder]) => !(f?.caracteristicas || []).some(([n]) => n === poder));
 /** O que a pessoa marcou num grupo, ou o que já vem marcado. Um nome; ou uma lista, quando se escolhem várias. "*" é "outro". */
 export function marcado(s, g, nivel = 1) {
   const v = s.opcoes?.[g.id];
@@ -266,9 +269,6 @@ export function tracosDe({ g, nome, o }, s, nivel) {
   const titulo = g.titulo && !o.simples && g.id !== "talento" ? [[adiado(g.id === "sub" ? 3 : 1, nivel, `${g.titulo}: ${nome}`), [g.nome && textoLivre(s, { id: g.id + "-nome" }) && `${textoLivre(s, { id: g.id + "-nome" })}.`, o.resumo].filter(Boolean).join(" ")]] : [];
   return [...titulo, ...(o.tracos || []).map(([n, t, d]) => [adiado(n, nivel, t), d]), ...(o.magias || []).filter(([n]) => n > nivel).map(([n, m]) => [`Nível ${n} · Magia de ${m[0]} círculo: ${m[1]}`, m[2]])];
 }
-
-/** O que está guardado na ficha para um nível. Quem entrega ao subir é o servidor (src/mesa/progresso.rs). */
-export const chegam = (f, nivel) => (f?.caracteristicas || []).flatMap(([nome]) => { const [, n, resto] = String(nome).match(/^Nível (\d+) · (.+)$/) || []; return +n === nivel ? [resto.replace(/^Magia de \S+ círculo: /, "")] : []; });
 
 /** O que as escolhas mudam nas contas de armas e armaduras: { treino, defesa, arquearia, ca }. Vai junto na ficha. */
 export function regrasDe(s, nivel) {

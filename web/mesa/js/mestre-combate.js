@@ -14,8 +14,10 @@ import { dificuldade, fecharCombate } from "./mestre-nivel.js";
 import { dialogoTesouro } from "./tesouro.js";
 import { emMetros } from "./mapa.js";
 import { arenaEm, mapaDaLuta, mapas, verMapa } from "./mestre-mapa.js";
-import { abrirBestiario, fichaDaPronta } from "./bestiario.js";
+import { abrirBestiario, fichaDaPronta, salvasDe } from "./bestiario.js";
+import { bestiario } from "./prontos.js";
 import { encontroRapido } from "./encontro-rapido.js";
+import { caDe } from "./mira.js";
 
 export const lutar = (acao, extra = {}) => enviar({ tipo: "combate", acao, ...extra });
 const fichaDe = (p) => (p.personagem != null ? doc("personagem", p.personagem) || {} : null);
@@ -37,11 +39,14 @@ const lerLista = (lista) => lista.map(([id, n]) => `${n}× ${doc("criatura", id)
 const vivos = () => todos("personagem").filter((p) => !morto(p));
 
 /** Monta, põe as peças, mostra o mapa, toca a música e rola por quem não tem jogador. */
-async function comecarLuta({ nome, encontro = null, criaturas, personagens = vivos().map((p) => p.id), clima = null, mapa = mapaDaLuta(encontro) }) {
+async function comecarLuta({ nome, encontro = null, criaturas, personagens = vivos().map((p) => p.id), clima = null, mapa = mapaDaLuta(encontro), inimigos = null }) {
   if (doc("combate", 0)) return avisar("Já há uma luta. Encerre antes de começar outra."), false;
   const lista = listaDe(criaturas);
   if (!lista.length && !personagens.length) return avisar("Escolha quem vai lutar."), false;
-  if (!lutar("montar", { nome: nome || "Combate", encontro, personagens, criaturas: lista, sozinho: true, arena: mapa != null ? arenaEm(mapa) : null, clima })) return false;
+  // Criaturas trazidas antes de as magias terem salvaguarda: a ficha pronta completa.
+  const semSalva = lista.map(([id]) => [id, doc("criatura", id)]).filter(([, c]) => c.pronta && !c.salvas);
+  if (semSalva.length) { const b = await bestiario().catch(() => null); for (const [id, c] of semSalva) { const f = b?.porNome.get(c.pronta)?.ficha; if (f) gravar("criatura", id, { salvas: salvasDe(f) }); } }
+  if (!lutar("montar", { nome: nome || "Combate", encontro, personagens, criaturas: lista, sozinho: true, arena: mapa != null ? { ...arenaEm(mapa), ...(inimigos && { inimigos }) } : null, clima })) return false;
   if (clima != null) tocarClima(clima);
   montagem = vaziaMontagem();
   if (mapa != null) {
@@ -50,6 +55,12 @@ async function comecarLuta({ nome, encontro = null, criaturas, personagens = viv
     if (p.modo !== "mapa" || p.mapa !== mapa || p.escondido) await mostrarMapa(mapa);
   }
   return true;
+}
+/** Quem o grupo acabou de avistar no mapa entra na luta: abre uma nova, ou chega como reforço na que já corre. */
+export async function comecarBando({ bando, pecas, criaturas }, mapa) {
+  const meio = (c) => pecas.reduce((s, p) => s + p[c], 0) / pecas.length, k = doc("combate", 0);
+  if (k) return criaturas.every(([criatura, n]) => lutar("incluir", { criatura, n }));
+  return comecarLuta({ nome: bando, criaturas, mapa, inimigos: [meio("x"), meio("y")] });
 }
 export async function comecarEncontro(id, irPara) {
   const e = doc("encontro", id);
@@ -187,7 +198,7 @@ function detalhes(k, p, { x, f, pv, max, cond, ativo, fase, testes }) {
     x?.dono ? golpes && h("details", { classe: "mais-opcoes", chave: "golpes" }, h("summary", null, `Atacar por ${x.nome}`), golpes) : golpes,
     max > 0 && vidaDoParticipante(p),
     cond.length > 0 && h("div", { classe: "condicoes" }, cond.map((c) => { const t = p.prazos.find((z) => z.condicao === c); return h("button", { type: "button", classe: "condicao", title: "Clique para tirar", onclick: () => lutar("condicao", { id, nome: c }) }, c, t && ` (${t.rodadas})`, " ×"); })),
-    h("div", { classe: "linha" }, menuCondicoes(cond, (nome) => lutar("condicao", { id, nome, rodadas: 0 }), ` de ${nomeDe(p)}`), h("small", null, `CA ${(x ? x.ficha?.ca : f.ca) || "—"}`)),
+    h("div", { classe: "linha" }, menuCondicoes(cond, (nome) => lutar("condicao", { id, nome, rodadas: 0 }), ` de ${nomeDe(p)}`), h("small", null, `CA ${(x ? caDe(x) : caDe(p, +f.ca || 0, 0)) || "—"}`)),
     !x && (f.lendarias > 0 || f.resistencias > 0) && h("div", { classe: "linha" }, bolinhas("Lendárias", f.lendarias, p.lendarias_gastas, "lendaria"), bolinhas("Resistências", f.resistencias, p.resistencias_gastas, "resistencia")),
     (f.membros || []).length > 0 && h("ul", { classe: "simples" }, f.membros.map((m, i) => h("li", null, h("label", { classe: "opcao" }, h("input", { type: "checkbox", marcado: !m.fora, onchange: (e) => editar({ membros: f.membros.map((y, j) => (j === i ? { ...y, fora: !e.target.checked } : y)) }) }), h("span", null, h("b", null, m.nome), m.notas && `: ${m.notas}`))))),
     f.notas && h("p", { classe: "notas" }, f.notas),

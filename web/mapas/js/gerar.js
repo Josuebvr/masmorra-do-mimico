@@ -6,13 +6,14 @@ import { escreverLinhas } from "../../mesa/js/paredes.js";
 import { OBJETOS } from "./objetos.js";
 import { mobiliar } from "./lugares.js";
 import { acampamento, caverna, estrada, floresta } from "./natureza.js";
+import { MEDIDAS, casa, cidade, divisorias, par } from "./construcoes.js";
 
-export const TIPOS = { M: "Masmorra", C: "Caverna", F: "Floresta", E: "Estrada", A: "Acampamento" };
-/** Ao ar livre não há parede nem porta: o que fecha o caminho é a mata. */
-export const aoArLivre = (tipo) => "FEA".includes(tipo);
+export const TIPOS = { M: "Masmorra", C: "Caverna", F: "Floresta", E: "Estrada", A: "Acampamento", T: "Taverna", H: "Casa", U: "Cidade" };
+/** Ao ar livre não há porta: o que fecha o caminho é a mata ou, na cidade, as casas. */
+export const aoArLivre = (tipo) => "FEAU".includes(tipo);
 export const TAMANHOS = { P: ["Pequeno", 24, 18, 5], M: ["Médio", 36, 26, 9], G: ["Grande", 48, 36, 16] };
-const DENTRO = { P: "Pedra", C: "Cripta", E: "Esgoto", G: "Gelo" }, FORA = { V: "Verde", O: "Outono", N: "Neve", S: "Sombria" };
-export const temasDe = (tipo) => (aoArLivre(tipo) ? FORA : DENTRO);
+const DENTRO = { P: "Pedra", C: "Cripta", E: "Esgoto", G: "Gelo" }, FORA = { V: "Verde", O: "Outono", N: "Neve", S: "Sombria" }, LAR = { R: "Simples", L: "Rica", B: "Abandonada" };
+export const temasDe = (tipo) => (MEDIDAS[tipo] ? LAR : aoArLivre(tipo) ? FORA : DENTRO);
 export const PORTAS = { porta: "Porta", grade: "Grade de ferro", secreta: "Porta secreta" };
 
 /* ---------- Sorte com memória ---------- */
@@ -25,7 +26,7 @@ export function novoCodigo({ tipo = "M", tamanho = "M", tema = "P" } = {}) {
 }
 /** Lê um código escrito por alguém. Devolve as partes, ou nada se não for um. */
 export function lerCodigo(texto = "") {
-  const p = texto.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/^([MCFEA])([PMG])([PCEGVONS])([A-Z0-9]{5})$/);
+  const p = texto.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/^([MCFEATHU])([PMG])([PCEGVONSRLB])([A-Z0-9]{5})$/);
   return p && temasDe(p[1])[p[3]] && { tipo: p[1], tamanho: p[2], tema: p[3], codigo: `${p[1]}${p[2]}${p[3]}-${p[4]}` };
 }
 export function sorte(texto) {
@@ -172,7 +173,7 @@ function masmorra(m, r) {
 /** Quem encosta em quem, e a quantas salas de distância fica cada uma da primeira. */
 function distancias(m, de) {
   const viz = m.salas.map(() => new Set());
-  m.regiao.forEach((n, c) => { if (n >= 0) for (const q of [c + 1, c + m.L]) { const o = m.regiao[q]; if (o >= 0 && o !== n) { viz[n].add(o); viz[o].add(n); } } });
+  m.regiao.forEach((n, c) => { if (n >= 0) for (const q of [c + 1, c + m.L]) { const o = m.regiao[q]; if (o >= 0 && o !== n && (!m.vaos || m.vaos.has(par(c, q)))) { viz[n].add(o); viz[o].add(n); } } });
   const d = m.salas.map(() => Infinity), fila = [de];
   d[de] = 0;
   for (const n of fila) for (const o of viz[n]) if (d[o] === Infinity) { d[o] = d[n] + 1; fila.push(o); }
@@ -182,7 +183,7 @@ function distancias(m, de) {
 export function gerar(codigo) {
   const p = lerCodigo(codigo);
   if (!p) throw new Error("Este código não é de um mapa.");
-  const [, L, A, quantas] = TAMANHOS[p.tamanho], fazer = { M: masmorra, C: caverna, F: floresta, E: estrada, A: acampamento }[p.tipo];
+  const [L, A] = MEDIDAS[p.tipo]?.[p.tamanho] || TAMANHOS[p.tamanho].slice(1), quantas = TAMANHOS[p.tamanho][3], fazer = { M: masmorra, C: caverna, F: floresta, E: estrada, A: acampamento, T: casa, H: casa, U: cidade }[p.tipo];
   for (let vez = 0; vez < 60; vez++) {
     const r = sorte(p.codigo + "/" + vez), m = { ...p, L, A, fora: aoArLivre(p.tipo) }, feito = fazer(m, r, quantas);
     if (!feito) continue;
@@ -201,7 +202,7 @@ export function gerar(codigo) {
     m.objetos = [];
     m.pocas = [];
     mobiliar(m, r);
-    if (!m.fora && vez < 50 && !m.objetos.some((o) => o.tipo === "escada")) continue;
+    if (!m.fora && !m.dentro && vez < 50 && !m.objetos.some((o) => o.tipo === "escada")) continue;
     return m;
   }
   throw new Error("Não saiu um mapa bom com este código. Tente outro.");
@@ -250,21 +251,24 @@ export function contornoDaSala(m, n) {
   return saida.map(([x, y]) => [x / L, y / A]);
 }
 /** O campo `desenho` da imagem na mesa: grade certa, salas prontas e, com névoa, só a entrada aberta. */
-/** As paredes: toda linha entre o chão e a rocha. Entre dois lugares com chão, quem segura é a porta. Ao ar livre não há. */
+/** As paredes: toda linha entre o chão e a rocha. Entre dois lugares com chão, quem segura é a porta; dentro de casa, a parede fina. Na mata não há. */
 export function paredesDe(m) {
   const s = new Set(), chao = (x, y) => regiaoEm(m, x, y) >= 0;
-  if (!aoArLivre(m.tipo)) for (let y = 0; y <= m.A; y++) for (let x = 0; x <= m.L; x++) {
+  if (!aoArLivre(m.tipo) || m.predios) for (let y = 0; y <= m.A; y++) for (let x = 0; x <= m.L; x++) {
     if (chao(x, y) !== chao(x - 1, y)) s.add(`v${x},${y}`);
     if (chao(x, y) !== chao(x, y - 1)) s.add(`h${x},${y}`);
   }
+  for (const d of divisorias(m)) s.add(`${d.em}${d.x},${d.y}`);
   return { casas: m.L, x: 0, y: 0, linhas: escreverLinhas(s) };
 }
-export function paraMesa(m, nevoa) {
+/** O que brilha no mapa. Fogo ilumina como uma tocha; vela, cristal e cogumelo, só o que está do lado. */
+export const luzesDe = (m) => m.objetos.filter((o) => OBJETOS[o.tipo].luz).map((o) => { const [w, h] = medida(o); return { x: +((o.x + w / 2) / m.L).toFixed(4), y: +((o.y + h / 2) / m.A).toFixed(4), casas: OBJETOS[o.tipo].luz > 3 ? 8 : 2 }; });
+export function paraMesa(m, nevoa, escuro = false) {
   const n4 = (n) => +n.toFixed(5);
   return {
     nevoa, grade: { ligada: true, casas: m.L, x: 0, y: 0 },
     salas: m.salas.map((s, n) => ({ id: s.id, nome: s.nome, pontos: contornoDaSala(m, n).map((p) => p.map(n4).join(",")).join(" ") })),
     passos: nevoa ? [{ sala: m.salas[0].id, abre: true }] : [],
-    paredes: paredesDe(m),
+    paredes: paredesDe(m), ...(escuro && { escuro: true }), luzes: luzesDe(m),
   };
 }

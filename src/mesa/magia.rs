@@ -26,16 +26,20 @@ pub struct Conjuro {
     /// O círculo do espaço gasto. Maior que o da magia, ela fica mais forte.
     pub espaco: i32,
     pub concentra: bool,
+    /// "acao", "bonus" ou nada, conforme o tempo de conjuração.
+    pub gasta: String,
+    /// Alvo que não é ninguém da mesa: “a porta”, “o lobo ao longe”.
+    pub em: String,
 }
 
 /// O que falta fazer depois de conferir que dá para conjurar.
 pub(super) struct Conjurada {
-    personagem: Id,
-    magia: String,
+    pub personagem: Id,
+    pub magia: String,
     /// O nome em `gastos` do que se gasta.
     gasta: Option<String>,
     de_espaco: bool,
-    concentra: bool,
+    pub concentra: bool,
     de_novo: bool,
     /// "com um espaço de 3º círculo".
     pub dizer: String,
@@ -148,7 +152,10 @@ impl Nucleo {
         let c = self.conferir_conjuro(quem, id, &conjuro)?;
         let nome = self.doc("personagem", id).map_or("", |p| texto(p, "nome")).to_string();
         let acabou = self.conjurar(&c).map_or(String::new(), |m| format!(". A concentração em {m} acabou"));
-        Ok(Feito { noticia: Some(format!("{nome} conjura {} {}", c.magia, c.dizer).trim_end().to_string() + &acabou), ..Default::default() })
+        self.usou(Some(id), &conjuro.gasta, &c.magia, false);
+        let em: String = conjuro.em.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+        let em = if em.is_empty() { em } else { format!(" em {em}") };
+        Ok(Feito { noticia: Some(format!("{nome} conjura {}{em} {}", c.magia, c.dizer).trim_end().to_string() + &acabou), ..Default::default() })
     }
 }
 

@@ -2,6 +2,8 @@
    mostrar o caminho antes de soltar a peça. Quem decide é o servidor, que também sabe o que está na névoa.
    Guardado: { casas, x, y, linhas: "v3,4,6 h2,1,9", soltas }. A letra diz se a linha está em pé; depois vêm onde começa e quantas casas tem. */
 
+/* Tortos de propósito: a linha nunca passa bem em cima de uma quina. */
+const PONTOS = [[0.51, 0.47], [0.2, 0.23], [0.8, 0.17], [0.17, 0.8], [0.83, 0.77]];
 const VIZINHAS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 export function lerLinhas(texto = "") {
@@ -49,6 +51,22 @@ export class Muro {
   passa(x, y, dx, dy) {
     const lado = (b) => !this.linhas.has(`v${x + (dx > 0)},${b}`), altura = (a) => !this.linhas.has(`h${a},${y + (dy > 0)}`);
     return (!dx || (lado(y) && (!dy || lado(y + dy)))) && (!dy || (altura(x) && (!dx || altura(x + dx))));
+  }
+  /** Nenhuma parede corta a linha reta entre os dois pontos, em casas. */
+  livre(a, b) {
+    for (const i of [0, 1]) for (let n = Math.floor(Math.min(a[i], b[i])) + 1; n < Math.max(a[i], b[i]); n++) {
+      const o = Math.floor(a[1 - i] + ((b[1 - i] - a[1 - i]) * (n - a[i])) / (b[i] - a[i]));
+      if (this.linhas.has(i ? `h${o},${n}` : `v${n},${o}`)) return false;
+    }
+    return true;
+  }
+  /** Até onde a luz de um ponto vai, com as paredes tapando: chama `viu(x, y, quanto)`, de 0 a 1, em cada casa. */
+  clarear(de, raio, viu) {
+    const o = this.emCasas(de), [cx, cy] = this.casa(de), n = Math.ceil(raio) + 1;
+    for (let y = cy - n; y <= cy + n; y++) for (let x = cx - n; x <= cx + n; x++) {
+      const d = Math.hypot(x + 0.5 - o[0], y + 0.5 - o[1]);
+      if (d <= raio + 0.5 && PONTOS.some(([i, j]) => this.livre(o, [x + i, y + j]))) viu(x, y, Math.min(1, (raio + 1 - d) / Math.max(1, raio * 0.4)));
+    }
   }
   /** As casas livres mais perto de um ponto, sem atravessar nada: onde cabe quem chega. */
   perto(de, quantas, ocupadas = []) {

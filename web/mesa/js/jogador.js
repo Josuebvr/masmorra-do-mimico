@@ -12,10 +12,12 @@ import { som, regular } from "./som.js";
 import { Particulas } from "./particulas.js";
 import { teia } from "./teia.js";
 import { comSinal } from "./niveis.js";
+import { avisarSubida } from "./subida.js";
 import { abrirMagias } from "./magias.js";
-import { espacosDe } from "./conjurar.js";
+import { fimDaVez, faixaDaVez } from "./vez.js";
+import { escolherLuz } from "./luz.js";
 import { classeDe } from "./equipamento.js";
-import { atacar, atacarAlvo, golpeDe, golpesDaFicha, naLutaPorId, oQueRola } from "./alvo.js";
+import { atacarAlvo, golpesDaFicha, naLutaPorId } from "./alvo.js";
 import { criarPersonagem } from "./criar.js";
 import { vitrine } from "./loja.js";
 import { ePorta, tentarAbrir } from "./fechadura.js";
@@ -66,15 +68,11 @@ export function telaJogador(raiz, sairDaMesa) {
     const alvo = !mesa.ver && !p.minha && V.combate?.rodada > 0 && p.alvo != null && naLutaPorId(p.alvo), quem = lutando();
     if (alvo && quem.length) atacarAlvo(alvo, quem.map((x) => ({ nome: x.nome, personagem: x.id, golpes: golpesDaFicha(x.ficha, x) })), { aviso: !V.combate.minha_vez && "Ainda não é a sua vez. Um ataque agora conta como reação." });
   }
-  /** No turno de quem olha: quanto andou, com que atacar e passar a vez, junto do mapa. */
+  /** No turno de quem olha: o que dá para fazer agora, junto do mapa (vez.js). */
   function pintarVez() {
     const k = V.combate, p = k?.minha_vez && !mesa.ver && lutando()[0];
-    pintar(vez, p && h("section", { classe: "vez", "aria-label": "Sua vez" },
-      h("div", { classe: "linha" }, h("div", { classe: "cresce" }, h("b", null, "Sua vez", (V.meus || []).length > 1 && `: ${p.nome}`), h("small", null, "Andou ", emMetros(k.andou || 0), k.limite != null && ` de ${emMetros(k.limite)}`)),
-        k.limite != null && botao(k.corridas ? "Correr mais" : "Correr", () => enviar({ tipo: "correr", vezes: k.corridas + 1 }), { title: "Usa a ação do turno e soma o deslocamento de novo", disabled: k.corridas >= 3 }),
-        k.corridas > 0 && botao("Não correr", () => enviar({ tipo: "correr", vezes: k.corridas - 1 })), botao("Passar a vez", () => enviar({ tipo: "passar_vez" }), { classe: "principal" })),
-      h("div", { classe: "vez-armas", role: "group", "aria-label": "Atacar" }, (p.ficha?.ataques || []).map(golpeDe).filter(Boolean).map((g) => h("button", { type: "button", onclick: () => atacar({ personagem: p.id, ...g }) }, h("b", null, g.nome), h("span", null, oQueRola(g).replace(" para acertar", "")))),
-        p.ficha?.magia?.lista?.length > 0 && h("button", { type: "button", onclick: () => { abrirAba(p.id, "magias"); escolhido = p.id; aba = "ficha"; celular = "lado"; pintarLado(); pintarBarra(); } }, h("b", null, "Magias"), h("span", null, espacosDe(p).length ? `${espacosDe(p).reduce((s, e) => s + e.livres, 0)} espaços livres` : "na ficha")))));
+    if (!p) fimDaVez();
+    pintar(vez, p && faixaDaVez(p, { varios: (V.meus || []).length > 1, repintar: pintarVez, verMagias: () => { abrirAba(p.id, "magias"); escolhido = p.id; aba = "ficha"; celular = "lado"; pintarLado(); pintarBarra(); } }));
   }
   const criar = async () => {
     const p = await criarPersonagem({ nivel: V.config?.nivel || 1 });
@@ -86,9 +84,11 @@ export function telaJogador(raiz, sairDaMesa) {
   const pintarFerramentas = () => pintar(ferramentas,
     [["mover", "mover", "Mover", "Arraste sua peça. Setas também andam."], ["regua", "regua", "Medir", "Medir distância"], ["apontar", "alvo", "Apontar", "Apontar um lugar para todos"]].map(([f, i, nome, t]) =>
       ferramenta(i, nome, t, () => { mapa.usar(f); pintarFerramentas(); }, { "aria-pressed": String(mapa.ferramenta === f) })),
+    V.mapa?.escuro && !mesa.ver && ferramenta("chama", "Luz", "Acender ou apagar a sua luz", () => { const meu = V.mapa.pecas.find((x) => x.minha && x.personagem != null), p = (V.meus || []).find((x) => x.id === (escolhido ?? meu?.personagem)) || (V.meus || [])[0]; if (p) escolherLuz(p); }),
     ferramenta("todos", "Inteiro", "Ver o mapa inteiro", () => mapa.enquadrar()),
     ferramenta("ficha", "Eu", "Ir até minha peça", () => { const p = V.mapa?.pecas.find((x) => x.minha); if (p) mapa.focar(p.x, p.y, 0.4); else avisar("Sua peça não está neste mapa."); }));
 
+  let noEscuro = false;
   const pintarTopo = () => pintar(topo,
     botaoIcone("casa", "Minhas mesas", sairDaMesa),
     h("h1", null, mesa.nome), mesa.ver && h("span", { classe: "olhando" }, `Vendo como ${mesa.ver}`),
@@ -97,6 +97,7 @@ export function telaJogador(raiz, sairDaMesa) {
 
   function pintarPalco() {
     const p = V.palco || { modo: "nada" }, veMapa = p.modo === "mapa" && V.mapa;
+    if (!!V.mapa?.escuro !== noEscuro) { noEscuro = !!V.mapa?.escuro; pintarFerramentas(); }
     if (veMapa) mapa.mostrar({ ...V.mapa, desenho: { grade: V.mapa.grade }, pecas: V.mapa.pecas.map((x) => ({ ...x, revelada: true })) });
     pintar(palco,
       veMapa ? [mapa.el, ferramentas, V.mapa.arquivo == null && h("p", { classe: "espera" }, "O mestre está preparando o mapa…")]
@@ -141,11 +142,13 @@ export function telaJogador(raiz, sairDaMesa) {
   const tudo = () => { pintarTopo(); pintarPalco(); pintarTurnos(); pintarVez(); pintarLado(); pintarBarra(); pintarFerramentas(); };
   const digitando = () => !!document.querySelector("dialog[open]") || (/^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName) && !!document.activeElement.value);
   let jaEraVez = false, naLoja = V.palco?.modo === "loja" ? V.palco.loja?.id : null;
-  const ganhos = new Map((V.meus || []).map((p) => [p.id, p.ganho?.quando])), achados = new Map((V.meus || []).map((p) => [p.id, p.achado?.n]));
+  const ganhos = new Map((V.meus || []).map((p) => [p.id, p.ganho?.quando])), achados = new Map((V.meus || []).map((p) => [p.id, p.achado?.n])), subidas = new Map((V.meus || []).map((p) => [p.id, p.subida?.nivel]));
   const contarGanhos = () => (V.meus || []).forEach((p) => {
     const g = p.ganho;
     if (g && g.quando !== ganhos.get(p.id) && !mesa.ver) avisar(`${p.nome}: ${comSinal(g.n)} XP${g.motivo ? `, ${g.motivo}` : ""}`, 5000);
     ganhos.set(p.id, g?.quando);
+    if (subidas.has(p.id) && p.subida && p.subida.nivel !== subidas.get(p.id) && !mesa.ver) avisarSubida(p.id);
+    subidas.set(p.id, p.subida?.nivel);
     if (p.achado?.lista && p.achado.n !== achados.get(p.id) && !mesa.ver) mostrarAchado(p);
     else if (p.achado && p.achado.n !== achados.get(p.id) && !mesa.ver) avisar(`${p.nome} recebeu ${p.achado.texto}. Está na aba Bolsa.`, 7000);
     achados.set(p.id, p.achado?.n);

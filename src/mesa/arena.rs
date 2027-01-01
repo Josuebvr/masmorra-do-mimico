@@ -88,9 +88,16 @@ impl Nucleo {
             match (id_em(p, "personagem"), id_em(p, "participante")) {
                 (Some(x), _) => presentes.push(("personagem", x)),
                 (_, Some(x)) => presentes.push(("participante", x)),
+                // Quem ainda espera noutra sala não entra nesta luta.
+                _ if p["espera"] == true => {}
                 _ => soltas.push((id, p.clone())),
             }
         }
+        // A mais perto de onde a luta começa vem primeiro: pode haver iguais noutra sala.
+        soltas.sort_by(|(_, a), (_, b)| {
+            let longe = |p: &Value| (numero(p, "x") - arena.inimigos[0]).hypot((numero(p, "y") - arena.inimigos[1]) * prop);
+            longe(a).total_cmp(&longe(b))
+        });
         // Com paredes, só serve onde se chega andando a partir do grupo: assim ninguém nasce dentro da rocha.
         let muro = Muro::de(&desenho.paredes, prop);
         let grupo = self.todos("peca").find(|(_, p)| id_em(p, "mapa") == Some(arena.mapa) && id_em(p, "personagem").is_some());

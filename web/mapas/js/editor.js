@@ -106,14 +106,14 @@ export function editorDeMapa({ codigo, rodape = () => null, aoMudar = () => {} }
     const passagem = passagemPerto(m, x, y), ja = passagem && m.portas.find((p) => p.x === passagem.x && p.y === passagem.y && p.em === passagem.em);
     const tirar = (v) => mexer(() => { m.objetos = m.objetos.filter((k) => k !== v); });
     if (usar === "porta") {
-      if (!passagem) return avisar("Clique na passagem entre uma sala e outra.");
+      if (!passagem) return avisar(m.dentro ? "Clique na parede entre um cômodo e outro." : "Clique na passagem entre uma sala e outra.");
       return mexer(() => { const p = ja || (m.portas.push({ ...passagem }), m.portas.at(-1)); p.tipo = p.tipo === porta ? null : porta; });
     }
     if (usar === "apagar") return o ? tirar(o) : ja?.tipo && mexer(() => (ja.tipo = null));
     if (usar === "objeto") {
       if (o) return mexer(() => girar(o));
       const novo = { tipo: objeto, x: a, y: b, r: 0 };
-      return cabe(m, novo) ? mexer(() => m.objetos.push(novo)) : avisar(n < 0 ? m.fora ? "A mata é fechada aqui. Escolha um lugar aberto." : "Objetos ficam no chão." : "Não cabe aqui.");
+      return cabe(m, novo) ? mexer(() => m.objetos.push(novo)) : avisar(n < 0 ? m.predios ? "Aqui é casa. Escolha a rua ou a praça." : m.fora ? "A mata é fechada aqui. Escolha um lugar aberto." : "Objetos ficam no chão." : "Não cabe aqui.");
     }
     if (o && o !== preso) { preso = o; sala = null; return refazer(false); }
     if (preso && !o) {
@@ -143,7 +143,7 @@ export function editorDeMapa({ codigo, rodape = () => null, aoMudar = () => {} }
         h("small", { classe: erro ? "g-erro" : "g-nota", role: erro ? "alert" : null }, erro || "Guarde para abrir o mesmo mapa depois. Os ajustes não entram no código.")));
     pintar(pe, h("div", { classe: "linha" }, h("span", { classe: "g-nota cresce" }, `${m.L} × ${m.A} casas. Os números só aparecem para você.`),
       botao("−", () => { perto = Math.max(1, perto - 0.5); lupa(); }, { classe: "pequeno", "aria-label": "Afastar", disabled: perto <= 1 }), botao("+", () => { perto = Math.min(4, perto + 0.5); lupa(); }, { classe: "pequeno", "aria-label": "Aproximar", disabled: perto >= 4 })), rodape(eu));
-    const modo = (k, t) => [k, t], dicas = { escolher: preso ? "Clique numa casa vazia para levar o objeto até lá." : "Clique num objeto para mover, ou num lugar do mapa para achar o nome dele.", porta: "Clique numa passagem para pôr. Clique de novo para tirar.", objeto: `${OBJETOS[objeto].nome}: clique no chão para pôr. Clique num objeto para girar.`, apagar: m.fora ? "Clique num objeto para tirar. A mata em volta é fixa." : "Clique num objeto ou numa porta para tirar." };
+    const modo = (k, t) => [k, t], dicas = { escolher: preso ? "Clique numa casa vazia para levar o objeto até lá." : "Clique num objeto para mover, ou num lugar do mapa para achar o nome dele.", porta: m.dentro ? "Clique numa parede para pôr uma porta. Clique de novo para fechar a parede." : "Clique numa passagem para pôr. Clique de novo para tirar.", objeto: `${OBJETOS[objeto].nome}: clique no chão para pôr. Clique num objeto para girar.`, apagar: m.fora ? `Clique num objeto para tirar. ${m.predios ? "As casas são fixas." : "A mata em volta é fixa."}` : "Clique num objeto ou numa porta para tirar." };
     pintar(ajustar,
       h("div", { chave: "ferramentas", classe: "secoes" }, segmentos("Ajustar", [modo("escolher", "Mover"), !m.fora && modo("porta", "Portas"), modo("objeto", "Objetos"), modo("apagar", "Apagar")].filter(Boolean), usar, (k) => { [usar, preso] = [k, null]; refazer(false); }),
         usar === "porta" && h("div", { classe: "segmentos", chave: "portas", role: "group", "aria-label": "Tipo de porta" }, Object.entries(PORTAS).map(([k, t]) => h("button", { type: "button", "aria-pressed": String(k === porta), onclick: () => { porta = k; paineis(); } }, t))),

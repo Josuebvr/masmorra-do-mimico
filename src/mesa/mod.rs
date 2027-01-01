@@ -86,6 +86,7 @@ enum Pedido {
     Apontar { mapa: Id, x: f64, y: f64 },
     PassarVez,
     Correr { vezes: u32 },
+    Turno { qual: String, com: String, recurso: Option<String> },
     Atacar(Ataque),
     CriarPersonagem(NovoPersonagem),
     Gravar { docs: Vec<Gravacao> },
@@ -648,6 +649,7 @@ impl Mesa {
             }
             Pedido::PassarVez => self.nucleo.borrow_mut().proximo_turno(papel),
             Pedido::Correr { vezes } => self.nucleo.borrow_mut().correr(papel, vezes),
+            Pedido::Turno { qual, com, recurso } => self.nucleo.borrow_mut().marcar_turno(papel, &qual, &com, recurso),
             Pedido::Atacar(ataque) => {
                 if !eu.mestre && !self.pode_falar(&eu.nome) {
                     return Ok(Err("devagar"));
@@ -662,7 +664,7 @@ impl Mesa {
                 if !golpe.resumo.is_empty() {
                     ws.send_with_str(json!({ "tipo": "aviso", "texto": golpe.resumo }).to_string())?;
                 }
-                Ok(nucleo::Feito { avisos: golpe.avisos, ..Default::default() })
+                Ok(nucleo::Feito { avisos: golpe.avisos, noticia: golpe.noticia, ..Default::default() })
             }
             Pedido::CriarPersonagem(novo) => {
                 if eu.mestre {

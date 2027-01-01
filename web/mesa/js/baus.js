@@ -1,7 +1,7 @@
 /* Os baús, caixotes e barris de um mapa, do lado do mestre: nascem com o mapa, já com o que há dentro,
    e acompanham o nível do grupo enquanto ninguém os abre. */
 
-import { doc, gravar, gravarVarios, mesa, todos } from "./conexao.js";
+import { doc, gravar, gravarVarios, mesa, remover, todos } from "./conexao.js";
 import { novoId } from "./base.js";
 import { itens, paraSortear } from "./prontos.js";
 import { classeDe } from "./equipamento.js";
@@ -63,6 +63,17 @@ export async function encherTodos(mapa) {
   return docs.length;
 }
 
+/** Por um tempo, um mapa novo podia ganhar os mesmos baús e portas duas vezes, um em cima do outro. Fica um de cada, de preferência o que já foi mexido. */
+function tirarRepetidos(id) {
+  const ficou = new Map(), sobra = [], mexido = (b) => !!(b.aberto || b.mao || b.por);
+  for (const b of bausDo(id)) {
+    const k = `${b.tipo} ${b.x} ${b.y}`, a = ficou.get(k);
+    if (!a) ficou.set(k, b);
+    else if (!mexido(b)) sobra.push(b);
+    else if (!mexido(a)) { sobra.push(a); ficou.set(k, b); }
+  }
+  if (sobra.length) remover(...sobra.map((b) => ["bau", b.id]));
+}
 const emDia = new Map(); // mapa -> nível com que foi conferido
 /** Chamado sempre que um mapa aparece. Mapas do gerador feitos antes dos baús, das portas ou das paredes ganham os deles pelo código,
     e os que ninguém abriu acompanham o nível do grupo. */
@@ -79,6 +90,7 @@ export async function prepararBaus(id) {
       else if (m && !i.portas) gravarVarios([...portasDe(id, m, novoId(), false), { doc: "imagem", id, campos: { portas: true } }]);
       if (m && semParedes) gravar("imagem", id, { desenho: { ...doc("imagem", id).desenho, paredes: paredesDe(m) } });
     }
+    tirarRepetidos(id);
     if (cheiosDo(id).some((b) => !b.aberto && !b.mao && b.nivel !== nivel)) await encherTodos(id);
   } catch { emDia.delete(id); }
 }

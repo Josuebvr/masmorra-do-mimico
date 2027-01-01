@@ -3,10 +3,12 @@
 //! Posições são frações da imagem (0 a 1). `prop` é a altura dividida pela largura,
 //! para que as distâncias saiam iguais nos dois sentidos.
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::parede::Paredes;
+use super::parede::{Casa, Paredes};
 
 pub type P = [f64; 2];
 /// Lado de uma casa, em metros.
@@ -24,7 +26,18 @@ pub struct Desenho {
     pub segue: Option<bool>,
     /// Até onde ela some, em casas.
     pub visao: Option<f64>,
+    /// Aqui só se enxerga com luz ou com visão no escuro.
+    pub escuro: bool,
+    pub luzes: Vec<Luz>,
     pub paredes: Paredes,
+}
+/// Tocha na parede, fogueira, janela: até quantas casas ela alcança.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Luz {
+    pub x: f64,
+    pub y: f64,
+    pub casas: f64,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -39,6 +52,9 @@ pub struct Passo {
     pub abre: bool,
     pub raio: f64,
     pub pontos: String,
+    /// As casas que alguém viu, "x,y,n" em corridas, na grade `g`: casas na largura, x e y.
+    pub casas: String,
+    pub g: [f64; 3],
 }
 #[derive(Deserialize)]
 #[serde(default)]
@@ -82,34 +98,56 @@ fn distancia(p: P, a: P, b: P, prop: f64) -> f64 {
     (px - t * dx).hypot(py - t * dy)
 }
 
+fn casas_vistas(texto: &str) -> HashSet<Casa> {
+    let corrida = |t: &str| {
+        let mut n = t.split(',').map(|n| n.parse::<i32>().ok());
+        let (x, y, q) = (n.next()??, n.next()??, n.next()??.clamp(0, 600));
+        Some((0..q).map(move |i| (x + i, y)))
+    };
+    texto.split([' ', ';']).filter_map(corrida).flatten().collect()
+}
+
+enum Forma {
+    Sala(Vec<P>),
+    Traco(f64, Vec<P>),
+    Casas([f64; 3], HashSet<Casa>),
+}
 /// O desenho com os pontos já lidos, para perguntar por muitos lugares de uma vez.
 struct Lido {
     nevoa: bool,
-    /// (sala, abre, raio, pontos)
-    passos: Vec<(bool, bool, f64, Vec<P>)>,
+    passos: Vec<(bool, Forma)>,
 }
 impl Lido {
     fn aberto(&self, p: P, prop: f64) -> bool {
-        let atinge = |(sala, _, raio, v): &&(bool, bool, f64, Vec<P>)| {
-            let fim = v.len().saturating_sub(1);
-            if *sala { dentro(v, p) } else { (0..v.len().min(fim.max(1))).any(|i| distancia(p, v[i], v[(i + 1).min(fim)], prop) <= *raio) }
+        let atinge = |(_, forma): &&(bool, Forma)| match forma {
+            Forma::Sala(v) => dentro(v, p),
+            Forma::Traco(raio, v) => {
+                let fim = v.len().saturating_sub(1);
+                (0..v.len().min(fim.max(1))).any(|i| distancia(p, v[i], v[(i + 1).min(fim)], prop) <= *raio)
+            }
+            Forma::Casas([c, x, y], v) => v.contains(&((p[0] * c - x + 1e-6).floor() as i32, (p[1] * prop * c - y + 1e-6).floor() as i32)),
         };
-        !self.nevoa || self.passos.iter().rev().find(atinge).is_some_and(|s| s.1)
+        !self.nevoa || self.passos.iter().rev().find(atinge).is_some_and(|s| s.0)
     }
 }
 
 impl Desenho {
     fn ler(&self) -> Lido {
         let sala = |id: i64| self.salas.iter().find(|x| x.id == id).map(|x| pontos(&x.pontos)).unwrap_or_default();
-        let passos = self.passos.iter().map(|s| (s.sala.is_some(), s.abre, s.raio, s.sala.map_or_else(|| pontos(&s.pontos), sala))).collect();
+        let forma = |s: &Passo| match s.sala {
+            Some(id) => Forma::Sala(sala(id)),
+            None if !s.casas.is_empty() => Forma::Casas(s.g, casas_vistas(&s.casas)),
+            None => Forma::Traco(s.raio, pontos(&s.pontos)),
+        };
+        let passos = self.passos.iter().map(|s| (s.abre, forma(s))).collect();
         Lido { nevoa: self.nevoa, passos }
     }
     pub fn segue(&self) -> bool {
         self.nevoa && self.segue != Some(false)
     }
-    /// O raio a abrir para quem anda de `de` até `ate`. Nenhum: já dava para ver tudo em volta.
-    pub fn abrir_caminho(&self, de: P, ate: P, prop: f64) -> Option<f64> {
-        let raio = self.visao.unwrap_or(4.0).clamp(1.0, 20.0) / self.grade.casas();
+    /// Falta abrir algo, a tantas casas em volta, para quem anda de `de` até `ate`?
+    pub fn abrir_caminho(&self, de: P, ate: P, casas: f64, prop: f64) -> bool {
+        let raio = casas / self.grade.casas();
         let (lido, n) = (self.ler(), ((distancia(ate, de, de, prop) / raio * 2.0).ceil() as u32).clamp(1, 60));
         let em_volta = |c: P| {
             (0..24).map(move |k| {
@@ -118,11 +156,10 @@ impl Desenho {
             })
         };
         let no_mapa = |p: &P| p.iter().all(|v| (0.0..=1.0).contains(v));
-        let coberto = (0..=n)
+        (0..=n)
             .map(|i| f64::from(i) / f64::from(n))
             .map(|t| [de[0] + (ate[0] - de[0]) * t, de[1] + (ate[1] - de[1]) * t])
-            .any(|c| !lido.aberto(c, prop) || em_volta(c).filter(no_mapa).any(|p| !lido.aberto(p, prop)));
-        coberto.then_some(raio)
+            .any(|c| !lido.aberto(c, prop) || em_volta(c).filter(no_mapa).any(|p| !lido.aberto(p, prop)))
     }
     pub fn de(valor: &Value) -> Desenho {
         // Um desenho que não se entende vira névoa total: na dúvida, nada aparece.
@@ -226,11 +263,11 @@ mod testes {
     #[test]
     fn o_caminho_so_abre_o_que_falta() {
         let m = mapa();
-        assert_eq!(m.abrir_caminho([0.55, 0.5], [0.8, 0.5], 1.0), Some(0.4));
-        assert!(m.abrir_caminho([0.4, 0.9], [0.4, 0.8], 1.0).is_some(), "alcança a sala coberta");
+        assert!(m.abrir_caminho([0.55, 0.5], [0.8, 0.5], 4.0, 1.0));
+        assert!(m.abrir_caminho([0.4, 0.9], [0.4, 0.8], 4.0, 1.0), "alcança a sala coberta");
         let perto = Desenho { visao: Some(1.0), ..mapa() };
-        assert_eq!(perto.abrir_caminho([0.1, 0.05], [0.35, 0.05], 1.0), None, "tudo em volta já estava aberto");
-        assert_eq!(perto.abrir_caminho([0.1, 0.5], [0.35, 0.5], 1.0), Some(0.1), "o pincel cobriu no meio do caminho");
+        assert!(!perto.abrir_caminho([0.1, 0.05], [0.35, 0.05], 1.0, 1.0), "tudo em volta já estava aberto");
+        assert!(perto.abrir_caminho([0.1, 0.5], [0.35, 0.5], 1.0, 1.0), "o pincel cobriu no meio do caminho");
     }
 
     #[test]

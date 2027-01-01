@@ -2,7 +2,7 @@
 
 import { enviar } from "./conexao.js";
 import { avisar, botao, campo, chave, dialogo, escolha, h, pintar } from "./base.js";
-import { dadosDeVida, pvDe } from "./ficha.js";
+import { dadosDeVida, pvDe, pvMax } from "./ficha.js";
 import { vivos } from "./baus.js";
 import { dinheiro } from "./equipamento.js";
 import { ESTALAGENS, mantimentos, planejar } from "./comida.js";
@@ -14,7 +14,7 @@ const nomes = (l) => l.map((p) => p.nome).join(", ").replace(/, ([^,]*)$/, " e $
 
 /** O que os dados de vida ainda podem fazer por alguém. */
 const vida = (p) => {
-  const falta = Math.min(p.ferimento || 0, p.ficha?.pv || 0), dados = Math.max(0, dadosDeVida(p.ficha) - (p.dados_gastos || 0));
+  const falta = Math.min(p.ferimento || 0, pvMax(p)), dados = Math.max(0, dadosDeVida(p.ficha) - (p.dados_gastos || 0));
   return falta <= 0 ? "vida cheia" : `faltam ${falta} PV, ${dados === 0 ? "sem dados de vida" : dados === 1 ? "tem 1 dado" : `tem ${dados} dados`}`;
 };
 
