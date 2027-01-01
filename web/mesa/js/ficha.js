@@ -1,7 +1,7 @@
 /* A ficha de um personagem. A mesma para o jogador e para o mestre: clicar num número rola os dados. */
 
-import { enviar, mesa, ouvir } from "./conexao.js";
-import { ATRIBUTOS, CONDICOES, PERICIAS, avisar, botao, botaoIcone, campo, chave, dialogo, h, opcoes, sinal } from "./base.js";
+import { doc, enviar, mesa, ouvir } from "./conexao.js";
+import { ATRIBUTOS, CONDICOES, PERICIAS, avisar, botao, botaoIcone, campo, chave, dialogo, h, marcasMorte, opcoes, sinal } from "./base.js";
 import { imagem, reduzir, rosto, subir, escolherArquivos } from "./arquivos.js";
 import { rolar } from "./conversa.js";
 import { atacar, bonusDe, linhaDeAtaque, temLuta } from "./alvo.js";
@@ -14,6 +14,7 @@ import { classeDe } from "./equipamento.js";
 import { caDe, pvDe, pvMax } from "./mira.js";
 import { bolsa } from "./itens.js";
 import { escolherLuz, fontesDe } from "./luz.js";
+import { PODERES, usarPoder } from "./vez.js";
 
 let modo = "normal";
 const abas = new Map(); // personagem -> aba aberta
@@ -28,11 +29,8 @@ export function barraVida(parte, texto) {
   return h("div", { classe: "barra" + (parte <= 0.25 ? " critica" : parte <= 0.5 ? " ferida" : ""), role: "img", "aria-label": texto || `Vida em ${Math.round(parte * 100)}%` },
     h("i", { estilo: { width: `${Math.round(parte * 100)}%` } }), texto && h("span", null, texto));
 }
-export function marcasMorte([sucessos, falhas]) {
-  const tres = (n, c) => [0, 1, 2].map((i) => h("i", { classe: c + (i < n ? " cheio" : "") }));
-  return h("span", { classe: "morte", title: `${sucessos} sucessos e ${falhas} falhas` }, tres(sucessos, "sim"), tres(falhas, "nao"));
-}
-export const condicoes = (lista = []) => lista.length > 0 && h("div", { classe: "condicoes" }, lista.map((c) => h("span", { classe: "condicao" }, c)));
+export { marcasMorte };
+export const condicoes = (lista) => lista?.length > 0 && h("div", { classe: "condicoes" }, lista.map((c) => h("span", { classe: "condicao" }, c)));
 
 /** Pede um número e devolve a ação escolhida: dano, cura ou temporários. */
 export function campoDeVida(aplicar) {
@@ -61,30 +59,37 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   /** Na luta, escolhe o alvo e já tira a vida. Fora dela, rola o ataque e o dano. */
   const golpear = async (g) => { const foi = await atacar({ personagem: p.id, modo, ...g }); if (modo !== "normal") { modo = "normal"; repintar(); } return foi; };
   const pv = pvDe(p), max = pvMax(p), cond = p.condicoes || [];
+  /** O que a própria pessoa pode largar: a concentração, a luz, a fúria e as magias que ela mesma lançou. */
+  const larga = (c) => ["Concentrando", "Em fúria"].includes(c) || / acesa$/.test(c) || (p.ficha?.magia?.lista || []).some((l) => l[1] === c);
+  const chamado = pode && (mestre ? doc("combate", 0)?.participantes.some((x) => x.personagem === p.id && x.iniciativa == null) : (mesa.visao.combate?.falta_iniciativa || []).includes(p.id));
   const aba = abas.get(p.id) || "acoes";
   const trocar = (a) => { abas.set(p.id, a); repintar(); };
 
   const cabeca = h("header", { classe: "ficha-topo", estilo: { "--cor": p.cor || "var(--ouro)" } },
     h("button", { type: "button", classe: "ficha-foto", title: pode ? "Trocar a foto" : "", onclick: () => pode && trocarFoto(p) }, rosto(p.mini, p.nome, p.cor)),
     h("div", null, h("h2", null, p.nome), h("p", null, [p.epiteto || f.epiteto, ...(f.linha || [])].filter(Boolean).join(" · "))),
-    pode && (mestre || p.ficha_aberta) && botaoIcone("engrenagem", "Editar a ficha", () => editarFicha(p)));
+    pode && (mestre || p.editavel) && botaoIcone("engrenagem", "Editar a ficha", () => editarFicha(p)));
 
   const vida = h("section", { classe: "ficha-vida" },
     barraVida(pv / max, `${pv} / ${max} PV${p.temporarios ? ` +${p.temporarios}` : ""}`),
     h("div", { classe: "ficha-numeros" },
       h("span", { title: caDe(p) !== (f.ca || 0) ? `${f.ca ?? "—"} sem as magias` : f.caNota || "" }, h("small", null, "CA"), h("b", null, caDe(p) || "—")),
-      h("button", { type: "button", title: "Rolar iniciativa", onclick: () => { if (!pode) return; agir(p, "iniciativa", { modo }); modo = "normal"; repintar(); } }, h("small", null, "Iniciativa"), h("b", null, sinal(mod(p, "DES")))),
+      // Rola-se uma vez, quando a luta é chamada.
+      h(chamado ? "button" : "span", chamado && { type: "button", title: "Rolar iniciativa", onclick: () => { agir(p, "iniciativa", { modo }); modo = "normal"; repintar(); } }, h("small", null, "Iniciativa"), h("b", null, sinal(mod(p, "DES")))),
       h("span", null, h("small", null, "Desloc."), h("b", null, f.desl || "9 m")),
       h("span", null, h("small", null, "Profic."), h("b", null, sinal(f.prof || 2)))),
-    pode && campoDeVida((acao, n, critico) => agir(p, acao, { n, critico })),
+    pode && mestre && campoDeVida((acao, n, critico) => agir(p, acao, { n, critico })),
     pv === 0 && h("div", { classe: "alerta-morte" },
-      p.falhas >= 3 ? h("b", null, "Morreu") : p.sucessos >= 3 ? h("b", null, "Estável, a 0 PV") : [h("b", null, "Teste contra a morte"), pode && botao("Rolar d20", () => agir(p, "morte"), { classe: "principal" })],
+      p.falhas >= 3 ? h("b", null, "Morreu") : p.sucessos >= 3 ? h("b", null, "Estável, a 0 PV") : [h("b", null, "Teste contra a morte"),
+        temLuta() && !mestre ? h("span", null, "sai sozinho no começo da sua vez")
+          : p.testou ? (mestre ? botao("Liberar outro teste", () => agir(p, "liberar_morte")) : h("span", null, "feito; o próximo, quando o mestre liberar"))
+          : pode && botao("Rolar d20", () => agir(p, "morte"), { classe: "principal" })],
       marcasMorte([p.sucessos || 0, p.falhas || 0])),
     (p.testes || []).length > 0 && h("div", { classe: "alerta-morte" }, h("b", null, `Concentração: CD ${p.testes[0]}`), pode && botao("Rolar Constituição", () => { agir(p, "concentracao", { modo }); modo = "normal"; repintar(); }, { classe: "principal" })),
     h("div", { classe: "ficha-condicoes" },
-      cond.map((c) => h("button", { type: "button", classe: "condicao", title: "Clique para tirar", onclick: () => pode && agir(p, "condicao", { nome: c }) }, c, " ×")),
+      cond.map((c) => (pode && (mestre || larga(c)) ? h("button", { type: "button", classe: "condicao", title: "Clique para tirar", onclick: () => agir(p, "condicao", { nome: c }) }, c, " ×") : h("span", { classe: "condicao" }, c))),
       pode && fontesDe(p).length > 0 && h("button", { type: "button", classe: "condicao", title: "Acender ou apagar tocha, vela ou lanterna", onclick: () => escolherLuz(p) }, "Luz"),
-      pode && menuCondicoes(cond, (nome) => agir(p, "condicao", { nome }))),
+      pode && mestre && menuCondicoes(cond, (nome) => agir(p, "condicao", { nome }))),
     (exausto > 0 || p.fome > 0) && h("div", { classe: "exaustao" },
       h("p", { classe: "dica" }, exausto > 0 && [h("b", null, `Exaustão ${exausto} de 6: `), `−${2 * exausto} em todo d20 e anda ${(1.5 * exausto).toLocaleString("pt-BR")} m a menos. Um descanso longo, com comida e bebida, tira 1. `], p.fome > 0 && `Sem comer há ${p.fome} ${p.fome === 1 ? "dia" : "dias"}.`),
       mestre && exausto > 0 && h("span", { classe: "contador" }, botao("−", () => agir(p, "exaustao", { n: exausto - 1 }), { "aria-label": "Tirar um nível de exaustão" }), h("b", null, exausto), botao("+", () => agir(p, "exaustao", { n: exausto + 1 }), { "aria-label": "Pôr um nível de exaustão" }))));
@@ -92,19 +97,22 @@ export function ficha(p, repintar, { mestre = false } = {}) {
   const modos = pode && h("div", { classe: "segmentos", role: "group", "aria-label": "Próximo d20" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) =>
     h("button", { type: "button", "aria-pressed": String(modo === m), onclick: () => { modo = m; repintar(); } }, t)));
 
-  const ataque = (a) => linhaDeAtaque(a, pode && golpear);
+  const ataque = (a) => linhaDeAtaque(a, pode && (mestre || pv > 0) && golpear);
   const recurso = ([nome, maximo, volta]) => {
     const reserva = !maximo && nome.match(/^(.*?):\s*(\d+)\s*pontos?/), total = reserva ? +reserva[2] : maximo, gasto = Math.min(total, p.gastos?.[nome] || 0);
     if (!total) return h("li", { classe: "recurso" }, h("div", null, h("b", null, nome), h("small", null, volta)));
-    const usar = (n) => pode && agir(p, "recurso", { nome, gasto: Math.max(0, Math.min(total, n)) });
+    // Quem joga só gasta. Devolver é o descanso, ou o mestre.
+    const usar = (n) => pode && (mestre || n > gasto) && agir(p, "recurso", { nome, gasto: Math.max(0, Math.min(total, n)) });
+    const poder = pode && PODERES[(reserva ? reserva[1] : nome) === "Canalizar Divindade" ? "Centelha Divina" : reserva ? reserva[1] : nome];
     return h("li", { classe: "recurso" }, h("div", null, h("b", null, reserva ? reserva[1] : nome), h("small", null, volta)),
+      poder && botao("Usar", () => usarPoder(p, poder.nome), { classe: "pequeno ouro", disabled: gasto >= total, "aria-label": `Usar ${poder.nome}` }),
       reserva || total > 8
-        ? h("span", { classe: "contador" }, botao("−", () => usar(gasto + 1), { "aria-label": "Gastar 1" }), h("b", null, `${total - gasto}/${total}`), botao("+", () => usar(gasto - 1), { "aria-label": "Devolver 1" }))
-        : h("span", { classe: "bolas" }, Array.from({ length: total }, (_, i) => h("button", { type: "button", classe: i < total - gasto ? "cheia" : "", "aria-label": `${total - gasto} de ${total}`, onclick: () => usar(i < total - gasto ? total - i : total - i - 1) }))));
+        ? h("span", { classe: "contador" }, (mestre || !poder) && botao("−", () => usar(gasto + 1), { "aria-label": "Gastar 1" }), h("b", null, `${total - gasto}/${total}`), mestre && botao("+", () => usar(gasto - 1), { "aria-label": "Devolver 1" }))
+        : h("span", { classe: "bolas" }, Array.from({ length: total }, (_, i) => h("button", { type: "button", classe: i < total - gasto ? "cheia" : "", disabled: !mestre && (!!poder || i >= total - gasto), "aria-label": `${total - gasto} de ${total}`, onclick: () => usar(i < total - gasto ? total - i : total - i - 1) }))));
   };
   const blocos = (lista) => (lista || []).map(([n, t]) => h("details", { chave: "c" + n }, h("summary", null, n), h("p", null, t)));
 
-  const ataqueMagico = bonusDe(f.magia?.ataque), classe = classeDe(f), editar = pode && (mestre || p.ficha_aberta), magias = f.magia && contagem(f.magia.lista, classe, nivelDe(p));
+  const ataqueMagico = bonusDe(f.magia?.ataque), classe = classeDe(f), editar = pode, magias = f.magia && contagem(f.magia.lista, classe, nivelDe(p));
   const porMagias = () => { let agora = f; return escolherMagias({ nome: p.nome, classe, nivel: nivelDe(p), livre: mestre, ler: () => agora, gravar: (nova) => { if (agir(p, "ficha", { ficha: nova })) agora = nova; } }); };
   const dvTotal = dadosDeVida(f);
   const art = f.artefato, poderes = poderesDe(f, nivelDe(p));
@@ -144,11 +152,11 @@ export function ficha(p, repintar, { mestre = false } = {}) {
       !poderes.length && !art && h("p", { classe: "dica" }, "Nada por aqui ainda."),
     ]],
     bolsa: ["Bolsa", () => [
-      bolsa(p, { editar: mestre || p.ficha_aberta, golpear }),
+      bolsa(p, { mestre, golpear }),
       texto(p, "inventario", "Outras coisas", "Pistas, dívidas, o que ficou guardado na taverna…"),
       texto(p, "anotacoes", "Anotações", mestre ? "Notas do jogador" : "Só você e o mestre leem"),
     ]],
-    passado: ["História", () => (f.cena || []).length || p.arte ? [p.arte != null && imagem(p.arte, p.nome, "arte"), h("h3", null, (f.cena || [])[0]), (f.cena || []).slice(1).map((t) => h("p", null, t))] : h("p", { classe: "dica" }, "A ficha ainda não conta a história deste personagem.")],
+    passado: ["Passado", () => (f.cena || []).length || p.arte ? [p.arte != null && imagem(p.arte, p.nome, "arte"), h("h3", null, (f.cena || [])[0]), (f.cena || []).slice(1).map((t) => h("p", null, t))] : h("p", { classe: "dica" }, "A ficha ainda não conta a história deste personagem.")],
   };
   const vista = paginas[aba] ? aba : "acoes";
   return h("article", { classe: "ficha", chave: "ficha" + p.id }, cabeca, vida, progresso(p, mestre),

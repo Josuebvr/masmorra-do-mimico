@@ -116,6 +116,9 @@ impl Nucleo {
             if k.tentou {
                 return Err("ja_tentou");
             }
+            if self.confere_regras() && !k.acao.is_empty() {
+                return Err("sem_acao");
+            }
             k.tentou = true;
             k.acao = "Abrir uma tranca".into();
             self.guardar_combate(Some(k));

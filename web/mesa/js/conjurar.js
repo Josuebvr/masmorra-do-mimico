@@ -60,6 +60,8 @@ let livro = null; // fica à mão depois da primeira vez; sem ele, as listas fun
 /** Em quem a magia cai, para quem já tem o livro aberto. Nada enquanto ele não chega. */
 export const miraDaFicha = (p, l) => { const m = livro?.achar(l[1]); if (!livro) grimorio().then((g) => (livro = g)); return m ? mirar(p, l, m) : null; };
 
+/** Até onde a magia chega, em metros, quando ela mira em alguém. */
+const alcanceDe = (m) => { const t = m?.alcance || "", n = parseFloat(t.replace(".", "").replace(",", ".").match(/\d[\d.]*/)?.[0]); return m?.area ? null : t === "Toque" ? 1.5 : n ? n * (/km|quil/i.test(t) ? 1000 : 1) : null; };
 /** O que a magia faz ao sair desta forma, ou nada se ela não cai em ninguém. */
 function golpeDa(p, l, m, forma) {
   const gasto = forma.como === "espaco" ? forma.espaco : 0, seguindo = forma.como === "de_novo", mira = mirar(p, l, m, Math.max(0, gasto - circuloDe(l)));
@@ -67,8 +69,9 @@ function golpeDa(p, l, m, forma) {
   if (seguindo) mira.marca = null;
   let g = fere(l) && (!soDepois(l) || seguindo) ? dadosDaMagia(l, bonusDe(p.ficha?.magia?.ataque)) : null;
   // Só o efeito: proteção, encanto, prisão.
-  if (!g) return !seguindo && mira.quem !== "nada" && (mira.quem !== "eu" || mira.marca) ? { nome: l[1], efeito: "", magia: true, cura: false, bonus: null, mira } : null;
+  if (!g) return !seguindo && mira.quem !== "nada" && (mira.quem !== "eu" || mira.marca) ? { nome: l[1], efeito: "", magia: true, cura: false, bonus: null, mira, alcance: alcanceDe(m) } : null;
   g.mira = mira;
+  g.alcance = alcanceDe(m);
   g.conhecida = !!m;
   if (m && !g.cura && g.bonus != null) g.teste = !!m.ataque;
   if (g.cura) mira.quem = "aliado";
@@ -114,7 +117,7 @@ export async function preparar(p, l) {
     h("ul", { classe: "linhas armas" }, formas.map((f) => { const g = golpeDa(p, l, m, f); return h("li", null, h("button", { type: "button", onclick: () => fechar(f) }, h("b", null, f.nome), h("span", null, [f.nota, g && `${g.cura ? "cura " : ""}${g.efeito}`].filter(Boolean).join(" · ")))); })),
     m?.mais && formas.some((f) => f.acima) && h("p", { classe: "dica" }, h("b", null, "Num espaço maior: "), m.mais)));
   if (!forma) return null;
-  return { golpe: golpeDa(p, l, m, forma), conjuro: { nome: l[1], como: forma.como, espaco: forma.espaco || 0, concentra: !!(m ? m.conc : /concentração/i.test(l[2] || "")), gasta: forma.como === "de_novo" && soDepois(l) ? "" : /^Ação Bônus/.test(m?.tempo || "") ? "bonus" : /^Ação/.test(m?.tempo || "Ação") ? "acao" : "" } };
+  return { golpe: golpeDa(p, l, m, forma), conjuro: { nome: l[1], como: forma.como, espaco: forma.espaco || 0, concentra: !!(m ? m.conc : /concentração/i.test(l[2] || "")), gasta: forma.como === "de_novo" && soDepois(l) ? "" : /^Ação Bônus/.test(m?.tempo || "") ? "bonus" : /^Reação/.test(m?.tempo || "") ? "reacao" : /^Ação/.test(m?.tempo || "Ação") ? "acao" : "" } };
 }
 let explicado = false; // uma vez basta
 /** O botão Conjurar. Se a magia cai em alguém, escolhe em quem; se não, diz em quê, gasta o espaço e avisa a mesa. */
@@ -136,7 +139,6 @@ export async function conjurar(p, l, golpear = (g) => atacar({ personagem: p.id,
 function recuperacoes(p) {
   const f = p.ficha || {}, nivel = nivelDe(p), classe = classeDe(f), gastos = espacosDe(p).filter((e) => e.livres < e.total), livre = (nome) => (f.recursos || []).some((r) => r[0] === nome && (p.gastos?.[nome] || 0) < r[1]);
   if (!gastos.length || temLuta()) return [];
-  const devolver = (e, n = 1) => agir(p, "recurso", { nome: e.nome, gasto: e.total - e.livres - n });
   const arcana = async () => {
     const pontos = Math.ceil(nivel / 2), servem = gastos.filter((e) => e.circulo <= 5), volta = new Map();
     // Já vem marcado o que mais vale: os maiores que cabem.
@@ -153,15 +155,15 @@ function recuperacoes(p) {
       repintar();
       return caixa;
     });
-    if (foi && agir(p, "recurso", { nome: "Recuperação Arcana", gasto: 1 })) for (const [e, n] of volta) if (n) devolver(e, n);
+    if (foi) agir(p, "recuperar", { como: "arcana", espacos: [...volta].filter(([, n]) => n).map(([e, n]) => [e.circulo, n]) });
   };
-  const astucia = () => { const e = gastos[0]; if (agir(p, "recurso", { nome: "Astúcia Mágica", gasto: 1 })) devolver(e, Math.min(Math.ceil(e.total / 2), e.total - e.livres)); };
+  const astucia = () => agir(p, "recuperar", { como: "astucia" });
   const PONTOS = "Pontos de Feitiçaria", CUSTO = [0, 2, 3, 5, 6, 7], NIVEL = [0, 2, 3, 5, 7, 9], tem = (f.recursos || []).find((r) => r[0] === PONTOS)?.[1] - (p.gastos?.[PONTOS] || 0);
   const criaveis = tem > 0 ? gastos.filter((e) => e.circulo <= 5 && nivel >= NIVEL[e.circulo] && tem >= CUSTO[e.circulo]) : [];
   const criar = async () => {
     const e = await dialogo("Criar espaço de magia", (fechar) => h("div", { classe: "secoes" }, h("p", { classe: "dica" }, `Ação bônus. Você tem ${tem} ${tem === 1 ? "ponto" : "pontos"} de feitiçaria.`),
       h("ul", { classe: "linhas armas" }, criaveis.map((x) => h("li", null, h("button", { type: "button", onclick: () => fechar(x) }, h("b", null, `${x.circulo}º círculo`), h("span", null, `gasta ${CUSTO[x.circulo]} pontos`)))))));
-    if (e && agir(p, "recurso", { nome: PONTOS, gasto: (p.gastos?.[PONTOS] || 0) + CUSTO[e.circulo] })) devolver(e);
+    if (e) agir(p, "recuperar", { como: "pontos", circulo: e.circulo });
   };
   return [
     livre("Recuperação Arcana") && gastos.some((e) => e.circulo <= 5) && ["Recuperação Arcana", arcana],

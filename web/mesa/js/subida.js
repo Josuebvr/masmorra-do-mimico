@@ -51,7 +51,7 @@ function corpo(p, st, mestre, repintar, fechar) {
   const f = p.ficha || {}, s = p.subida, nivel = nivelDe(p), classe = classeDe(f), novo = s?.nivel === nivel;
   const chegou = new Set(s?.novidades || []), poderes = [...(f.caracteristicas || []).filter(([n]) => chegou.has(n)), ...[...(CLASSES[classe]?.tracos || []), ...(CAMINHO[classe] || [])].filter(([em]) => em === nivel).map(([, n, t]) => [n, t])];
   const nomes = new Set(poderes.map(([n]) => n)), outras = (s?.novidades || []).filter((n) => !nomes.has(n));
-  const q = quantasMagias(classe, nivel), antes = quantasMagias(classe, nivel - 1), faltam = f.magia && contagem(f.magia.lista, classe, nivel)?.faltam, edita = mestre || p.ficha_aberta;
+  const q = quantasMagias(classe, nivel), antes = quantasMagias(classe, nivel - 1), faltam = f.magia && contagem(f.magia.lista, classe, nivel)?.faltam, edita = mestre || !mesa.ver;
   const gravar = () => { let agora = f; return escolherMagias({ nome: p.nome, classe, nivel, livre: mestre, ler: () => agora, gravar: (nova) => { if (enviar({ tipo: "personagem", id: p.id, acao: "ficha", ficha: nova })) agora = nova; } }); };
   return [
     novo && h("section", { classe: "subida-topo", chave: "topo" }, h("b", { classe: "numerao" }, nivel), h("ul", null,

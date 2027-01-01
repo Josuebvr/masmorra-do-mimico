@@ -1,7 +1,7 @@
 /* A tela do mestre: abas à esquerda, trabalho no centro, conversa e voz à direita.
    No alto fica sempre à vista o que os jogadores estão vendo e ouvindo. */
 
-import { doc, mesa, ouvir } from "./conexao.js";
+import { doc, enviar, mesa, ouvir } from "./conexao.js";
 import { botaoIcone, corDe, h, icone, pintar, seguirVez } from "./base.js";
 import { montarConversa, naoLidas } from "./conversa.js";
 import { esconder, palco } from "./palco.js";
@@ -54,12 +54,13 @@ export function telaMestre(raiz, sairDaMesa) {
   };
   const doTopo = (ic, nome, f, classe = "") => h("button", { type: "button", classe: "botao com-icone " + classe, title: nome, "aria-label": nome, onclick: () => f() }, icone(ic, 18), h("span", null, nome));
   const pintarTopo = () => {
-    const p = palco(), m = doc("som", 0)?.musica, vem = cenaSeguinte();
+    const p = palco(), ultima = mesa.ultima, m = doc("som", 0)?.musica, vem = cenaSeguinte();
     const vendo = p.escondido ? "Tela escondida" : p.modo === "mapa" ? doc("imagem", p.mapa)?.nome : p.modo === "imagem" ? doc("imagem", p.imagem)?.nome : p.modo === "texto" ? p.titulo || "Um texto" : p.modo === "loja" ? doc("loja", p.loja)?.nome : "Nada ainda";
     pintar(topo, botaoIcone("casa", "Minhas mesas", sairDaMesa), h("h1", null, mesa.nome),
       h("div", { classe: "no-palco" + (p.escondido ? " escondido" : "") }, h("small", null, "Os jogadores veem"), h("b", null, vendo || "Nada ainda")),
       doTopo(p.escondido ? "olho" : "semOlho", p.escondido ? "Mostrar a tela" : "Esconder a tela", () => esconder(!p.escondido), p.escondido ? "principal" : ""),
       vem && h("button", { type: "button", classe: "botao com-icone proxima", title: `Próxima cena: ${vem.nome}. Troca o mapa, a música e o texto`, "aria-label": `Próxima cena: ${vem.nome}`, onclick: () => proximaCena(irPara) }, icone("play", 18), h("span", null, h("small", null, "Próxima cena"), h("b", null, vem.nome))),
+      ultima && doTopo("voltar", `Desfazer: ${ultima}`, () => enviar({ tipo: "desfazer" }), "so-icone"),
       doTopo("estrela", "Dar XP", () => darXp()), doTopo("convite", "Convidar", convidar, mesa.jogadores.length ? "" : "principal"),
       m && h("div", { classe: "no-palco so-som" }, h("small", null, "Tocando"), h("b", null, m.nome)), m && botaoIcone("parar", "Parar a música", pararMusica),
       h("div", { classe: "topo-gente" }, mesa.jogadores.map((n) => h("span", { classe: "rosto mini" + (mesa.online.has(n) ? " aqui" : ""), title: n + (mesa.online.has(n) ? "" : " (fora)"), estilo: { "--cor": corDe(n) } }, [...n][0]))),
@@ -80,6 +81,7 @@ export function telaMestre(raiz, sairDaMesa) {
     }),
     ouvir("presenca", () => { pintarTopo(); if (["cenas", "gente", "ajustes"].includes(aba)) pintarAba(); }),
     ouvir("dar_xp", darXp),
+    ouvir("ultima", () => { pintarTopo(); if (aba === "mapa") pintarAba(); }),
     montarConversa(conversa),
   ];
   pintarTopo(); pintarTurnos(); pintarTrilho(); pintarAba();

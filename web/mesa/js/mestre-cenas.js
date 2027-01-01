@@ -36,13 +36,23 @@ function salvar() {
 addEventListener("pagehide", () => rascunhos.size && salvar());
 addEventListener("visibilitychange", () => document.hidden && rascunhos.size && salvar());
 
+/** O texto da cena como está agora, salvo ou não. */
+const lerDe = (c) => (rascunhos.get(`${c.id}:ler`) ?? c.ler ?? "").trim();
+/** A conversa aceita até 2.000 letras: um texto longo vai em partes, sem cortar parágrafo no meio se der. */
+function emPartes(texto, max = 1900) {
+  const partes = [];
+  let t = texto.trim();
+  while (t.length > max) { const corte = [t.lastIndexOf("\n\n", max), t.lastIndexOf("\n", max), t.lastIndexOf(". ", max) + 1, t.lastIndexOf(" ", max)].find((i) => i > max / 3) || max; partes.push(t.slice(0, corte).trim()); t = t.slice(corte).trim(); }
+  return [...partes, t].filter(Boolean);
+}
+
 function folha(c, qual, titulo, dica, ...acoes) {
   const k = `${c.id}:${qual}`, texto = rascunhos.get(k) ?? c[qual] ?? "", aberto = escrevendo.has(k) || !texto.trim();
   const escrever = () => { escrevendo.add(k); repintar(); document.querySelector(`[data-k="t${k}"]`)?.focus(); };
   return h("section", { classe: "folha folha-" + qual, chave: "f" + qual },
     h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, titulo), texto.trim() && [aberto ? botao("Pronto", () => { salvar(); escrevendo.delete(k); repintar(); }, { classe: "pequeno" }) : botao("Escrever", escrever, { classe: "pequeno" }), acoes]),
     aberto ? h("textarea", { chave: "t" + k, rows: qual === "ler" ? 3 : 6, valor: texto, placeholder: dica, "aria-label": titulo, onfocus: () => escrevendo.add(k),
-      oninput: (e) => { escrevendo.add(k); rascunhos.set(k, e.target.value); clearTimeout(relogio); relogio = setTimeout(salvar, 700); }, onblur: () => rascunhos.size && salvar() })
+      oninput: (e) => { const tinha = !!(rascunhos.get(k) ?? c[qual] ?? "").trim(); escrevendo.add(k); rascunhos.set(k, e.target.value); clearTimeout(relogio); relogio = setTimeout(salvar, 700); if (tinha !== !!e.target.value.trim()) repintar(); }, onblur: () => rascunhos.size && salvar() })
       : h("div", { classe: "pergaminho", chave: "p" + k, title: "Clique para escrever", onclick: (e) => { if (!e.target.closest("a") && !String(getSelection())) escrever(); } }, markdown(texto)));
 }
 
@@ -117,32 +127,38 @@ export function cenaSeguinte() {
   const lista = emOrdem(), onde = lista.findIndex((c) => c.id === palco().cena);
   return lista[onde + 1] || null;
 }
-/** Um clique troca mapa, música e texto. Antes, mostra ao mestre o que vem: o mapa novo aparece na hora para todos. */
-export async function proximaCena(irPara) {
-  salvar();
+export function proximaCena(irPara) {
   const c = cenaSeguinte();
-  if (!c) return avisar("Esta é a última cena. Escreva a próxima na aba Aventura.");
+  return c ? iniciar(c.id, irPara) : avisar("Esta é a última cena. Escreva a próxima na aba Aventura.");
+}
+/** Um botão só: mostra o que a cena traz, com tudo já marcado, e começa. O mapa novo aparece na hora para todos. */
+export async function iniciar(id, irPara) {
+  salvar();
+  const c = todos("cena").find((x) => x.id === id);
+  if (!c) return;
   const ler = c.ler?.trim() || "", tipo = tipoDaImagem(c), chegam = tipo === "Mapa" ? faltamNoMapa(c.imagem).length : 0, lutas = todos("encontro").filter((e) => e.cena === c.id);
-  let texto = !!(ler && tipo), grupo = chegam > 0;
-  const foi = await dialogo(`Próxima cena: ${c.nome}`, (fechar) => h("div", { classe: "secoes" },
+  let texto = !!(ler && tipo), grupo = chegam > 0, luta = lutas.length === 1 && !doc("combate", 0) ? lutas[0].id : null;
+  const foi = await dialogo(c.nome, (fechar) => h("div", { classe: "secoes" },
     h("p", null, oQueAcontece(c)),
     ler && h("div", { classe: "pergaminho" }, markdown(ler)),
     doc("combate", 0) && h("p", { classe: "dica" }, "A luta que está aberta continua. Encerre-a antes, se já acabou."),
     ler && tipo && chave("Pôr este texto na conversa, para todos", texto, (v) => (texto = v)),
     chegam > 0 && chave(chegam === 1 ? "Pôr 1 personagem na entrada do mapa" : `Pôr os ${chegam} personagens na entrada do mapa`, grupo, (v) => (grupo = v)),
-    h("div", { classe: "dialogo-botoes" }, botao("Agora não", () => fechar()), botao("Começar a cena", () => fechar("cena"), { classe: lutas.length ? "" : "principal" }), lutas.length > 0 && botao("Começar já com a luta", () => fechar("luta"), { classe: "principal" }))));
+    !doc("combate", 0) && (lutas.length === 1 ? chave(`Já começar a luta: ${lutas[0].nome}`, true, (v) => (luta = v ? lutas[0].id : null))
+      : lutas.length > 1 && campo("Já começar uma luta?", escolha("", [["", "Não, só a cena"], ...lutas.map((e) => [e.id, e.nome])], (v) => { luta = v === "" ? null : +v; }))),
+    h("div", { classe: "dialogo-botoes" }, botao("Agora não", () => fechar()), botao("Começar", () => fechar(true), { classe: "principal", autofocus: true }))));
   if (!foi || !doc("cena", c.id)) return;
   aberta = c.id;
   if (grupo) porGrupo(c.imagem);
   await comecarCena(c.id);
   if (palco().escondido) gravar("palco", 0, { escondido: false });
-  if (texto) enviar({ tipo: "conversar", texto: ler.slice(0, 4000), para: null, como: null });
-  if (foi === "luta") return comecarEncontro(lutas[0].id, irPara);
+  if (texto) for (const t of emPartes(ler)) enviar({ tipo: "conversar", texto: t, para: null, como: null });
+  if (luta != null) return comecarEncontro(luta, irPara);
   if (tipo === "Mapa") irPara("mapa", c.imagem); else irPara("cenas");
 }
 function oQueAcontece(c) {
   const tipo = tipoDaImagem(c), nome = doc("imagem", c.imagem)?.nome, musica = doc("clima", c.clima)?.nome;
-  const ve = tipo === "Mapa" ? `o mapa “${nome}”` : tipo ? `a imagem “${nome}”` : c.ler?.trim() ? "o texto para ler" : c.titulo ? `o título “${c.titulo}”` : null;
+  const ve = tipo === "Mapa" ? `o mapa “${nome}”` : tipo ? `a imagem “${nome}”` : lerDe(c) ? "o texto para ler" : c.titulo ? `o título “${c.titulo}”` : null;
   return `${ve ? `Ao começar, os jogadores veem ${ve}` : "Ainda não há nada para os jogadores verem: ponha uma imagem, um mapa ou o texto para ler"}${musica ? `, e toca “${musica}”` : ""}.`;
 }
 
@@ -188,7 +204,7 @@ function maisOpcoes(c, lista) {
 export function abaCenas(refazer, irPara) {
   repintar = refazer;
   const lista = emOrdem(), ativa = doc("palco", 0)?.cena, c = lista.find((x) => x.id === aberta) || lista.find((x) => x.id === ativa) || lista[0];
-  const passos = guia(refazer, irPara, { escrever: () => novaCena(irPara), combate: () => c && editarCombate(null, c.id), mapa: () => c && porImagem(c.id), comecar: () => c && comecarCena(c.id) });
+  const passos = guia(refazer, irPara, { escrever: () => novaCena(irPara), combate: () => c && editarCombate(null, c.id), mapa: () => c && porImagem(c.id), comecar: () => c && iniciar(c.id, irPara) });
   if (!c) return [passos, vazio("A aventura é feita de cenas: a chegada na vila, uma conversa, uma emboscada. Cada uma é uma página onde você escreve a história e junta o combate, o mapa e quem aparece.",
     h("div", { classe: "pilha linha" }, botao("Escrever a primeira cena", () => novaCena(irPara), { classe: passos ? "" : "principal" }), botao("Importar a campanha", () => irPara("ajustes"))))];
   const proxima = lista[lista.indexOf(c) + 1], atos = [...Map.groupBy(lista, (x) => x.ato || 0)], abrir = (id) => { salvar(); escrevendo.clear(); aberta = id; refazer(); };
@@ -197,7 +213,7 @@ export function abaCenas(refazer, irPara) {
       atos.map(([ato, v]) => [atos.length > 1 && h("h3", null, ato ? `Ato ${ato}` : "Prólogo"), h("ul", { classe: "estante" }, v.map((x) => h("li", { chave: "c" + x.id }, h("button", { type: "button", "aria-current": x === c ? "true" : null, onclick: () => abrir(x.id) }, icone(x.id === ativa ? "play" : "cena"), h("span", null, x.nome, x.id === ativa && h("small", { classe: "selo" }, "agora"))))))])),
     h("section", { classe: "caixa pagina", chave: "v" + c.id },
       h("input", { classe: "nome-da-cena", chave: "nome", valor: c.nome, maxlength: 200, "aria-label": "Nome da cena", onchange: (e) => { const nome = e.target.value.trim(); if (nome) mudar(c.id, { nome }); else e.target.value = c.nome; } }),
-      h("div", { classe: "linha", chave: "acoes" }, botao(c.id === ativa ? "Começar de novo" : "Começar esta cena", () => comecarCena(c.id), { classe: "principal" }), proxima && botao(`Próxima: ${proxima.nome}`, () => abrir(proxima.id))),
+      h("div", { classe: "linha", chave: "acoes" }, botao(c.id === ativa ? "Começar de novo" : "Começar esta cena", () => iniciar(c.id, irPara), { classe: "principal" }), proxima && botao(`Próxima: ${proxima.nome}`, () => abrir(proxima.id))),
       h("p", { classe: "dica", chave: "ve" }, oQueAcontece(c)),
       folha(c, "ler", "Ler para os jogadores", "O que eles veem, ouvem e sentem ao chegar. Leia em voz alta, ou mostre na tela deles.", botao("Mostrar", () => { salvar(); mostrarTexto(c.titulo || "", doc("cena", c.id).ler); avisar("O texto está na tela dos jogadores."); }, { classe: "pequeno", title: "Põe este texto na tela dos jogadores" })),
       folha(c, "notas", "Só para mim", "A sua história: o que está acontecendo de verdade, quem está aqui, os segredos e o que pode dar errado."),

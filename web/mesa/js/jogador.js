@@ -5,7 +5,7 @@ import { enviar, mesa, ouvir } from "./conexao.js";
 import { avisar, botao, botaoIcone, corDe, dialogo, h, icone, markdown, pintar, seguirVez, vazio } from "./base.js";
 import { imagem, rosto } from "./arquivos.js";
 import { Mapa, emMetros } from "./mapa.js";
-import { abrirAba, barraVida, condicoes, ficha, marcasMorte } from "./ficha.js";
+import { abrirAba, barraVida, condicoes, ficha, marcasMorte, pvDe } from "./ficha.js";
 import { montarConversa, naoLidas } from "./conversa.js";
 import { abrirPdf } from "./pdf.js";
 import { som, regular } from "./som.js";
@@ -61,16 +61,18 @@ export function telaJogador(raiz, sairDaMesa) {
   const mostrarAchado = (p) => dialogo(p.achado.lista.length ? `${p.nome} achou ${p.achado.onde}` : "Nada", (fechar) => h("div", { classe: "secoes achado" },
     p.achado.lista.length ? [h("ul", { classe: "simples" }, p.achado.lista.map((t) => h("li", null, t))), h("p", { classe: "dica" }, "Já está na aba Bolsa da ficha.")] : h("p", null, `${p.nome} procurou ${p.achado.onde}, mas não havia nada.`),
     h("div", { classe: "dialogo-botoes" }, botao(p.achado.lista.length ? "Guardar" : "Fechar", () => fechar(), { classe: "principal" }))));
-  /** Meus personagens que estão na luta e de pé. O da vez vem primeiro. */
-  const lutando = () => (V.combate?.lista || []).filter((x) => x.meu && !x.caido).sort((a, b) => !!b.ativo - !!a.ativo).map((x) => (V.meus || []).find((p) => p.id === x.personagem)).filter(Boolean);
+  /** Meus personagens que estão na luta. O da vez vem primeiro. */
+  const naLuta = () => (V.combate?.lista || []).filter((x) => x.meu && !x.caido).sort((a, b) => !!b.ativo - !!a.ativo).map((x) => (V.meus || []).find((p) => p.id === x.personagem)).filter(Boolean);
+  /** E de pé: quem está a 0 PV não ataca. */
+  const lutando = () => naLuta().filter((p) => pvDe(p) > 0);
   /** Na luta, tocar em alguém é escolher com que arma atacar, ou como curar. */
   function tocarPeca(p) {
     const alvo = !mesa.ver && !p.minha && V.combate?.rodada > 0 && p.alvo != null && naLutaPorId(p.alvo), quem = lutando();
-    if (alvo && quem.length) atacarAlvo(alvo, quem.map((x) => ({ nome: x.nome, personagem: x.id, golpes: golpesDaFicha(x.ficha, x) })), { aviso: !V.combate.minha_vez && "Ainda não é a sua vez. Um ataque agora conta como reação." });
+    if (alvo && quem.length) atacarAlvo(alvo, quem.map((x) => ({ nome: x.nome, personagem: x.id, golpes: golpesDaFicha(x.ficha, x) })), { aviso: !V.combate.minha_vez && (V.combate.lista.some((x) => x.meu && x.reagiu) ? "Ainda não é a sua vez, e a reação desta rodada já foi." : "Ainda não é a sua vez. Um ataque agora gasta a sua reação desta rodada.") });
   }
   /** No turno de quem olha: o que dá para fazer agora, junto do mapa (vez.js). */
   function pintarVez() {
-    const k = V.combate, p = k?.minha_vez && !mesa.ver && lutando()[0];
+    const k = V.combate, p = k?.minha_vez && !mesa.ver && naLuta()[0];
     if (!p) fimDaVez();
     pintar(vez, p && faixaDaVez(p, { varios: (V.meus || []).length > 1, repintar: pintarVez, verMagias: () => { abrirAba(p.id, "magias"); escolhido = p.id; aba = "ficha"; celular = "lado"; pintarLado(); pintarBarra(); } }));
   }
@@ -88,7 +90,7 @@ export function telaJogador(raiz, sairDaMesa) {
     ferramenta("todos", "Inteiro", "Ver o mapa inteiro", () => mapa.enquadrar()),
     ferramenta("ficha", "Eu", "Ir até minha peça", () => { const p = V.mapa?.pecas.find((x) => x.minha); if (p) mapa.focar(p.x, p.y, 0.4); else avisar("Sua peça não está neste mapa."); }));
 
-  let noEscuro = false;
+  let vezDe = null, noEscuro = false, mapaAberto = null;
   const pintarTopo = () => pintar(topo,
     botaoIcone("casa", "Minhas mesas", sairDaMesa),
     h("h1", null, mesa.nome), mesa.ver && h("span", { classe: "olhando" }, `Vendo como ${mesa.ver}`),
@@ -99,6 +101,9 @@ export function telaJogador(raiz, sairDaMesa) {
     const p = V.palco || { modo: "nada" }, veMapa = p.modo === "mapa" && V.mapa;
     if (!!V.mapa?.escuro !== noEscuro) { noEscuro = !!V.mapa?.escuro; pintarFerramentas(); }
     if (veMapa) mapa.mostrar({ ...V.mapa, desenho: { grade: V.mapa.grade }, pecas: V.mapa.pecas.map((x) => ({ ...x, revelada: true })) });
+    // No celular, o mapa inteiro fica pequeno demais: abre já em volta da minha peça.
+    if (veMapa && V.mapa.id !== mapaAberto) { const eu = V.mapa.pecas.find((x) => x.minha); if (eu && matchMedia("(max-width: 960px)").matches) mapa.focar(eu.x, eu.y, 0.45); }
+    mapaAberto = veMapa ? V.mapa.id : null;
     pintar(palco,
       veMapa ? [mapa.el, ferramentas, V.mapa.arquivo == null && h("p", { classe: "espera" }, "O mestre está preparando o mapa…")]
         : p.modo === "imagem" && p.arquivo != null ? h("div", { classe: "cena-imagem", chave: "i" + p.arquivo }, imagem(p.arquivo, p.titulo || "Cena"))
@@ -121,7 +126,7 @@ export function telaJogador(raiz, sairDaMesa) {
     const meus = V.meus || [], p = meus.find((x) => x.id === escolhido) || meus[0];
     const paginas = {
       ficha: () => p ? [meus.length > 1 && h("div", { classe: "segmentos" }, meus.map((x) => h("button", { type: "button", "aria-pressed": String(x === p), onclick: () => { escolhido = x.id; pintarLado(); } }, x.nome))), ficha(p, pintarLado)]
-        : V.config?.criar_personagem && !mesa.ver ? vazio("Você ainda não tem personagem. São seis passos, e tudo já vem sugerido.", botao("Criar meu personagem", criar, { classe: "principal" }))
+        : V.config?.criar_personagem && !mesa.ver ? vazio("Você ainda não tem personagem. É passo a passo, e tudo já vem sugerido.", botao("Criar meu personagem", criar, { classe: "principal" }))
         : vazio("Você ainda não tem personagem. O mestre cria a ficha e entrega para você."),
       grupo: () => (V.grupo || []).map((c) => h("article", { classe: "companheiro", chave: "g" + c.id }, rosto(c.mini, c.nome, c.cor),
         h("div", null, h("b", null, c.nome), h("small", null, `${c.dono || "sem jogador"} · nível ${c.nivel}`), barraVida(c.vida / 100), condicoes(c.condicoes), c.morte && marcasMorte(c.morte)))),
@@ -163,6 +168,10 @@ export function telaJogador(raiz, sairDaMesa) {
       if (t.has("combate") || t.has("meus")) { pintarTurnos(); pintarVez(); }
       if (t.has("combate")) limitar();
       if (t.has("meus")) contarGanhos();
+      // A ficha aberta acompanha a vez: com dois personagens, aparece a de quem age agora.
+      const daVez = V.combate?.minha_vez && V.combate.lista.find((x) => x.ativo && x.meu)?.id;
+      if (daVez && daVez !== vezDe && (V.meus || []).some((x) => x.id === daVez)) { escolhido = daVez; pintarLado(); }
+      vezDe = daVez || null;
       if (["meus", "grupo", "biblioteca", "historia", "config", "combate", "itens"].some((x) => t.has(x))) pintarLado();
       const vez = !!V.combate?.minha_vez;
       if (vez && !jaEraVez && !mesa.ver) { avisar("É a sua vez!", 5000); navigator.vibrate?.(200); if (!digitando()) { celular = "cena"; pintarBarra(); mapa.desenhar(); } }
@@ -191,7 +200,7 @@ function faixaDeTurnos(k, meus, focar) {
   if (k.rodada === 0) {
     const falta = meus.filter((p) => (k.falta_iniciativa || []).includes(p.id));
     return h("section", { classe: "turnos chamada" }, h("b", null, falta.length ? "O combate vai começar!" : "Iniciativa rolada. Esperando os outros."),
-      !mesa.ver && falta.map((p) => [botao(`Rolar iniciativa de ${p.nome}`, () => enviar({ tipo: "personagem", id: p.id, acao: "iniciativa" }), { classe: "principal" }), botao("Com vantagem", () => enviar({ tipo: "personagem", id: p.id, acao: "iniciativa", modo: "vantagem" }))]));
+      !mesa.ver && falta.map((p) => botao(`Rolar iniciativa de ${p.nome}`, () => enviar({ tipo: "personagem", id: p.id, acao: "iniciativa" }), { classe: "principal" })));
   }
   return h("section", { classe: "turnos" + (k.minha_vez ? " minha-vez" : "") },
     h("span", { classe: "rodada" }, h("small", null, "Rodada"), h("b", null, k.rodada)),

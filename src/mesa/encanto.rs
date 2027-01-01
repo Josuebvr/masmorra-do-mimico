@@ -33,6 +33,8 @@ pub struct Encanto {
     pub visao: i32,
     /// Em minutos. Zero: some no fim da luta.
     pub dura: i32,
+    /// A condição já estava lá antes da magia, e continua depois dela.
+    pub ja_tinha: bool,
 }
 
 #[derive(Deserialize, Default, Debug, Clone)]
@@ -85,6 +87,7 @@ impl Marca {
         e.luz = e.luz.clamp(0, 24);
         e.visao = e.visao.clamp(0, 24);
         e.dura = e.dura.clamp(0, 1_000_000);
+        e.ja_tinha = false;
         self
     }
 }
@@ -141,7 +144,9 @@ impl Nucleo {
                 return temp;
             }
             // Renovar não cura: a vida fica como estava.
-            let ja_tinha = self.doc("personagem", id).filter(|p| p["magias"][&marca.condicao].is_object()).map(|p| inteiro(p, "ferimento"));
+            let dela = self.doc("personagem", id).map(|p| &p["magias"][&marca.condicao]).filter(|e| e.is_object());
+            let avulsa = dela.map_or_else(|| self.doc("personagem", id).is_some_and(|p| textos(p, "condicoes").contains(&marca.condicao)), |e| ligado(e, "ja_tinha"));
+            let ja_tinha = dela.and(self.doc("personagem", id)).map(|p| inteiro(p, "ferimento"));
             self.tirar_condicao(id, &marca.condicao);
             if let Some(mut k) = self.combate().filter(|k| k.rodada > 0 && marca.rodadas > 0) {
                 if let Some(x) = k.do_personagem(id) {
@@ -156,7 +161,7 @@ impl Nucleo {
                     if !p["magias"].is_object() {
                         p["magias"] = json!({});
                     }
-                    p["magias"][&marca.condicao] = json!(marca.encanto);
+                    p["magias"][&marca.condicao] = json!(Encanto { ja_tinha: avulsa, ..marca.encanto.clone() });
                     if let Some(f) = ja_tinha {
                         p["ferimento"] = f.min(Self::pv_max(p)).into();
                     }
@@ -177,6 +182,7 @@ impl Nucleo {
             x.temporarios = x.temporarios.max(n);
         }
         if !marca.condicao.is_empty() {
+            let ja_tinha = x.magias.get(&marca.condicao).map_or(x.condicoes.contains(&marca.condicao), |e| e.ja_tinha);
             x.condicoes.retain(|c| *c != marca.condicao);
             esquecer(x, &marca.condicao);
             if INCAPACITAM.contains(&marca.condicao.as_str()) {
@@ -188,7 +194,7 @@ impl Nucleo {
             }
             x.condicoes.push(marca.condicao.clone());
             // PV a mais mexem no máximo, que na criatura é o da ficha: aqui entram só CA e marca.
-            x.magias.insert(marca.condicao.clone(), Encanto { pv: 0, ..marca.encanto.clone() });
+            x.magias.insert(marca.condicao.clone(), Encanto { pv: 0, ja_tinha, ..marca.encanto.clone() });
         }
         self.guardar_combate(Some(k));
         temp
@@ -214,7 +220,7 @@ impl Nucleo {
             .map(|(id, nome, _)| (id, nome))
             .collect();
         for (id, nome) in presos {
-            self.tirar_condicao(id, &nome);
+            self.acabar_marca(id, &nome);
         }
         if let Some(mut k) = self.combate() {
             let mut mudou = false;
@@ -222,8 +228,7 @@ impl Nucleo {
                 let nomes: Vec<String> = x.magias.iter().filter(|(_, e)| e.concentra && e.de == Some(quem)).map(|(n, _)| n.clone()).collect();
                 for nome in nomes {
                     mudou = true;
-                    x.condicoes.retain(|c| *c != nome);
-                    esquecer(x, &nome);
+                    Self::acabar_na_criatura(x, &nome);
                 }
             }
             if mudou {
@@ -235,8 +240,37 @@ impl Nucleo {
     pub(super) fn passar_tempo(&mut self, id: Id, minutos: i32) {
         let Some(p) = self.doc("personagem", id) else { return };
         for (nome, _) in encantos(p).into_iter().filter(|(_, e)| e.dura <= minutos) {
-            self.tirar_condicao(id, &nome);
+            self.acabar_marca(id, &nome);
         }
+    }
+
+    /// A magia acabou: a marca sai, a não ser que a condição já estivesse lá por outro motivo.
+    pub(super) fn acabar_marca(&mut self, id: Id, nome: &str) {
+        if !self.doc("personagem", id).is_some_and(|p| ligado(&p["magias"][nome], "ja_tinha")) {
+            return self.tirar_condicao(id, nome);
+        }
+        self.mudar("personagem", id, |p| Self::desfazer_encanto(p, nome));
+        if let Some(mut k) = self.combate() {
+            if let Some(x) = k.do_personagem(id) {
+                esquecer(x, nome);
+            }
+            self.guardar_combate(Some(k));
+        }
+    }
+    pub(super) fn acabar_na_criatura(x: &mut Participante, nome: &str) {
+        if !x.magias.get(nome).is_some_and(|e| e.ja_tinha) {
+            x.condicoes.retain(|c| c != nome);
+        }
+        esquecer(x, nome);
+    }
+    /// Alguma magia de concentração desta pessoa ainda segura alguém?
+    pub(super) fn ainda_segura(&self, quem: Id) -> bool {
+        let dela = |e: &Encanto| e.concentra && e.de == Some(quem);
+        self.todos("personagem").any(|(_, p)| encantos(p).iter().any(|(_, e)| dela(e))) || self.combate().is_some_and(|k| k.participantes.iter().any(|x| x.magias.values().any(dela)))
+    }
+    /// De quem é a concentração que segura esta marca.
+    pub(super) fn quem_segura(p: &Value, nome: &str) -> Option<Id> {
+        encantos(p).into_iter().find(|(n, e)| n == nome && e.concentra).and_then(|(_, e)| e.de)
     }
 
     /// No fim da luta somem os efeitos curtos e os dos inimigos. Quem se concentrava só neles para de se concentrar.

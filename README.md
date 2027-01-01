@@ -49,6 +49,10 @@ src/                 servidor em Rust
   mesa/nucleo.rs     regras: fichas, combate, movimento e o que cada jogador pode ver
   mesa/progresso.rs  XP e níveis pelas regras de 2024
   mesa/ataque.rs     ataque com alvo: rola, compara com a CA e tira a vida
+  mesa/juiz.rs       o que cabe no turno: ação, ação bônus, reação, alcance, paredes e resistências
+  mesa/turno.rs      o que já foi usado na vez, e o teste contra a morte no começo dela
+  mesa/poder.rs      poderes, poções e golpes conferidos com a ficha
+  mesa/desfazer.rs   voltar atrás nas últimas ações
   mesa/nevoa.rs      névoa e grade do mapa
   mesa/arena.rs      começar a luta em um clique: peças no mapa, iniciativa e música
   mesa/dados.rs      rolagem de dados (feita no servidor)
@@ -155,6 +159,10 @@ por minuto e seis por dia para cada endereço.
 - XP e nível seguem as regras de 2024: o XP das criaturas vencidas é dividido igual entre quem participou. O mestre dá
   XP em Gente, Nível e XP, pela estrela no alto da tela ou pela estrela numa mensagem do jogador, e tudo pode ser desfeito.
   "Quem derruba ganha em dobro" é uma opção da mesa e vem desligada.
+- **A luta segue as regras, e quem confere é o servidor** (`src/mesa/juiz.rs`). Cada vez tem uma ação, uma ação bônus e uma reação; uma ação rende mais de um
+  ataque só para quem tem isso na ficha (campo `golpes` da criatura, poder ou classe do personagem). O jogador só ataca com o que está na ficha dele, e não mexe
+  na própria vida. Quando algo é barrado, o mestre pode "Permitir mesmo assim"; em Ajustes, "Conferir as regras da luta" desliga tudo (`config.regras`).
+- "Desfazer" volta as últimas 20 ações, uma por vez. Elas ficam na tabela `desfazer`, porque a memória da mesa some quando ela descansa.
 - A aba Aventura (`js/mestre-cenas.js`) é onde o mestre escreve. Cada cena é uma página com "Ler para os jogadores" (campo `ler`),
   "Só para mim" (`notas`) e o que a cena usa: combates (documentos `encontro` com o campo `cena`), mapa, personagens (`npcs`), tesouros e música.
   O texto se salva sozinho. A cena inteira só vai para o mestre. As abas Aventura e Diário se chamam `cenas` e `historia` no código.

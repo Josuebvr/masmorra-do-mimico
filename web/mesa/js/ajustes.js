@@ -1,7 +1,7 @@
 /* Ajustes da mesa: convite, regras, jogadores, importação e cópia de segurança. */
 
-import { api, doc, enviar, gravar, gravarVarios, mesa } from "./conexao.js";
-import { avisar, botao, campo, chave, confirmar, corDe, dialogo, escolha, h, obra } from "./base.js";
+import { api, doc, emitir, enviar, gravar, gravarVarios, mesa } from "./conexao.js";
+import { avisar, botao, campo, chave, confirmar, corDe, dialogo, escolha, h, obra, perguntar } from "./base.js";
 import { baixar } from "./mestre-diario.js";
 import { importar } from "./importar.js";
 import { escolherArquivos } from "./arquivos.js";
@@ -26,6 +26,11 @@ export async function copiar(texto) {
   catch { await dialogo("Link do convite", () => h("input", { valor: texto, readonly: true, onfocus: (e) => e.target.select() })); }
 }
 
+async function renomear() {
+  const nome = await perguntar("Nome da mesa", "Como a mesa se chama", mesa.nome);
+  if (!nome || nome === mesa.nome) return;
+  try { mesa.nome = (await api("POST", "/api/mesas/nome", { id: mesa.id, nome })).nome; document.title = `${mesa.nome} · Masmorra do Mímico`; emitir("presenca"); avisar("Nome trocado. Os jogadores veem quando entrarem de novo."); } catch (x) { avisar(x.message); }
+}
 export function abaAjustes(refazer) {
   if (convite?.mesa !== mesa.id) {
     convite = { mesa: mesa.id };
@@ -42,13 +47,16 @@ export function abaAjustes(refazer) {
         }))),
       h("div", { classe: "caixa" }, h("h2", null, "Jogadores"), mesa.jogadores.length ? h("ul", { classe: "simples" }, mesa.jogadores.map((n) => h("li", { classe: "linha", chave: "j" + n }, h("span", { classe: "rosto mini" + (mesa.online.has(n) ? " aqui" : ""), estilo: { "--cor": corDe(n) } }, [...n][0]), h("span", { classe: "cresce" }, n),
         botao("Ver a tela", () => open(`/mesa/?ver=${encodeURIComponent(n)}#${mesa.id}`, "_blank"), { classe: "pequeno" }), botao("Tirar da mesa", async () => { if (await confirmar("Tirar da mesa", `${n} perde o acesso agora. A ficha continua com você.`, "Tirar")) enviar({ tipo: "expulsar", nome: n }); }, { classe: "pequeno perigo" })))) : h("p", { classe: "dica" }, "Ninguém entrou ainda.")),
-      h("div", { classe: "caixa" }, h("h2", null, "Regras da mesa"),
+      h("div", { classe: "caixa" }, h("h2", null, "A mesa"),
+        h("div", { classe: "linha" }, h("span", { classe: "cresce" }, "Nome: ", h("b", null, mesa.nome)), botao("Mudar o nome", renomear, { classe: "pequeno" })),
+        chave("Conferir as regras da luta", cfg.regras !== false, (v) => gravar("config", 0, { regras: v })),
+        h("p", { classe: "dica" }, "O site conta ação, ação bônus, reação, distância, paredes e resistências. Quando algo não pode, você ainda pode permitir. Desligado, ninguém é barrado."),
         campo("Movimento dos jogadores", escolha(cfg.movimento || "vez", [["vez", "Livre fora de combate; em combate, na própria vez e até o deslocamento"], ["livre", "Sempre livre, sem limite"], ["travado", "Só o mestre move as peças"]], (v) => gravar("config", 0, { movimento: v }))),
         h("p", { classe: "dica" }, "Em combate, cada um anda no turno o deslocamento da ficha. Correr soma o deslocamento de novo. As regras de XP ficam em Gente, Nível e XP."),
         chave("Jogador sem personagem pode criar o próprio", cfg.criar_personagem !== false, (v) => gravar("config", 0, { criar_personagem: v })))),
     h("section", { classe: "secoes" },
       h("div", { classe: "caixa" }, h("h2", null, "Aventura de exemplo"), h("p", { classe: "dica" }, "Uma vila, uma torre alagada, três personagens, inimigos, mapas e sons, para ver tudo funcionando."),
-        h("div", { classe: "linha" }, temExemplo() ? botao("Tirar o exemplo da mesa", tirarExemplo) : botao("Carregar o exemplo", carregarExemplo), cfg.guia_fechado && botao("Mostrar os primeiros passos", () => { gravar("config", 0, { guia_fechado: false }); avisar("Os primeiros passos estão em Cenas."); }))),
+        h("div", { classe: "linha" }, temExemplo() ? botao("Tirar o exemplo da mesa", tirarExemplo) : botao("Carregar o exemplo", carregarExemplo), cfg.guia_fechado && botao("Mostrar os primeiros passos", () => { gravar("config", 0, { guia_fechado: false }); avisar("Os primeiros passos estão em Aventura."); }))),
       h("div", { classe: "caixa" }, h("h2", null, "Trazer da Mesa do Mestre"), h("p", null, "Escolha a pasta do seu aplicativo. Cenas, mapas com névoa, fichas, NPCs, história e sons vêm para cá."), h("p", { classe: "dica" }, "É uma via só: o que mudar aqui não volta para o aplicativo."), botao("Escolher a pasta", importar, { classe: "principal" })),
       h("div", { classe: "caixa" }, h("h2", null, "Cópia de segurança"), h("p", { classe: "dica" }, "Guarda textos, fichas, mapas desenhados e história. Imagens, PDFs e sons não entram no arquivo."),
         h("div", { classe: "linha" }, botao("Baixar cópia", () => baixar(`${mesa.nome} ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ mesa: mesa.nome, docs: [...mesa.docs].flatMap(([doc_, m]) => [...m].map(([id, campos]) => ({ doc: doc_, id, campos }))) }), "application/json")),

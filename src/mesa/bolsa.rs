@@ -51,9 +51,8 @@ impl Nucleo {
         if por.is_empty() && tirar.is_empty() && cobre == 0 {
             return Err("pedido_invalido");
         }
-        // Com a ficha fechada, o jogador gasta, usa e vende, mas não se dá coisas.
-        if quem != Papel::Mestre && !ligado(&p, "ficha_aberta") && tirar.is_empty() && (cobre > 0 || !por.is_empty()) {
-            return Err(SEM_PERMISSAO);
+        if quem != Papel::Mestre {
+            self.troca_honesta(&por, &tirar, cobre)?;
         }
         let ganhou: Vec<String> = (cobre > 0).then(|| dizer_moedas(cobre)).into_iter().chain(por.iter().cloned()).collect();
         let mut feito = Feito::default();

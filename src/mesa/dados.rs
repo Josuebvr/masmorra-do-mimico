@@ -68,6 +68,22 @@ fn ler(texto: &str) -> Vec<Termo> {
     v
 }
 
+/// Quantos dados o texto pede, o maior deles e o que soma por fora. Um número sozinho também soma.
+pub fn medir(texto: &str) -> (i32, u32, i32) {
+    let termos = ler(texto);
+    let (mut dados, mut lados, mut fixo) = (0, 0, 0);
+    for t in &termos {
+        match *t {
+            Termo::Dados { qtd, lados: l, .. } => (dados, lados) = (dados + qtd as i32, lados.max(l)),
+            Termo::Fixo(n) => fixo += n,
+        }
+    }
+    if termos.is_empty() {
+        fixo = texto.trim().split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse().ok()).unwrap_or(0);
+    }
+    (dados, lados, fixo)
+}
+
 /// Nada, se o texto não tem dados. O acerto crítico dobra os dados, não os bônus.
 pub fn rolar(texto: &str, modo: Modo, critico: bool, dado: Dado) -> Option<Rolagem> {
     let termos = ler(texto);

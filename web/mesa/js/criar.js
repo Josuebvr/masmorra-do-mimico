@@ -141,5 +141,5 @@ export function criarPersonagem({ nivel = 1, donos } = {}) {
     };
     repintar();
     return caixa;
-  }, { classe: "grande" });
+  }, { classe: "grande", segurar: () => (s || branco || eu.nome) && "O personagem ainda não foi criado. Saindo agora, as escolhas se perdem." });
 }

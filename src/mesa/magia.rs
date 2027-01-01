@@ -26,8 +26,10 @@ pub struct Conjuro {
     /// O círculo do espaço gasto. Maior que o da magia, ela fica mais forte.
     pub espaco: i32,
     pub concentra: bool,
-    /// "acao", "bonus" ou nada, conforme o tempo de conjuração.
+    /// "acao", "bonus", "reacao" ou nada, conforme o tempo de conjuração.
     pub gasta: String,
+    /// O mestre deixou, mesmo fora das regras.
+    pub mesmo_assim: bool,
     /// Alvo que não é ninguém da mesa: “a porta”, “o lobo ao longe”.
     pub em: String,
 }
@@ -49,7 +51,7 @@ pub(super) fn espaco_de(circulo: i32) -> String {
     format!("Magias de {circulo}º círculo")
 }
 /// "3º" é 3, e "Truque" é 0.
-fn circulo_de(t: &str) -> i32 {
+pub(super) fn circulo_de(t: &str) -> i32 {
     t.trim().split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 /// Quantas vezes por descanso longo esta magia da ficha sai sem gastar espaço.
@@ -150,9 +152,12 @@ impl Nucleo {
 
     pub(super) fn conjurar_sem_alvo(&mut self, quem: Papel, id: Id, conjuro: Conjuro) -> Resposta {
         let c = self.conferir_conjuro(quem, id, &conjuro)?;
+        let gasto = self.conferir_magia(id, &conjuro, quem == Papel::Mestre && conjuro.mesmo_assim)?;
         let nome = self.doc("personagem", id).map_or("", |p| texto(p, "nome")).to_string();
         let acabou = self.conjurar(&c).map_or(String::new(), |m| format!(". A concentração em {m} acabou"));
-        self.usou(Some(id), &conjuro.gasta, &c.magia, false);
+        if let Some((quem, gasto)) = gasto {
+            self.anotar_gasto(quem, gasto, &c.magia, false);
+        }
         let em: String = conjuro.em.trim().chars().filter(|c| !c.is_control()).take(60).collect();
         let em = if em.is_empty() { em } else { format!(" em {em}") };
         Ok(Feito { noticia: Some(format!("{nome} conjura {}{em} {}", c.magia, c.dizer).trim_end().to_string() + &acabou), ..Default::default() })

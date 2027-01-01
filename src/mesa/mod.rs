@@ -84,7 +84,8 @@ enum Pedido {
     Personagem { id: Id, #[serde(flatten)] acao: AcaoPersonagem },
     Mover { peca: Id, x: f64, y: f64 },
     Apontar { mapa: Id, x: f64, y: f64 },
-    PassarVez,
+    /// `vez`: quem estava na vez quando a pessoa tocou no botão.
+    PassarVez { #[serde(default)] vez: Option<Id> },
     Correr { vezes: u32 },
     Turno { qual: String, com: String, recurso: Option<String> },
     Atacar(Ataque),
@@ -99,6 +100,7 @@ enum Pedido {
     Remendo { mapa: Id, n: i64, x: f64, y: f64, larg: f64, alt: f64, dados: String },
     Expulsar { nome: String },
     ApagarMensagem { id: i64 },
+    Desfazer,
     EntrarVoz,
     SairVoz,
     Sinal { para: String, dados: Value },
@@ -194,6 +196,8 @@ pub struct Mesa {
     /// Sessão -> acesso conferido há pouco, para não perguntar à Comunidade a cada imagem.
     acessos: RefCell<HashMap<String, (interno::Acesso, i64)>>,
     janelas: RefCell<HashMap<String, VecDeque<u64>>>,
+    /// Desde quando e quantas vezes cada um moveu, apontou ou digitou.
+    toques: RefCell<HashMap<String, (i64, u32)>>,
 }
 
 impl DurableObject for Mesa {
@@ -211,6 +215,7 @@ impl DurableObject for Mesa {
             vistas: Default::default(),
             acessos: Default::default(),
             janelas: Default::default(),
+            toques: Default::default(),
         }
     }
 
@@ -346,6 +351,7 @@ impl Mesa {
             "CREATE TABLE IF NOT EXISTS arquivos (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, mime TEXT NOT NULL, tamanho INTEGER NOT NULL,
                 pronto INTEGER NOT NULL DEFAULT 0, dono TEXT NOT NULL, criado INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS desfazer (n INTEGER PRIMARY KEY, feita TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS pedacos (arquivo INTEGER NOT NULL, n INTEGER NOT NULL, dados BLOB NOT NULL, PRIMARY KEY (arquivo, n))",
         ] {
             self.sql.exec(comando, None)?;
@@ -356,6 +362,9 @@ impl Mesa {
             if let Ok(corpo) = serde_json::from_str(&l.corpo) {
                 n.carregar(&l.tipo, l.id, corpo);
             }
+        }
+        for l in self.sql.exec("SELECT feita AS nome FROM desfazer ORDER BY n", None)?.to_array::<LinhaNome>()? {
+            n.devolver_acao(&l.nome);
         }
         self.aberta.set(true);
         Ok(())
@@ -413,6 +422,7 @@ impl Mesa {
         match eu.tela() {
             None => {
                 pronto["docs"] = self.nucleo.borrow().tudo().into();
+                pronto["ultima"] = json!(self.nucleo.borrow().ultima_acao());
                 pronto["espaco"] = json!({ "usado": self.ocupado()?, "total": acesso.megas * MB });
             }
             Some(nome) => pronto["visao"] = json!(self.nucleo.borrow().visao(nome)),
@@ -572,9 +582,68 @@ impl Mesa {
         regras::pode_enviar(self.janelas.borrow_mut().entry(nome.into()).or_default(), agora() as u64)
     }
 
+    /// Mover, apontar e digitar: até 40 a cada 2 segundos. Um dedo arrastando a peça não chega perto disso.
+    fn pode_mexer(&self, nome: &str) -> bool {
+        let mut todos = self.toques.borrow_mut();
+        let (desde, n) = todos.entry(nome.into()).or_insert((0, 0));
+        if agora() - *desde > 2_000 {
+            (*desde, *n) = (agora(), 0);
+        }
+        *n += 1;
+        *n <= 40
+    }
+
     // ---------- pedidos ----------
 
+    /// Recusado no meio, nada fica pela metade. Aceito, o mestre pode desfazer.
     fn tratar(&self, ws: &WebSocket, eu: &Anexo, pedido: Pedido) -> Result<std::result::Result<(), &'static str>> {
+        let nome = {
+            let n = self.nucleo.borrow();
+            match &pedido {
+                Pedido::Personagem { id, acao } => n.nome_da_acao(*id, acao),
+                Pedido::Atacar(a) => Some(n.nome_do_ataque(a)),
+                Pedido::Combate { acao } => Some(n.nome_na_luta(acao)),
+                Pedido::PassarVez { .. } => Some("a passagem da vez".into()),
+                Pedido::Correr { .. } => Some("a corrida".into()),
+                Pedido::Turno { com, .. } => Some(if com.is_empty() { "a ação liberada".into() } else { com.chars().take(60).collect() }),
+                Pedido::Xp { .. } => Some("a experiência".into()),
+                _ => None,
+            }
+        };
+        let desfez = matches!(pedido, Pedido::Desfazer);
+        self.nucleo.borrow_mut().comecar_acao();
+        let feito = self.cumprir(ws, eu, pedido);
+        let mudou = match &feito {
+            Ok(Ok(())) => self.nucleo.borrow_mut().fechar_acao(nome),
+            _ => {
+                self.nucleo.borrow_mut().largar_acao();
+                false
+            }
+        };
+        if mudou {
+            self.guardar_acao()?;
+        } else if desfez && matches!(feito, Ok(Ok(()))) {
+            self.sql.exec("DELETE FROM desfazer WHERE n = (SELECT MAX(n) FROM desfazer)", None)?;
+        }
+        if mudou || desfez {
+            let ultima = self.nucleo.borrow().ultima_acao().map(String::from);
+            self.anunciar(&json!({ "tipo": "ultima", "nome": ultima }), |a| a.tela().is_none());
+        }
+        feito
+    }
+    /// Uma ação grande demais para uma linha do banco fica só na memória.
+    fn guardar_acao(&self) -> Result<()> {
+        let Some(feita) = self.nucleo.borrow().acao_para_guardar() else { return Ok(()) };
+        // Sem esta, as de antes não podem voltar depois dela.
+        if feita.len() > 1_500_000 {
+            self.sql.exec("DELETE FROM desfazer", None)?;
+            return Ok(());
+        }
+        self.sql.exec("INSERT INTO desfazer (feita) VALUES (?)", vec![feita.into()])?;
+        self.sql.exec("DELETE FROM desfazer WHERE n <= (SELECT MAX(n) FROM desfazer) - ?", vec![(nucleo::DESFAZER as i64).into()])?;
+        Ok(())
+    }
+    fn cumprir(&self, ws: &WebSocket, eu: &Anexo, pedido: Pedido) -> Result<std::result::Result<(), &'static str>> {
         if eu.ver.is_some() && !matches!(pedido, Pedido::Historico { .. }) {
             return Ok(Err("so_olhando"));
         }
@@ -606,6 +675,9 @@ impl Mesa {
                 return Ok(Ok(()));
             }
             Pedido::Digitando => {
+                if !self.pode_mexer(&eu.nome) {
+                    return Ok(Ok(()));
+                }
                 self.anunciar(&json!({ "tipo": "digitando", "nome": eu.nome }), |a| a.nome != eu.nome);
                 return Ok(Ok(()));
             }
@@ -638,6 +710,10 @@ impl Mesa {
                 feito
             }
             Pedido::Mover { peca, x, y } => {
+                if !eu.mestre && !self.pode_mexer(&eu.nome) {
+                    ws.send_with_str(json!({ "tipo": "peca_volta", "peca": peca }).to_string())?;
+                    return Ok(Err("devagar"));
+                }
                 let sem_mestre = !self.conexoes().iter().any(|(_, a)| a.mestre && a.ver.is_none());
                 self.nucleo.borrow_mut().sem_mestre = sem_mestre;
                 let feito = self.nucleo.borrow_mut().mover(papel, peca, x, y);
@@ -647,7 +723,7 @@ impl Mesa {
                 }
                 feito
             }
-            Pedido::PassarVez => self.nucleo.borrow_mut().proximo_turno(papel),
+            Pedido::PassarVez { vez } => self.nucleo.borrow_mut().proximo_turno(papel, vez, &mut dado),
             Pedido::Correr { vezes } => self.nucleo.borrow_mut().correr(papel, vezes),
             Pedido::Turno { qual, com, recurso } => self.nucleo.borrow_mut().marcar_turno(papel, &qual, &com, recurso),
             Pedido::Atacar(ataque) => {
@@ -676,6 +752,9 @@ impl Mesa {
                 self.nucleo.borrow_mut().criar_personagem(&eu.nome, novo, agora())
             }
             Pedido::Apontar { mapa, x, y } => {
+                if !self.pode_mexer(&eu.nome) {
+                    return Ok(Ok(()));
+                }
                 self.anunciar(&json!({ "tipo": "apontar", "mapa": mapa, "x": x, "y": y, "nome": eu.nome }), |_| true);
                 return Ok(Ok(()));
             }
@@ -686,6 +765,9 @@ impl Mesa {
             _ if !eu.mestre => return Ok(Err("sem_permissao")),
 
             Pedido::Gravar { docs } => {
+                if !docs.iter().all(|d| Nucleo::aceita(&d.doc, d.id)) {
+                    return Ok(Err("pedido_invalido"));
+                }
                 let mut trocou_arquivo = false;
                 for d in docs {
                     trocou_arquivo |= ["publica", "mini", "arquivo", "foto"].iter().any(|c| d.campos.contains_key(*c));
@@ -708,6 +790,7 @@ impl Mesa {
                 return Ok(Ok(()));
             }
             Pedido::Combate { acao } => self.nucleo.borrow_mut().lutar(acao, &mut dado, agora()),
+            Pedido::Desfazer => self.nucleo.borrow_mut().desfazer(),
             Pedido::Xp { acao } => self.nucleo.borrow_mut().mexer_no_xp(acao, agora()),
             Pedido::TocarEfeito { arquivo, volume, inicio, fim } => {
                 self.anunciar(&json!({ "tipo": "efeito", "arquivo": arquivo, "volume": volume, "inicio": inicio, "fim": fim }), |_| true);

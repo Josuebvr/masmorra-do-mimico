@@ -30,17 +30,22 @@ impl Nucleo {
     fn sem_jogador(&self, p: &Participante) -> bool {
         p.personagem.is_none_or(|id| self.doc("personagem", id).is_none_or(|x| texto(x, "dono").is_empty()))
     }
+    /// Por quem tem ficha, vale o que a classe e os talentos dão.
     pub(super) fn rolar_iniciativas(&self, k: &mut Combate, todos: bool, dado: Dado) {
         for i in 0..k.participantes.len() {
             let p = &k.participantes[i];
             if p.iniciativa.is_some() || !(todos || self.sem_jogador(p)) {
                 continue;
             }
-            let bonus = match p.personagem.and_then(|id| self.doc("personagem", id)) {
-                Some(x) => Self::modificador(x, "DES"),
-                None => inteiro(&p.ficha, "iniciativa"),
+            let (bonus, vantagem) = match p.personagem.and_then(|id| self.doc("personagem", id)) {
+                Some(x) => self.iniciativa_de(x),
+                None => (inteiro(&p.ficha, "iniciativa"), false),
             };
-            k.participantes[i].iniciativa = Some(dado(20) as i32 + bonus);
+            let mut n = dado(20);
+            if vantagem {
+                n = n.max(dado(20));
+            }
+            k.participantes[i].iniciativa = Some(n as i32 + bonus);
         }
     }
     pub(super) fn abrir_luta(&self, k: &mut Combate) {
@@ -169,7 +174,7 @@ impl Nucleo {
         let nivel = inteiro(self.doc("config", 0).unwrap_or(&Value::Null), "nivel").clamp(1, 20);
         let mut p = json!({
             "nome": nome, "epiteto": limpo(&novo.epiteto, 80), "dono": dono, "nivel": nivel, "ficha": novo.ficha,
-            "ferimento": 0, "condicoes": [], "gastos": {}, "ficha_aberta": true,
+            "ferimento": 0, "condicoes": [], "gastos": {}, "editavel": false,
         });
         if cor_vale {
             p["cor"] = novo.cor.into();

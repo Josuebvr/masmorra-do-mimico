@@ -230,6 +230,12 @@ impl Grade {
         };
         casas * CASA_M
     }
+    /// Entre duas peças de `na` e `nb` casas de lado, da beirada de uma à outra: encostadas, 1,5 m.
+    pub fn entre(&self, a: P, na: f64, b: P, nb: f64, prop: f64) -> f64 {
+        let vao = |i: usize, escala: f64| (a[i] - b[i]).abs() * escala * self.casas() - (na + nb) / 2.0;
+        let casas = vao(0, 1.0).max(vao(1, prop)) + 1.0;
+        (if self.ligada { casas.round() } else { casas }).max(0.0) * CASA_M
+    }
 }
 
 #[cfg(test)]

@@ -145,6 +145,10 @@ impl Nucleo {
         self.acordar(id);
         self.tirar_condicao(id, CONCENTRANDO);
         self.passar_tempo(id, 8 * 60);
+        // O que é passageiro não atravessa uma noite de sono.
+        for c in PASSAGEIRAS {
+            self.tirar_condicao(id, c);
+        }
         let piorou = i32::from(!d.bebeu) + i32::from(fome >= DIAS_SEM_COMER);
         let agora = if d.comeu && d.bebeu { antes - 1 } else { antes + piorou };
         let mut avisos = self.por_exaustao(id, agora);

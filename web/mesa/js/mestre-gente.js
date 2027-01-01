@@ -41,11 +41,12 @@ export const ataquesDe = (f) => (f.ataques || []).map((a) => (Array.isArray(a) ?
 export const camposCriatura = (retrato = null) => [
   ["nome", "Nome"], ["lado", "Lado", "escolha", { lista: ["Inimigo", "Aliado", "Neutro"] }], ["pv", "PV", "numero"], ["ca", "CA", "numero"],
   ["ataques", "Ataques", "linhas", { colunas: [["nome", "Nome", { classe: "cresce" }], ["bonus", "Acerto", { classe: "curto", numero: true }], ["dano", "Dano, 1d6+2 cortante"]], nova: { nome: "", bonus: 4, dano: "" }, acao: "Pôr ataque",
-    ler: (v) => (v || []).map((a) => (Array.isArray(a) ? { nome: a[0], bonus: parseInt(String(a[1]).replace("−", "-"), 10) || 0, dano: a[2] } : a)) }],
+    ler: (v) => (v || []).map((a) => (Array.isArray(a) ? { nome: a[0], bonus: parseInt(String(a[1]).replace("−", "-"), 10) || 0, dano: a[2], ...(a[3] && { nota: a[3] }) } : a)) }],
   retrato,
   ["", "Mais opções", "grupo", [
     ["nome_publico", "Nome que os jogadores leem"], ["iniciativa", "Bônus de iniciativa", "numero"], ["con", "Salvaguarda de Constituição", "numero"], ["desl", "Deslocamento", "texto", { placeholder: "9 m" }], ["casas", "Casas no mapa", "numero", { min: 1, max: 4 }],
     campoNd,
+    ["golpes", "Ataques por turno", "numero", { min: 1, max: 10 }], ["defesas", "Resistências, imunidades e fraquezas", "texto", { largo: true, placeholder: "Resistente a fogo. Imune a veneno." }],
     ["lendarias", "Ações lendárias", "numero"], ["resistencias", "Resistências lendárias", "numero"],
     ["fases", "Fases: mudam a criatura quando a vida baixa", "linhas", { colunas: [["pv", "% de PV", { classe: "curto", numero: true }], ["titulo", "Título"], ["notas", "O que muda", { classe: "cresce", area: true }]], nova: { pv: 50, titulo: "", notas: "" }, acao: "Pôr fase" }],
     ["membros", "Membros, se for um grupo que age junto", "linhas", { colunas: [["nome", "Nome"], ["notas", "O que faz", { classe: "cresce" }]], nova: { nome: "", notas: "", fora: false }, acao: "Pôr membro" }],
@@ -60,14 +61,14 @@ async function novoPersonagem() {
   const p = await criarPersonagem({ nivel: doc("config", 0)?.nivel || 1, donos: donos() });
   if (!p) return;
   aberto = novoId();
-  gravar("personagem", aberto, { ...p, nivel: doc("config", 0)?.nivel || 1, ferimento: 0, condicoes: [], gastos: {}, ficha_aberta: true });
+  gravar("personagem", aberto, { ...p, nivel: doc("config", 0)?.nivel || 1, ferimento: 0, condicoes: [], gastos: {}, editavel: false });
 }
 const donos = () => [["", "Sem jogador"], ...mesa.jogadores.map((n) => [n, n])];
 const agir = (id, acao) => enviar({ tipo: "personagem", id, acao });
 
 function personagens(refazer) {
   const lista = todos("personagem"), p = lista.find((x) => x.id === aberto) || lista[0];
-  if (!p) return vazio("Cada jogador pode criar o seu na tela dele, em seis passos. Você também pode criar aqui e escolher quem joga.", botao("Novo personagem", novoPersonagem, { classe: "principal" }));
+  if (!p) return vazio("Cada jogador pode criar o seu na tela dele, passo a passo. Você também pode criar aqui e escolher quem joga.", botao("Novo personagem", novoPersonagem, { classe: "principal" }));
   const carta = p.carta || {};
   return h("div", { classe: "duas gente" },
     h("section", null,
@@ -76,7 +77,7 @@ function personagens(refazer) {
       h("section", { classe: "caixa", chave: "c" + p.id }, h("h3", null, `Só o mestre: ${p.nome}`),
         campo("Quem joga", escolha(p.dono, p.dono && !mesa.jogadores.includes(p.dono) ? [...donos(), [p.dono, `${p.dono} (não entrou ainda)`]] : donos(), (x) => gravar("personagem", p.id, { dono: x || null }))),
         p.dono && botao(`Ver a tela de ${p.dono}`, () => open(`/mesa/?ver=${encodeURIComponent(p.dono)}#${mesa.id}`, "_blank")),
-        chave("O jogador pode editar a ficha", p.ficha_aberta, (v) => gravar("personagem", p.id, { ficha_aberta: v })),
+        chave("O jogador pode editar os números da ficha", p.editavel, (v) => gravar("personagem", p.id, { editavel: v })),
         (carta.frente != null || p.ficha?.artefato) && chave("Entregar o item especial", carta.entregue, (v) => gravar("personagem", p.id, { carta: { ...carta, entregue: v } })),
         (p.falhas || 0) >= 3 && botao("Trazer de volta com 1 PV", () => agir(p.id, "reviver"), { classe: "principal" }),
         campo("Segredos e planos", h("textarea", { rows: 4, valor: p.segredo || "", onchange: (e) => gravar("personagem", p.id, { segredo: e.target.value }) })),

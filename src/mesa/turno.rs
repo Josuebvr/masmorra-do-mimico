@@ -1,56 +1,59 @@
 //! O que quem está na vez já usou: a ação, a ação bônus e quantos ataques fez.
-//! É só uma anotação para a tela: quem decide o que vale é a mesa, então nada aqui barra ninguém.
+//! Aqui entra o que não é ataque nem magia: esquivar, ajudar, um poder da classe. Quem confere é o juiz (`juiz.rs`).
 
 use super::*;
 
-impl Nucleo {
-    /// Anota depois que a coisa aconteceu. Fora da vez é reação, e não conta.
-    pub(super) fn usou(&mut self, personagem: Option<Id>, gasta: &str, com: &str, golpe: bool) {
-        let Some(mut k) = self.combate().filter(|k| k.rodada > 0 && personagem.is_some() && k.personagem_da_vez() == personagem) else { return };
-        let com: String = com.chars().take(60).collect();
-        match gasta {
-            "acao" => {
-                k.golpes += u32::from(golpe);
-                k.acao = com;
-            }
-            "bonus" => k.bonus = com,
-            _ => return,
-        }
-        self.guardar_combate(Some(k));
-    }
+const SURTO: &str = "Surto de Ação";
+const ESQUIVAR: &str = "Esquivar";
 
-    /// Quem joga marca o que fez, ou libera de novo com `com` vazio. `recurso` gasta um uso da ficha junto.
+impl Nucleo {
+    /// Quem joga marca o que fez. `com` vazio libera de novo: só o mestre, ou o Surto de Ação. `recurso` gasta um uso da ficha.
     pub fn marcar_turno(&mut self, quem: Papel, qual: &str, com: &str, recurso: Option<String>) -> Resposta {
-        let mut k = self.combate().filter(|k| k.rodada > 0).ok_or("sem_combate")?;
-        let id = k.personagem_da_vez().ok_or(SEM_PERMISSAO)?;
-        let p = self.conferir_dono(quem, id)?;
-        let nome = texto(p, "nome").to_string();
+        let k = self.combate().filter(|k| k.rodada > 0).ok_or("sem_combate")?;
+        let (vez, mestre) = (k.vez, quem == Papel::Mestre);
+        let eu = k.participantes.iter().find(|p| p.id == vez).ok_or(INEXISTENTE)?;
+        let nome = match eu.personagem {
+            Some(id) => texto(self.conferir_dono(quem, id)?, "nome").to_string(),
+            None if mestre => eu.nome_publico().to_string(),
+            None => return Err(SEM_PERMISSAO),
+        };
+        let (personagem, oculto) = (eu.personagem, eu.oculto);
         let com: String = com.trim().chars().filter(|c| !c.is_control()).take(60).collect();
-        if let Some(r) = &recurso {
-            let total = lista(&p["ficha"], "recursos").iter().find(|x| x[0] == r.as_str()).and_then(|x| x[1].as_i64()).ok_or(INEXISTENTE)?;
-            let gasto = p["gastos"][r.as_str()].as_i64().unwrap_or(0);
-            if gasto >= total {
-                return Err("sem_uso");
-            }
-            self.mudar("personagem", id, |p| {
-                if !p["gastos"].is_object() {
-                    p["gastos"] = json!({});
-                }
-                p["gastos"][r.as_str()] = (gasto + 1).into();
-            });
+        if !["acao", "bonus"].contains(&qual) {
+            return Err("pedido_invalido");
         }
+        let surto = recurso.as_deref() == Some(SURTO);
+        if surto && (k.surto || qual != "acao") {
+            return Err("sem_uso");
+        }
+        if com.is_empty() && !surto && !mestre {
+            return Err("so_o_mestre_libera");
+        }
+        if self.confere_regras() && !com.is_empty() && !surto {
+            // Quem já fez um dos dois ataques não troca o outro por uma ação diferente.
+            self.conferir_gasto(&k, vez, qual, false)?;
+        } else if surto && self.parado(eu) {
+            return Err("caido_nao_age");
+        }
+        if let Some(r) = &recurso {
+            self.gastar_uso(personagem.ok_or(INEXISTENTE)?, r)?;
+        }
+        let mut k = self.combate().ok_or("sem_combate")?;
         match qual {
-            "acao" => (k.acao, k.golpes) = (com.clone(), 0),
-            "bonus" => k.bonus = com.clone(),
-            _ => return Err("pedido_invalido"),
+            "acao" => (k.acao, k.golpes) = (if surto { String::new() } else { com.clone() }, 0),
+            _ => k.bonus = com.clone(),
+        }
+        k.surto |= surto;
+        if com == ESQUIVAR && !k.esquivam.contains(&vez) {
+            k.esquivam.push(vez);
         }
         self.guardar_combate(Some(k));
         let noticia = match (com.as_str(), recurso) {
-            ("", Some(r)) => Some(format!("{nome} usa {r}")),
-            ("", None) => None,
+            (_, Some(r)) if surto || com.is_empty() => Some(format!("{nome} usa {r}")),
+            ("", _) => None,
             _ if qual == "acao" => Some(format!("{nome} usa a ação: {com}")),
             _ => Some(format!("{nome} usa {com}")),
         };
-        Ok(Feito { noticia, ..Default::default() })
+        Ok(Feito { noticia: noticia.filter(|_| !oculto), ..Default::default() })
     }
 }

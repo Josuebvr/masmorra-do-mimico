@@ -43,6 +43,14 @@ fn lutando() -> Nucleo {
     n.lutar(AcaoCombate::Comecar, &mut seis, 0).unwrap();
     n
 }
+/// A vez passa para este participante, com a ação e o resto inteiros.
+fn na_vez(mut n: Nucleo, id: Id) -> Nucleo {
+    n.lutar(AcaoCombate::Vez { id }, &mut seis, 0).unwrap();
+    n
+}
+fn sem_regras(n: &mut Nucleo) {
+    n.gravar("config", 0, mapa_de(json!({ "regras": false }))).unwrap();
+}
 fn p(n: &Nucleo, id: Id) -> &Value {
     n.doc("personagem", id).unwrap()
 }
@@ -73,7 +81,7 @@ fn cada_um_baixa_so_o_que_ve() {
     n.gravar("palco", 0, mapa_de(json!({ "modo": "imagem", "imagem": 40 }))).unwrap();
     assert!(!n.arquivos_visiveis("ana").contains(&400));
     // Nem uma ficha adulterada pelo jogador.
-    n.gravar("personagem", 1, mapa_de(json!({ "ficha_aberta": true }))).unwrap();
+    n.gravar("personagem", 1, mapa_de(json!({ "editavel": true }))).unwrap();
     n.agir(Papel::Jogador("ana"), 1, AcaoPersonagem::Ficha { ficha: json!({ "pv": 20, "arquivo": 400, "x": { "mini": 400 } }) }, &mut seis).unwrap();
     assert!(!n.arquivos_visiveis("ana").contains(&400));
 }
@@ -88,7 +96,13 @@ fn jogador_so_mexe_no_que_e_dele() {
     let ana = Papel::Jogador("ana");
     assert_eq!(n.agir(ana, 1, AcaoPersonagem::DescansoLongo(Diaria::default()), &mut seis).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(n.agir(ana, 1, AcaoPersonagem::Ficha { ficha: json!({}) }, &mut seis).unwrap_err(), SEM_PERMISSAO);
-    assert!(n.agir(ana, 1, AcaoPersonagem::Dano { n: 5, critico: false }, &mut seis).is_ok());
+    // Nem a dona muda a própria vida, as condições ou os usos já gastos.
+    for acao in [AcaoPersonagem::Dano { n: 5, critico: false }, AcaoPersonagem::Cura { n: 5 }, AcaoPersonagem::Temporarios { n: 5 }, AcaoPersonagem::Condicao { nome: "Invisível".into() }] {
+        assert_eq!(n.agir(ana, 1, acao, &mut seis).unwrap_err(), "so_o_mestre_muda");
+    }
+    n.agir(ana, 1, AcaoPersonagem::Recurso { nome: "Fúria".into(), gasto: 1 }, &mut seis).unwrap();
+    assert_eq!(n.agir(ana, 1, AcaoPersonagem::Recurso { nome: "Fúria".into(), gasto: 0 }, &mut seis).unwrap_err(), "so_o_mestre_muda");
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Recurso { nome: "Fúria".into(), gasto: 0 }, &mut seis).unwrap();
 }
 
 #[test]
@@ -110,9 +124,9 @@ fn a_peca_anda_na_vez_e_fora_da_nevoa() {
     n.mover(ana, 50, 0.35, 0.05).unwrap();
     assert_eq!(n.combate().unwrap().andou, 4.5);
     assert_eq!(n.visao("ana")["combate"]["andou"], 4.5);
-    n.proximo_turno(ana).unwrap();
+    n.proximo_turno(ana, None, &mut |_| 10).unwrap();
     assert_eq!(n.mover(ana, 50, 0.1, 0.1).unwrap_err(), "fora_da_vez");
-    assert_eq!(n.proximo_turno(ana).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.proximo_turno(ana, None, &mut |_| 10).unwrap_err(), SEM_PERMISSAO);
     assert!(n.mover(Papel::Mestre, 50, 0.9, 0.9).is_ok(), "o mestre move sempre");
     // Onde a peça do grupo chega, a névoa some para todos. Coberta de novo, cada um enxerga só a própria.
     assert_eq!(n.visao("caio")["mapa"]["pecas"].as_array().unwrap().len(), 2, "a peça da Ana e o vulto ao alcance dela");
@@ -160,14 +174,14 @@ fn ordem_rodadas_e_quem_caiu() {
     let nomes = |n: &Nucleo| n.visao("ana")["combate"]["lista"].as_array().unwrap().iter().map(|x| texto(x, "nome").to_string()).collect::<Vec<_>>();
     assert_eq!(nomes(&n), ["Bruna", "Goblin 1", "Dario", "Goblin 2"]);
     n.lutar(AcaoCombate::Dano { id: 3, n: 50, critico: false }, &mut seis, 0).unwrap();
-    n.proximo_turno(Papel::Mestre).unwrap();
+    n.proximo_turno(Papel::Mestre, None, &mut |_| 10).unwrap();
     assert_eq!(n.combate().unwrap().vez, 2, "pula o goblin caído");
-    n.proximo_turno(Papel::Mestre).unwrap();
-    n.proximo_turno(Papel::Mestre).unwrap();
+    n.proximo_turno(Papel::Mestre, None, &mut |_| 10).unwrap();
+    n.proximo_turno(Papel::Mestre, None, &mut |_| 10).unwrap();
     assert_eq!((n.combate().unwrap().vez, n.combate().unwrap().rodada), (1, 2));
     // Um oculto não aparece na lista, e a vez dele não deixa rastro.
     n.lutar(AcaoCombate::Oculto { id: 2 }, &mut seis, 0).unwrap();
-    n.proximo_turno(Papel::Mestre).unwrap();
+    n.proximo_turno(Papel::Mestre, None, &mut |_| 10).unwrap();
     let v = n.visao("ana")["combate"].clone();
     assert!(!v.to_string().contains("Dario") && v["lista"][0]["ativo"] == true);
 }
@@ -186,9 +200,9 @@ fn condicao_com_prazo_acaba_no_turno_de_quem_a_tem() {
     n.lutar(AcaoCombate::Condicao { id: 1, nome: "Cego".into(), rodadas: 1 }, &mut seis, 0).unwrap();
     n.lutar(AcaoCombate::Condicao { id: 3, nome: "Caído".into(), rodadas: 1 }, &mut seis, 0).unwrap();
     assert_eq!(p(&n, 1)["condicoes"], json!(["Cego"]));
-    let f = n.proximo_turno(Papel::Mestre).unwrap();
+    let f = n.proximo_turno(Papel::Mestre, None, &mut |_| 10).unwrap();
     assert!(f.avisos[0].contains("Cego") && p(&n, 1)["condicoes"] == json!([]));
-    n.proximo_turno(Papel::Mestre).unwrap();
+    n.proximo_turno(Papel::Mestre, None, &mut |_| 10).unwrap();
     assert!(n.combate().unwrap().participantes.iter().all(|p| p.condicoes.is_empty()));
 }
 
@@ -207,8 +221,7 @@ fn queda_morte_e_volta() {
     assert_eq!(p(&n, 1)["condicoes"], json!([]));
     n.agir(m, 1, AcaoPersonagem::Dano { n: 21, critico: false }, &mut seis).unwrap();
     assert!(Nucleo::morto(p(&n, 1)), "o que sobrou alcança o máximo de PV");
-    n.agir(m, 1, AcaoPersonagem::Cura { n: 10 }, &mut seis).unwrap();
-    assert_eq!(Nucleo::pv(p(&n, 1)), 0, "cura comum não alcança os mortos");
+    assert_eq!(n.agir(m, 1, AcaoPersonagem::Cura { n: 10 }, &mut seis).unwrap_err(), "esta_morto", "cura comum não alcança os mortos");
 }
 
 #[test]
@@ -216,7 +229,7 @@ fn concentracao_pede_teste() {
     let mut n = lutando();
     let ana = Papel::Jogador("ana");
     n.agir(ana, 1, AcaoPersonagem::Condicao { nome: CONCENTRANDO.into() }, &mut seis).unwrap();
-    n.agir(ana, 1, AcaoPersonagem::Dano { n: 4, critico: false }, &mut seis).unwrap();
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Dano { n: 4, critico: false }, &mut seis).unwrap();
     assert_eq!(n.visao("ana")["meus"][0]["testes"], json!([10]));
     // 6 no dado, +1 de Constituição e +2 de proficiência: 9, abaixo de 10.
     let f = n.agir(ana, 1, AcaoPersonagem::Concentracao { modo: Modo::Normal }, &mut seis).unwrap();
@@ -394,7 +407,8 @@ fn combate_lembra_quem_derrubou_e_quem_saiu() {
 #[test]
 fn ataque_acerta_tira_vida_e_nao_conta_a_ca() {
     let mut n = lutando();
-    let ana = Papel::Jogador("ana");
+    sem_regras(&mut n);
+    let ana = Papel::Mestre;
     let golpe = |alvo: Id, bonus: Option<i32>, efeito: &str| Ataque { personagem: Some(1), nome: "Espada".into(), bonus, efeito: efeito.into(), alvos: vec![(alvo, 1.0)], ..Default::default() };
     let pv = |n: &Nucleo, id: Id| n.combate().unwrap().participantes.iter().find(|p| p.id == id).unwrap().ferimento;
     // CA 13: 6 + 6 erra, 6 + 7 acerta.
@@ -443,7 +457,7 @@ fn cada_um_anda_so_o_deslocamento() {
     n.correr(ana, 1).unwrap();
     n.mover(ana, 50, 0.35, 0.05).unwrap();
     assert_eq!(n.combate().unwrap().andou, 4.5);
-    n.agir(ana, 1, AcaoPersonagem::Condicao { nome: "Agarrado".into() }, &mut seis).unwrap();
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Condicao { nome: "Agarrado".into() }, &mut seis).unwrap();
     assert_eq!(n.mover(ana, 50, 0.25, 0.05).unwrap_err(), "sem_deslocamento");
     // O mestre também segue o limite na vez de quem se move, a não ser que o solte.
     assert_eq!(n.mover(Papel::Mestre, 50, 0.9, 0.05).unwrap_err(), "sem_deslocamento");
@@ -452,7 +466,7 @@ fn cada_um_anda_so_o_deslocamento() {
     // A vez seguinte começa do zero, e a criatura tem 9 m se nada estiver escrito.
     n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "x": 0.05, "y": 0.95 }))).unwrap();
     n.mover(Papel::Mestre, 52, 0.95, 0.95).unwrap();
-    n.proximo_turno(ana).unwrap();
+    n.proximo_turno(ana, None, &mut |_| 10).unwrap();
     assert_eq!(n.correr(ana, 1).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(n.mover(Papel::Mestre, 52, 0.25, 0.95).unwrap_err(), "sem_deslocamento");
     n.mover(Papel::Mestre, 52, 0.35, 0.95).unwrap();
@@ -525,7 +539,7 @@ fn jogador_cria_o_proprio_personagem() {
     n.gravar("config", 0, mapa_de(json!({ "criar_personagem": true }))).unwrap();
     n.criar_personagem("davi", novo("Lia"), 5).unwrap();
     let lia = p(&n, 5000);
-    assert_eq!((texto(lia, "dono"), texto(lia, "nome"), lia["nivel"].clone(), lia["ficha_aberta"].clone()), ("davi", "Lia", json!(3), json!(true)));
+    assert_eq!((texto(lia, "dono"), texto(lia, "nome"), lia["nivel"].clone(), lia["editavel"].clone()), ("davi", "Lia", json!(3), json!(false)));
     assert_eq!(n.criar_personagem("davi", novo("Mais uma"), 6).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(n.visao("davi")["meus"][0]["nome"], "Lia");
     // Se ela morrer, dá para criar outra.
@@ -552,9 +566,13 @@ fn golpe_sem_alvo_so_o_mestre_rola() {
 fn cura_fora_da_luta_vale_na_hora() {
     let mut n = mesa();
     n.mudar("personagem", 2, |p| p["ferimento"] = 9.into());
-    let pocao = |personagem, cura| Ataque { personagem: Some(personagem), nome: "Poção de cura".into(), efeito: "2d4+2".into(), cura, recebe: Some(2), ..Default::default() };
+    let pocao = |personagem, cura| Ataque { personagem: Some(personagem), nome: "Poção de cura".into(), efeito: "90d4+2".into(), cura, recebe: Some(2), item: Some("2 poções de cura".into()), ..Default::default() };
+    // Sem a poção na bolsa, não há o que beber.
+    assert_eq!(n.atacar(Papel::Jogador("ana"), pocao(1, true), &mut |_| 1).unwrap_err(), "cura_sem_fonte");
+    n.mudar("personagem", 1, |p| p["ficha"]["equipamento"] = json!(["2 poções de cura"]));
     let g = n.atacar(Papel::Jogador("ana"), pocao(1, true), &mut |_| 1).unwrap();
     assert!(g.rolagens[0].0.contains("4 PV recuperados"), "{g:?}");
+    assert_eq!(p(&n, 1)["ficha"]["equipamento"], json!(["Poção de cura"]), "gasta uma, e vale o que a poção cura");
     assert_eq!(n.doc("personagem", 2).unwrap()["ferimento"], 5);
     // Sem dizer que é cura, ninguém ganha vida; e só o dono do personagem faz o gesto.
     assert_eq!(n.atacar(Papel::Jogador("ana"), pocao(1, false), &mut |_| 1).unwrap_err(), "sem_alvo");
@@ -574,7 +592,7 @@ fn peca_diz_quem_e_na_luta() {
 #[test]
 fn jogador_que_salva_a_ficha_nao_apaga_o_item_escondido() {
     let mut n = mesa();
-    n.gravar("personagem", 1, mapa_de(json!({ "ficha_aberta": true }))).unwrap();
+    n.gravar("personagem", 1, mapa_de(json!({ "editavel": true }))).unwrap();
     let salvar = |n: &mut Nucleo, ficha| n.agir(Papel::Jogador("ana"), 1, AcaoPersonagem::Ficha { ficha }, &mut seis).unwrap();
     salvar(&mut n, json!({ "pv": 25 }));
     assert_eq!((p(&n, 1)["ficha"]["pv"].clone(), p(&n, 1)["ficha"]["artefato"]["nome"].clone()), (json!(25), json!("Relíquia")));
@@ -635,15 +653,14 @@ fn bolsa_guarda_dinheiro_e_itens() {
     };
     n.mudar("personagem", 1, |p| {
         p["ficha"]["equipamento"] = json!(["4 machadinhas", "Corda", "15 PO", "2 PO, 5 PP"]);
-        p["ficha_aberta"] = true.into();
     });
     // O dinheiro escrito no equipamento vira número, e a quantidade muda no mesmo lugar.
     let f = n.agir(ana, 1, bolsa(&["3 machadinhas"], &["4 machadinhas"], -50), &mut seis).unwrap();
     assert!(f.noticia.is_none() && p(&n, 1)["achado"].is_null());
     assert_eq!((p(&n, 1)["ficha"]["equipamento"].clone(), p(&n, 1)["dinheiro"].clone()), (json!(["3 machadinhas", "Corda"]), json!(1_700)));
     // Sem dinheiro ou sem o item, nada muda.
-    assert_eq!(n.agir(ana, 1, bolsa(&["Rubi"], &[], -1_701), &mut seis).unwrap_err(), "sem_dinheiro");
-    assert_eq!(n.agir(ana, 1, bolsa(&[], &["Rubi"], 500), &mut seis).unwrap_err(), "sem_recurso");
+    assert_eq!(n.agir(Papel::Mestre, 1, bolsa(&["Rubi"], &[], -1_701), &mut seis).unwrap_err(), "sem_dinheiro");
+    assert_eq!(n.agir(ana, 1, bolsa(&[], &["Rubi"], 0), &mut seis).unwrap_err(), "sem_recurso");
     assert_eq!(n.agir(ana, 1, bolsa(&[], &[], 0), &mut seis).unwrap_err(), "pedido_invalido");
     assert_eq!(n.agir(Papel::Jogador("caio"), 1, bolsa(&["Rubi"], &[], 0), &mut seis).unwrap_err(), SEM_PERMISSAO);
     assert_eq!(p(&n, 1)["dinheiro"], 1_700);
@@ -653,11 +670,12 @@ fn bolsa_guarda_dinheiro_e_itens() {
     let v = n.visao("ana")["meus"][0].clone();
     assert_eq!((v["dinheiro"].clone(), v["achado"]["n"].clone(), v["ficha"]["equipamento"][2].clone()), (json!(5_221), json!(1), json!("Espada longa +1")));
     assert!(!json!(n.visao("caio")).to_string().contains("Espada longa +1"));
-    assert_eq!(n.agir(ana, 1, bolsa(&["Pedra"; 200], &[], 0), &mut seis).unwrap_err(), "bolsa_cheia");
-    // Com a ficha fechada, dá para gastar e usar, mas não para se dar coisas.
-    n.mudar("personagem", 1, |p| p["ficha_aberta"] = false.into());
-    assert_eq!(n.agir(ana, 1, bolsa(&[], &[], 100), &mut seis).unwrap_err(), SEM_PERMISSAO);
-    assert_eq!(n.agir(ana, 1, bolsa(&["Rubi"], &[], 0), &mut seis).unwrap_err(), SEM_PERMISSAO);
+    assert_eq!(n.agir(Papel::Mestre, 1, bolsa(&["Pedra"; 200], &[], 0), &mut seis).unwrap_err(), "bolsa_cheia");
+    // Quem joga gasta e usa, mas não se dá coisas, nem trocando uma por outra.
+    assert_eq!(n.agir(ana, 1, bolsa(&[], &[], 100), &mut seis).unwrap_err(), "so_o_mestre_da");
+    assert_eq!(n.agir(ana, 1, bolsa(&["Rubi"], &[], 0), &mut seis).unwrap_err(), "so_o_mestre_da");
+    assert_eq!(n.agir(ana, 1, bolsa(&["Rubi"], &["Corda"], 0), &mut seis).unwrap_err(), "so_o_mestre_da");
+    assert_eq!(n.agir(ana, 1, bolsa(&[], &["Corda"], 900), &mut seis).unwrap_err(), "so_na_loja");
     n.agir(ana, 1, bolsa(&["2 machadinhas"], &["3 machadinhas"], -21), &mut seis).unwrap();
     assert_eq!(p(&n, 1)["dinheiro"], 5_200);
 }
@@ -669,7 +687,7 @@ fn loja_vende_so_o_que_tem_a_quem_pode_pagar() {
     let compra = |item, quantos, preco| AcaoPersonagem::Comprar { loja: 90, item, quantos, preco };
     n.gravar("item", 80, mapa_de(json!({ "nome": "Lâmina do Rio", "raridade": "raro", "texto": "Corta névoa." }))).unwrap();
     n.gravar("item", 81, mapa_de(json!({ "nome": "Coroa Rachada", "texto": "segredo" }))).unwrap();
-    n.gravar("loja", 90, mapa_de(json!({ "nome": "Tenda da Nira", "notas": "é espiã", "itens": [
+    n.gravar("loja", 90, mapa_de(json!({ "nome": "Tenda da Nira", "notas": "é espiã", "compra": 0.5, "itens": [
         { "k": 1, "id": "potion-of-healing", "nome": "Poção de cura", "plural": "poções de cura", "preco": 5_000, "qtd": 3 },
         { "k": 2, "id": "arrows", "nome": "Flecha", "plural": "flechas", "lote": 20, "preco": 100, "qtd": null },
         { "k": 3, "id": "meu-80", "nome": "Lâmina do Rio", "preco": 400_000, "qtd": 1, "valor": 9 },
@@ -753,7 +771,7 @@ fn bau_so_abre_de_perto_e_a_vista() {
     assert_eq!(abrir(&mut n, ana, 1, 90).unwrap_err(), "caido");
     let mut luta = lutando();
     bau(&mut luta, 90, json!({}));
-    luta.lutar(AcaoCombate::Proximo, &mut seis, 0).unwrap();
+    luta.lutar(AcaoCombate::Proximo { vez: None }, &mut seis, 0).unwrap();
     assert_eq!(abrir(&mut luta, ana, 1, 90).unwrap_err(), "fora_da_vez");
 }
 
@@ -1026,7 +1044,7 @@ fn concentracao_e_uma_so() {
 
 #[test]
 fn magia_com_alvo_gasta_uma_vez_por_turno() {
-    let mut n = mago(lutando());
+    let mut n = na_vez(mago(lutando()), 2);
     let caio = Papel::Jogador("caio");
     let golpe = |c: Conjuro, alvos: Vec<(Id, f64)>| Ataque { personagem: Some(2), nome: c.nome.clone(), efeito: "3d4+3".into(), conjuro: Some(c), alvos, ..Default::default() };
     // Sem alvo nada sai, e nada se gasta.
@@ -1041,9 +1059,10 @@ fn magia_com_alvo_gasta_uma_vez_por_turno() {
     n.atacar(caio, golpe(conjuro("Raio de Fogo", "truque", 0), vec![(4, 1.0)]), &mut seis).unwrap();
     assert_eq!(conjurar(&mut n, conjuro("Detectar Magia", "ritual", 0)).unwrap_err(), "ritual_na_luta");
     assert_eq!(p(&n, 2)["gastos"], json!({ "Magias de 1º círculo": 1 }));
-    n.lutar(AcaoCombate::Proximo, &mut seis, 0).unwrap();
+    n.lutar(AcaoCombate::Proximo { vez: None }, &mut seis, 0).unwrap();
     assert_eq!(conjurar(&mut n, conjuro("Mísseis Mágicos", "de_novo", 0)).unwrap_err(), "ja_acabou");
-    conjurar(&mut n, conjuro("Mísseis Mágicos", "espaco", 1)).unwrap();
+    assert_eq!(conjurar(&mut n, conjuro("Mísseis Mágicos", "espaco", 1)).unwrap_err(), "fora_da_vez");
+    conjurar(&mut n, Conjuro { gasta: "reacao".into(), ..conjuro("Mísseis Mágicos", "espaco", 1) }).unwrap();
 }
 
 #[test]
@@ -1171,7 +1190,7 @@ fn pv_a_mais_vao_embora_sem_ferir() {
 
 #[test]
 fn quem_resiste_escapa_da_magia() {
-    let (mut n, caio) = (com_magias(mago(lutando())), Papel::Jogador("caio"));
+    let (mut n, caio) = (com_magias(na_vez(mago(lutando()), 2)), Papel::Jogador("caio"));
     let mut k = n.combate().unwrap();
     k.participantes.iter_mut().find(|p| p.id == 4).unwrap().ficha["salvas"] = json!([0, 9, 0, 0, 9, 0]);
     k.participantes.iter_mut().filter(|p| p.personagem.is_none()).for_each(|p| p.ficha["pv"] = 50.into());
@@ -1190,7 +1209,8 @@ fn quem_resiste_escapa_da_magia() {
     n.agir(Papel::Mestre, 2, AcaoPersonagem::Condicao { nome: CONCENTRANDO.into() }, &mut seis).unwrap();
     assert!(!tem(&n, 3) && n.combate().unwrap().um(3).unwrap().prazos.is_empty());
     // Dano com salvaguarda: metade para quem passou.
-    n.lutar(AcaoCombate::Proximo, &mut seis, 0).unwrap();
+    n.lutar(AcaoCombate::Proximo { vez: None }, &mut seis, 0).unwrap();
+    let mut n = na_vez(n, 2);
     n.atacar(caio, lancar("Explosão", json!({ "alvos": [[3, 1], [4, 1]], "efeito": "2d6", "salva": salva("DES", true) })), &mut seis).unwrap();
     let feridas: Vec<i32> = [3, 4].iter().map(|id| n.combate().unwrap().um(*id).unwrap().ferimento).collect();
     assert_eq!(feridas, [12, 6]);
@@ -1198,7 +1218,7 @@ fn quem_resiste_escapa_da_magia() {
 
 #[test]
 fn dardos_se_dividem_entre_os_alvos() {
-    let (mut n, caio) = (com_magias(mago(lutando())), Papel::Jogador("caio"));
+    let (mut n, caio) = (com_magias(na_vez(mago(lutando()), 2)), Papel::Jogador("caio"));
     let mut k = n.combate().unwrap();
     k.participantes.iter_mut().filter(|p| p.personagem.is_none()).for_each(|p| p.ficha["pv"] = 50.into());
     n.guardar_combate(Some(k));
@@ -1210,7 +1230,7 @@ fn dardos_se_dividem_entre_os_alvos() {
 
 #[test]
 fn efeito_de_luta_acaba_com_ela() {
-    let (mut n, caio) = (com_magias(mago(lutando())), Papel::Jogador("caio"));
+    let (mut n, caio) = (com_magias(na_vez(mago(lutando()), 2)), Papel::Jogador("caio"));
     let marca = json!({ "condicao": "Bênção", "rodadas": 10, "encanto": { "ca_mais": 2, "dura": 1 } });
     n.mudar("personagem", 1, |p| p["ficha"]["ca"] = 14.into());
     n.atacar(caio, lancar("Bênção", json!({ "alvos": [[1, 1]], "marca": marca })), &mut seis).unwrap();
@@ -1377,22 +1397,24 @@ fn o_turno_lembra_o_que_ja_foi_usado() {
     n.mudar("personagem", 1, |p| p["ficha"]["recursos"] = json!([["Fúria", 1, "descanso longo"], ["Surto de Ação", 1, "descanso curto"]]));
     let ana = Papel::Jogador("ana");
     let turno = |n: &Nucleo| n.combate().map(|k| (k.acao, k.bonus, k.golpes)).unwrap();
-    n.usou(Some(1), "acao", "Espada", true);
-    n.usou(Some(1), "acao", "Espada", true);
-    n.usou(Some(2), "acao", "Arco", true); // fora da vez é reação
+    let eu = n.combate().unwrap().vez;
+    n.anotar_gasto(eu, juiz::Gasto::Acao, "Espada", true);
+    n.anotar_gasto(eu, juiz::Gasto::Acao, "Espada", true);
     assert_eq!(turno(&n), ("Espada".into(), String::new(), 2));
-    // Com a ação gasta, a corrida sai da ação bônus; desistir devolve.
+    // Com a ação gasta, só corre com a ação bônus quem tem um poder que deixa; desistir devolve.
+    assert_eq!(n.correr(ana, 1).unwrap_err(), "sem_acao");
+    n.mudar("personagem", 1, |p| p["ficha"]["caracteristicas"] = json!([["Ação Ardilosa", "Correr com a ação bônus."]]));
     n.correr(ana, 1).unwrap();
     assert_eq!(turno(&n).1, "Correr");
     n.correr(ana, 0).unwrap();
     assert_eq!(turno(&n).1, "");
     let feito = n.marcar_turno(ana, "bonus", "Fúria", Some("Fúria".into())).unwrap();
     assert!(feito.noticia.unwrap().ends_with("usa Fúria"));
-    assert_eq!(n.marcar_turno(ana, "bonus", "Fúria", Some("Fúria".into())).unwrap_err(), "sem_uso");
+    assert_eq!(n.marcar_turno(ana, "bonus", "Fúria", Some("Fúria".into())).unwrap_err(), "sem_bonus");
     n.marcar_turno(ana, "acao", "", Some("Surto de Ação".into())).unwrap();
     assert_eq!(turno(&n), (String::new(), "Fúria".into(), 0));
     assert!(n.marcar_turno(Papel::Jogador("beto"), "acao", "Esquivar", None).is_err());
-    n.proximo_turno(ana).unwrap();
+    n.proximo_turno(ana, None, &mut |_| 10).unwrap();
     assert_eq!(turno(&n), (String::new(), String::new(), 0));
 }
 
@@ -1412,4 +1434,227 @@ fn quem_espera_na_sala_aparece_quando_e_visto() {
     assert_eq!((visto(&n, 901), visto(&n, 902)), ((false, true), (false, true)), "a parede tapa");
     n.mover(Papel::Mestre, 50, 0.85, 0.5).unwrap();
     assert_eq!((visto(&n, 901), visto(&n, 902)), ((true, false), (true, false)));
+}
+
+// ---------- as regras da luta ----------
+
+/// Bruna (personagem 1, participante 1) com armas na ficha, ao lado do goblin 3; é a vez dela.
+fn armada(ficha: Value) -> Nucleo {
+    let mut n = lutando();
+    n.mudar("personagem", 1, |p| {
+        p["ficha"]["ataques"] = json!([["Espada", "+7", "1d8+4 cortante", "Com duas mãos, 1d10"], ["Arco", "+5", "1d6+2 perfurante", "24/96 m"], ["Ataque Furtivo", "", "1d6", "Soma ao golpe"]]);
+        p["ficha"].as_object_mut().unwrap().extend(mapa_de(ficha));
+    });
+    n.gravar("peca", 52, mapa_de(json!({ "mapa": 40, "participante": 3, "x": 0.15, "y": 0.05, "casas": 1, "revelada": true }))).unwrap();
+    let mut k = n.combate().unwrap();
+    k.participantes.iter_mut().filter(|p| p.personagem.is_none()).for_each(|p| p.ficha["pv"] = 90.into());
+    n.guardar_combate(Some(k));
+    n
+}
+fn com(nome: &str, alvo: Id) -> Ataque {
+    Ataque { personagem: Some(1), nome: nome.into(), bonus: Some(7), efeito: "1d8+4 cortante".into(), alvos: vec![(alvo, 1.0)], ..Default::default() }
+}
+fn ferida(n: &Nucleo, id: Id) -> i32 {
+    n.combate().unwrap().um(id).unwrap().ferimento
+}
+const ANA: Papel = Papel::Jogador("ana");
+
+#[test]
+fn um_ataque_por_acao() {
+    let mut n = armada(json!({}));
+    n.atacar(ANA, com("Espada", 3), &mut seis).unwrap();
+    let antes = ferida(&n, 3);
+    assert_eq!(n.atacar(ANA, com("Espada", 3), &mut seis).unwrap_err(), "sem_acao");
+    assert_eq!(ferida(&n, 3), antes, "o golpe recusado não fere");
+    assert_eq!(n.marcar_turno(ANA, "acao", "Esquivar", None).unwrap_err(), "sem_acao");
+    // Quem joga não pode dizer que o mestre deixou; o mestre pode.
+    assert_eq!(n.atacar(ANA, Ataque { mesmo_assim: true, ..com("Espada", 3) }, &mut seis).unwrap_err(), "sem_acao");
+    assert_eq!(n.atacar(Papel::Mestre, com("Espada", 3), &mut seis).unwrap_err(), "sem_acao");
+    n.atacar(Papel::Mestre, Ataque { mesmo_assim: true, ..com("Espada", 3) }, &mut seis).unwrap();
+    // Com Ataque Extra são dois, e só dois.
+    let mut n = armada(json!({ "caracteristicas": [["Ataque Extra", "Dois ataques por ação."]], "recursos": [["Surto de Ação", 1, "descanso curto"]] }));
+    n.atacar(ANA, com("Espada", 3), &mut seis).unwrap();
+    n.atacar(ANA, com("Espada", 3), &mut seis).unwrap();
+    assert_eq!(n.atacar(ANA, com("Espada", 3), &mut seis).unwrap_err(), "sem_acao");
+    // O Surto de Ação devolve a ação uma vez.
+    n.marcar_turno(ANA, "acao", "", Some("Surto de Ação".into())).unwrap();
+    n.atacar(ANA, com("Espada", 3), &mut seis).unwrap();
+    assert!(n.marcar_turno(ANA, "acao", "", Some("Surto de Ação".into())).is_err());
+}
+
+#[test]
+fn criatura_tem_os_ataques_que_a_ficha_diz() {
+    let mut n = na_vez(armada(json!({})), 3);
+    let mordida = || Ataque { participante: Some(3), nome: "Mordida".into(), bonus: Some(9), efeito: "1d4 perfurante".into(), nota: "alcance 1,5 m".into(), alvos: vec![(1, 1.0)], ..Default::default() };
+    n.atacar(Papel::Mestre, mordida(), &mut seis).unwrap();
+    assert_eq!(n.atacar(Papel::Mestre, mordida(), &mut seis).unwrap_err(), "sem_acao");
+    let mut k = n.combate().unwrap();
+    k.um(3).unwrap().ficha["golpes"] = 2.into();
+    n.guardar_combate(Some(k));
+    n.atacar(Papel::Mestre, mordida(), &mut seis).unwrap();
+    assert_eq!(n.atacar(Papel::Mestre, mordida(), &mut seis).unwrap_err(), "sem_acao");
+    // Fora da vez, uma reação por rodada.
+    let mut n = armada(json!({}));
+    n.atacar(Papel::Mestre, mordida(), &mut seis).unwrap();
+    assert_eq!(n.atacar(Papel::Mestre, mordida(), &mut seis).unwrap_err(), "sem_reacao");
+}
+
+#[test]
+fn o_golpe_do_jogador_sai_da_ficha() {
+    let mut n = armada(json!({}));
+    let inventado = Ataque { bonus: Some(99), efeito: "99d12+900".into(), critico: true, ..com("Espada", 3) };
+    let g = n.atacar(ANA, inventado, &mut |l| l.min(10)).unwrap();
+    assert_eq!((g.rolagens[0].1.total, ferida(&n, 3)), (17, 12));
+    let mut n = armada(json!({}));
+    assert_eq!(n.atacar(ANA, com("Espada vorpal", 3), &mut seis).unwrap_err(), "nao_esta_na_ficha");
+    assert_eq!(n.atacar(ANA, Ataque { alvos: vec![(3, 1.0), (2, 1.0)], ..com("Espada", 3) }, &mut seis).unwrap_err(), "um_alvo");
+    assert_eq!(n.atacar(ANA, Ataque { gasta: "bonus".into(), ..com("Espada", 3) }, &mut seis).unwrap_err(), "bonus_depois");
+    n.atacar(ANA, Ataque { efeito: "1d10+4 cortante".into(), ..com("Espada", 3) }, &mut |l| if l == 20 { 12 } else { l }).unwrap();
+    assert_eq!(ferida(&n, 3), 14, "com duas mãos");
+}
+
+#[test]
+fn longe_demais_e_parede_nao_deixam() {
+    let mut n = armada(json!({}));
+    n.gravar("peca", 52, mapa_de(json!({ "x": 0.45, "y": 0.05 }))).unwrap();
+    assert_eq!(n.atacar(ANA, com("Espada", 3), &mut seis).unwrap_err(), "longe_demais");
+    let g = n.atacar(ANA, com("Arco", 3), &mut |l| if l == 20 { 12 } else { 3 }).unwrap();
+    assert_eq!(ferida(&n, 3), 5, "{g:?}");
+}
+
+#[test]
+fn condicoes_pesam_no_ataque() {
+    let mut n = armada(json!({}));
+    n.lutar(AcaoCombate::Condicao { id: 3, nome: "Caído".into(), rodadas: 0 }, &mut seis, 0).unwrap();
+    let g = n.atacar(ANA, com("Espada", 3), &mut seis).unwrap();
+    assert!(g.rolagens[0].1.detalhe.contains("descarta"), "de perto, contra caído, com vantagem");
+    // Envenenado e contra caído: um cancela o outro.
+    let mut n = armada(json!({}));
+    n.lutar(AcaoCombate::Condicao { id: 3, nome: "Caído".into(), rodadas: 0 }, &mut seis, 0).unwrap();
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Condicao { nome: "Envenenado".into() }, &mut seis).unwrap();
+    let g = n.atacar(ANA, com("Espada", 3), &mut seis).unwrap();
+    assert!(!g.rolagens[0].1.detalhe.contains("descarta"));
+}
+
+#[test]
+fn resistencia_sai_da_ficha_de_quem_recebe() {
+    for (defesas, dano) in [("Resistência a dano cortante", 5), ("Imunidade a dano cortante", 0), ("Vulnerabilidade a dano cortante", 20), ("Resistência a dano de fogo", 10)] {
+        let mut n = armada(json!({}));
+        let mut k = n.combate().unwrap();
+        k.um(3).unwrap().ficha["defesas"] = defesas.into();
+        n.guardar_combate(Some(k));
+        n.atacar(ANA, com("Espada", 3), &mut |l| if l == 20 { 12 } else { 6 }).unwrap();
+        assert_eq!(ferida(&n, 3), dano, "{defesas}");
+    }
+}
+
+#[test]
+fn caido_nao_age_e_testa_uma_vez_no_comeco_da_vez() {
+    let mut n = armada(json!({}));
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Dano { n: 20, critico: false }, &mut seis).unwrap();
+    assert_eq!(n.atacar(ANA, com("Espada", 3), &mut seis).unwrap_err(), "caido_nao_age");
+    assert_eq!(n.marcar_turno(ANA, "acao", "Esquivar", None).unwrap_err(), "caido_nao_age");
+    assert_eq!(n.agir(ANA, 1, AcaoPersonagem::Morte, &mut seis).unwrap_err(), "teste_na_vez");
+    assert_eq!(inteiro(p(&n, 1), "falhas"), 0);
+    // Uma volta inteira: um teste só, quando a vez chega.
+    for _ in 0..4 {
+        n.proximo_turno(Papel::Mestre, None, &mut seis).unwrap();
+    }
+    assert_eq!((n.combate().unwrap().vez, inteiro(p(&n, 1), "falhas")), (1, 1));
+    // Fora da luta, um por vez, e o mestre libera o próximo.
+    let mut n = mesa();
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Dano { n: 20, critico: false }, &mut seis).unwrap();
+    n.agir(ANA, 1, AcaoPersonagem::Morte, &mut seis).unwrap();
+    assert_eq!(n.agir(ANA, 1, AcaoPersonagem::Morte, &mut seis).unwrap_err(), "espera_o_mestre");
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::LiberarMorte, &mut seis).unwrap();
+    n.agir(ANA, 1, AcaoPersonagem::Morte, &mut seis).unwrap();
+    assert_eq!(inteiro(p(&n, 1), "falhas"), 2);
+}
+
+#[test]
+fn toque_duplo_nao_pula_a_vez_de_ninguem() {
+    let mut n = lutando();
+    n.mudar("personagem", 2, |p| p["dono"] = "ana".into());
+    n.lutar(AcaoCombate::Retirar { id: 3 }, &mut seis, 0).unwrap();
+    n.proximo_turno(ANA, Some(1), &mut seis).unwrap();
+    n.proximo_turno(ANA, Some(1), &mut seis).unwrap();
+    assert_eq!(n.combate().unwrap().vez, 2);
+}
+
+#[test]
+fn iniciativa_vale_a_primeira_e_soma_o_talento() {
+    let mut n = mesa();
+    n.mudar("personagem", 1, |p| p["ficha"]["caracteristicas"] = json!([["Alerta", "Soma a proficiência."]]));
+    n.lutar(montar(vec![1, 2], vec![(5, 1)]), &mut seis, 0).unwrap();
+    let f = n.agir(ANA, 1, AcaoPersonagem::Iniciativa { modo: Modo::Normal }, &mut |_| 10).unwrap();
+    assert_eq!(f.rolagem.unwrap().2.total, 14);
+    assert_eq!(n.agir(ANA, 1, AcaoPersonagem::Iniciativa { modo: Modo::Normal }, &mut |_| 20).unwrap_err(), "ja_rolou");
+}
+
+#[test]
+fn concentracao_acaba_junto_com_a_magia() {
+    let (mut n, caio) = (com_magias(na_vez(mago(lutando()), 2)), Papel::Jogador("caio"));
+    let conj = json!({ "nome": "Bênção", "como": "espaco", "espaco": 1, "concentra": true });
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Condicao { nome: "Cego".into() }, &mut seis).unwrap();
+    n.atacar(caio, lancar("Bênção", json!({ "alvos": [[1, 1]], "marca": { "condicao": "Cego", "rodadas": 1, "encanto": { "dura": 1 } }, "conjuro": conj })), &mut seis).unwrap();
+    assert!(textos(p(&n, 2), "condicoes").contains(&CONCENTRANDO.to_string()));
+    for _ in 0..3 {
+        n.proximo_turno(Papel::Mestre, None, &mut seis).unwrap();
+    }
+    assert!(!textos(p(&n, 2), "condicoes").contains(&CONCENTRANDO.to_string()));
+    assert_eq!(p(&n, 1)["condicoes"], json!(["Cego"]), "a cegueira que já existia continua");
+}
+
+#[test]
+fn poder_cura_pela_ficha_e_gasta_o_uso() {
+    let mut n = armada(json!({ "recursos": [["Retomar o Fôlego", 2, "descanso curto"], ["Fúria", 2, "descanso longo"]] }));
+    let usar = |n: &mut Nucleo, nome: &str| n.agir(ANA, 1, AcaoPersonagem::Poder { nome: nome.into(), em: None, quanto: 0 }, &mut seis);
+    assert_eq!(usar(&mut n, "Retomar o Fôlego").unwrap_err(), "vida_cheia");
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Dano { n: 10, critico: false }, &mut seis).unwrap();
+    usar(&mut n, "Retomar o Fôlego").unwrap();
+    assert_eq!((inteiro(p(&n, 1), "ferimento"), p(&n, 1)["gastos"]["Retomar o Fôlego"].clone()), (3, json!(1)));
+    assert_eq!(usar(&mut n, "Fúria").unwrap_err(), "sem_bonus");
+    assert_eq!(usar(&mut n, "Centelha Divina").unwrap_err(), "sem_bonus".replace("bonus", "uso").as_str());
+}
+
+#[test]
+fn desfazer_volta_so_o_que_a_acao_mudou() {
+    let mut n = armada(json!({}));
+    assert_eq!(n.desfazer().unwrap_err(), "nada_para_desfazer");
+    n.comecar_acao();
+    n.atacar(ANA, com("Espada", 3), &mut |l| if l == 20 { 12 } else { 6 }).unwrap();
+    assert!(n.fechar_acao(Some("Espada de Bruna".into())) && ferida(&n, 3) == 10);
+    n.agir(ANA, 1, AcaoPersonagem::Anotacoes { texto: "lembrar".into() }, &mut seis).unwrap();
+    assert_eq!(n.ultima_acao(), Some("Espada de Bruna"));
+    // A mesa descansou e acordou: a ação volta do banco.
+    let guardada = n.acao_para_guardar().unwrap();
+    n.historico = Default::default();
+    assert_eq!(n.ultima_acao(), None);
+    n.devolver_acao(&guardada);
+    n.desfazer().unwrap();
+    assert_eq!((ferida(&n, 3), n.combate().unwrap().acao, texto(p(&n, 1), "anotacoes")), (0, String::new(), "lembrar"));
+    // O que a ficha não tinha some de novo: um campo nulo derruba a tela.
+    let antes = p(&n, 1).clone();
+    assert!(antes.get("condicoes").is_none());
+    n.comecar_acao();
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Condicao { nome: "Caído".into() }, &mut seis).unwrap();
+    assert!(n.fechar_acao(Some("Caído".into())) && *p(&n, 1) != antes);
+    n.desfazer().unwrap();
+    assert_eq!(*p(&n, 1), antes);
+    // Recusada no meio, volta tudo.
+    n.comecar_acao();
+    n.agir(Papel::Mestre, 1, AcaoPersonagem::Dano { n: 3, critico: false }, &mut seis).unwrap();
+    n.largar_acao();
+    assert_eq!(inteiro(p(&n, 1), "ferimento"), 0);
+}
+
+#[test]
+fn ficha_fechada_deixa_so_o_que_e_do_jogo() {
+    let mut n = mesa();
+    n.mudar("personagem", 1, |p| p["ficha"]["equipamento"] = json!(["Adaga"]));
+    let mut f = p(&n, 1)["ficha"].clone();
+    f["pv"] = 999.into();
+    f["ataques"] = json!([["Adaga", "+4", "1d4+2 perfurante", ""], ["Canhão", "+30", "20d12", ""]]);
+    n.agir(ANA, 1, AcaoPersonagem::Ficha { ficha: f }, &mut seis).unwrap();
+    assert_eq!((p(&n, 1)["ficha"]["pv"].clone(), p(&n, 1)["ficha"]["ataques"].clone()), (json!(20), json!([["Adaga", "+4", "1d4+2 perfurante", ""]])));
 }

@@ -92,9 +92,12 @@ img.quebrada { visibility: hidden; }
 
 /* ---------- Avisos e diálogos ---------- */
 
-#avisos { position: fixed; inset: .5rem auto auto 50%; translate: -50% 0; pointer-events: none; margin: 0; padding: 0; border: 0; background: none; overflow: visible; }
+#avisos { position: fixed; inset: 3.7rem auto auto 50%; translate: -50% 0; pointer-events: none; margin: 0; padding: 0; border: 0; background: none; overflow: visible; }
 #avisos:popover-open { display: grid; gap: .5rem; justify-items: center; }
 .aviso-item { max-width: min(520px, 90vw); padding: .6rem 1rem; border: 1px solid var(--ouro); border-radius: 10px; background: var(--fundo-3); color: var(--texto); font-weight: 500; box-shadow: 0 12px 30px -10px #000; animation: surgir .25s; }
+.aviso-item:has(button) { display: flex; align-items: center; gap: .8rem; }
+.aviso-item button { pointer-events: auto; flex: none; }
+.dialogo-corpo:focus { outline: none; }
 .dialogo { max-height: 90dvh; padding: 0; overflow: hidden; }
 .dialogo[open] { display: flex; flex-direction: column; }
 .dialogo-topo { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.2rem .7rem; }
@@ -243,8 +246,6 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .vez-abas span { color: var(--texto-2); font-size: .8rem; }
 .vez-abas .livre span { color: #8fe3b0; }
 .vez-abas .gasta b { color: var(--texto-2); }
-.vez-usada { margin: 0; }
-.vez-armas.apagada { opacity: .55; }
 .vez-armas button:disabled { opacity: .45; }
 .vez-armas { display: flex; flex-wrap: wrap; gap: .4rem; }
 .vez-armas button { flex: 1 1 150px; }
@@ -288,6 +289,12 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .luta-topo > div { display: grid; min-width: 0; line-height: 1.25; }
 .luta-topo b { font: 700 1.05rem/1.25 var(--titulo); color: var(--ouro-claro); overflow-wrap: anywhere; }
 .luta-topo .botao { flex: none; min-height: 40px; }
+.botao.pronto { animation: chamar 1.6s ease-in-out infinite; }
+@keyframes chamar { 50% { box-shadow: 0 0 0 5px #d4a85740; } }
+.passo-da-vez { display: grid; gap: .3rem; padding: .5rem .7rem; border: 1px solid #d4a85766; border-radius: 9px; background: #d4a8571a; }
+.passo-da-vez.feito { border-color: var(--linha); background: var(--fundo-3); }
+.passo-da-vez small { color: var(--texto-2); }
+.desfazer { max-width: 100%; justify-self: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .encontros { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }
 .encontros li { display: flex; align-items: center; gap: .3rem; padding: .45rem .5rem .45rem .8rem; border: 1px solid var(--linha); border-radius: 10px; background: var(--fundo-1); }
 .encontros li.atual { border-color: var(--ouro); }
@@ -598,7 +605,7 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .portes small { color: var(--texto-2); }
 .valor-livre { width: 140px; }
 .itens-xp .fora { opacity: .6; }
-.itens-xp .xp-de { display: flex; align-items: center; gap: .4rem; }
+.xp-de { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
 .itens-xp .xp-de input { width: 90px; }
 .itens-xp select { width: auto; max-width: 160px; }
 .resultado-xp { display: grid; gap: .4rem; padding: .7rem .9rem; border-radius: 10px; background: var(--fundo-3); }
@@ -625,6 +632,7 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
   .mapa-corpo { grid-template-columns: minmax(0, 1fr) 290px; }
 }
 @media (max-width: 1150px) { .mestre .topo .com-icone span { display: none; } }
+.topo .so-icone span { display: none; }
 @media (max-width: 960px) {
   .tela.jogador { grid-template: "topo" auto "turnos" auto "corpo" minmax(0, 1fr) "vez" auto "barra" auto / minmax(0, 1fr); }
   .tela.mestre { grid-template: "topo" auto "turnos" auto "corpo" minmax(0, 1fr) "trilho" auto / minmax(0, 1fr); }
@@ -647,6 +655,10 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
   .trilho-mestre { flex-direction: row; border: 0; border-top: 1px solid var(--linha); padding-bottom: env(safe-area-inset-bottom); }
   .trilho-mestre button { flex: 1 1 auto; min-width: 0; padding-inline: 0; font-size: clamp(.58rem, 2.65vw, .68rem); letter-spacing: -.01em; }
   .trilho-mestre .so-celular { display: grid; order: -1; }
+  .trilho-mestre .contagem, .barra-baixo .contagem { position: absolute; top: 2px; left: calc(50% + 4px); }
+  .barra-baixo button { position: relative; }
+  /* O botão da faixa, no alto, está sempre à vista. */
+  .luta-topo .proximo { display: none; }
   .topo { gap: .4rem; }
   .topo .no-palco, .topo .volume input { max-width: 90px; }
   .topo-gente, .mestre .topo :is(h1, .volume) { display: none; }
@@ -767,3 +779,5 @@ th, td { padding: .4rem .7rem; border-bottom: 1px solid var(--linha); text-align
 .descanso .cresce { flex: 1 1 180px; }
 .descanso small { color: var(--texto-2); }
 .descanso small.faltou { color: var(--perigo); }
+.iniciativa { appearance: textfield; }
+.iniciativa::-webkit-inner-spin-button { display: none; }

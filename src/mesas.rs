@@ -109,6 +109,7 @@ impl Comunidade {
             (Method::Post, "/api/mesas") => self.criar_mesa(&eu, &corpo),
             (Method::Post, "/api/mesas/entrar") => self.aceitar_convite(&eu, &corpo),
             (Method::Post, "/api/mesas/sair") => self.sair_da_mesa(&eu, &corpo).await,
+            (Method::Post, "/api/mesas/nome") => self.renomear_mesa(&eu, &corpo),
             (Method::Post, "/api/mesas/convite") => self.trocar_convite(&eu, &corpo),
             (Method::Post, "/api/mesas/apagar") => self.apagar_mesa(&eu, &corpo).await,
             _ => falha(404, "Não encontrado."),
@@ -185,6 +186,17 @@ impl Comunidade {
         self.tirar_da_mesa(&a.id, &eu.chave)?;
         interno::avisar_mesa(&self.env, &a.id, "/interno/desligar", json!({ "nome": eu.nome, "manter": null, "saiu": true })).await;
         resposta(200, json!({ "ok": true }))
+    }
+
+    fn renomear_mesa(&self, eu: &Quem, corpo: &str) -> Result<Response> {
+        let Some(a) = self.qual(eu, corpo)?.filter(|a| a.mestre) else {
+            return falha(403, "Só o mestre muda o nome da mesa.");
+        };
+        let Some(nome) = serde_json::from_str::<NomeDaMesa>(corpo).ok().and_then(|n| nome_da_mesa(&n.nome)) else {
+            return falha(400, "O nome da mesa precisa ter de 2 a 60 caracteres.");
+        };
+        self.sql.exec("UPDATE mesas SET nome = ? WHERE id = ?", vec![nome.clone().into(), a.id.into()])?;
+        resposta(200, json!({ "nome": nome }))
     }
 
     /// O link antigo deixa de funcionar. Quem já entrou continua.

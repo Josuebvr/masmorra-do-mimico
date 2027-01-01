@@ -106,7 +106,7 @@ async function trazer(m, arq, quer) {
         const { id, nome, epiteto, nivel, ...ficha } = f;
         // Vida, bolsa e anotações do que já está em jogo online não são tocadas.
         por("personagem", prot(i), { nome: p.nome || nome, epiteto, nivel, ...(ja?.xp != null && { xp: Math.max(ja.xp, LIMIARES[nivel - 1] ?? 0) }), cor: CORES[p.id] || null, ficha, ordem: i, retrato: retratoDe(m, nome),
-          ...(!ja && { dono: null, ficha_aberta: true, ferimento: p.ferimento, temporarios: p.temporarios, dados_gastos: p.dados_gastos, gastos: p.gastos, condicoes: p.condicoes, sucessos: p.sucessos, falhas: p.falhas, inventario: p.inventario || "", anotacoes: p.anotacoes || "" }) });
+          ...(!ja && { dono: null, editavel: false, ferimento: p.ferimento, temporarios: p.temporarios, dados_gastos: p.dados_gastos, gastos: p.gastos, condicoes: p.condicoes, sucessos: p.sucessos, falhas: p.falhas, inventario: p.inventario || "", anotacoes: p.anotacoes || "" }) });
         const item = apelido(f.artefato?.nome), carta = { entregue: ja?.carta?.entregue ?? !!p.carta_entregue };
         for (const lado of ["frente", "verso"]) {
           const c = `pdf/cartas/${item}-${lado}.jpg`;

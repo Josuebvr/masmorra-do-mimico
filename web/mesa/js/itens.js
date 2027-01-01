@@ -83,7 +83,7 @@ const nomeNaBolsa = (x) => (x.junto ? `${x.junto} ${plural(x.nome)}` : x.nome);
 
 /** O que se achou, ganhou ou fez. Comprar é na loja, quando o mestre mostra uma. */
 const porItem = (p) => abrirItens("Pôr na bolsa", { rotulo: "Guardar", outro: (t) => (mexer(p, { por: [t] }) ? `${t} foi para a bolsa.` : ""), escolher: (x) => (mexer(p, { por: [nomeNaBolsa(x)] }) ? `${x.nome} foi para a bolsa.` : "") });
-function mudarDinheiro(p, editar) {
+function mudarDinheiro(p, mestre) {
   return dialogo("Dinheiro", (fechar) => {
     const cx = [["PO", 100], ["PP", 10], ["PC", 1]].map(([m, vale]) => [m, vale, h("input", { type: "number", min: 0, max: 9999999, inputmode: "numeric", placeholder: "0" })]);
     const mover = (s) => () => {
@@ -93,7 +93,7 @@ function mudarDinheiro(p, editar) {
       if (mexer(p, { cobre: s * cobre })) fechar();
     };
     return h("div", { classe: "secoes" }, h("p", null, "Na bolsa: ", h("b", null, dinheiro(dinheiroDe(p)))), h("div", { classe: "grade-campos" }, cx.map(([m, , e]) => campo({ PO: "Peças de ouro", PP: "Peças de prata", PC: "Peças de cobre" }[m], e))),
-      h("p", { classe: "dica" }, "1 de ouro vale 10 de prata, e 1 de prata vale 10 de cobre."), h("div", { classe: "dialogo-botoes" }, botao("Gastar", mover(-1), { classe: editar ? "" : "principal" }), editar && botao("Receber", mover(1), { classe: "principal" })));
+      h("p", { classe: "dica" }, "1 de ouro vale 10 de prata, e 1 de prata vale 10 de cobre."), h("div", { classe: "dialogo-botoes" }, botao("Gastar", mover(-1), { classe: mestre ? "" : "principal" }), mestre && botao("Receber", mover(1), { classe: "principal" })));
   });
 }
 
@@ -112,7 +112,7 @@ export function avaliar(texto, c, compra) {
 }
 
 /** Um item da bolsa: o que é e o que dá para fazer com ele. */
-async function abrirDaBolsa(p, texto, { editar, golpear }) {
+async function abrirDaBolsa(p, texto, { golpear }) {
   const c = await itens();
   if (!c) return;
   const r = reconhecer(texto, c.mapa), { item, base, magico } = r, f = p.ficha || {}, classe = classeDe(f), a = ARMAS[base], v = ARMADURAS[base];
@@ -126,18 +126,17 @@ async function abrirDaBolsa(p, texto, { editar, golpear }) {
     const nome = item && r.n > 1 ? item.nome : r.nome;
     return [
       mesa.ver ? null : h("div", { classe: "linha acoes-item" },
-        editar && dentroDoPacote(texto) && faz("Abrir o pacote", () => { if (mexer(p, { tirar: [texto], por: dentroDoPacote(texto) })) avisar("O que havia no pacote está solto na bolsa."); }, { classe: "principal" }),
-        cura && faz("Beber ou dar", () => { golpear({ nome: item.nome, efeito: cura, cura: true, bonus: null }).then((foi) => foi && tirarUm()); }, { classe: "principal" }),
-        a && editar && !(f.ataques || []).some(([n]) => n === nome) && faz("Pôr nos ataques", () => {
+        dentroDoPacote(texto) && faz("Abrir o pacote", () => { if (mexer(p, { tirar: [texto], por: dentroDoPacote(texto) })) avisar("O que havia no pacote está solto na bolsa."); }, { classe: "principal" }),
+        cura && faz("Beber ou dar", () => { golpear({ nome: item.nome, efeito: cura, cura: true, bonus: null, item: texto, gasta: "bonus" }); }, { classe: "principal" }),
+        a && !(f.ataques || []).some(([n]) => n === nome) && faz("Pôr nos ataques", () => {
           const monge = classe === "Monge" ? (f.ataques || []).find(([n]) => n === "Golpe desarmado")?.[2]?.match(/^1d\d+/)?.[0] : null;
           if (mudarFicha({ ataques: [...(f.ataques || []), ataqueDe(a, { x: modsDe(f), prof: f.prof || 2, treinado: usaArma(classe, a, f.regras?.treino), magico, monge, regras: f.regras, nome })] })) avisar(`${nome} está nos ataques.${usaArma(classe, a, f.regras?.treino) ? "" : " Sem a proficiência no acerto: a classe não é treinada com essa arma."}`, 5000);
         }, { classe: "principal" }),
-        v && editar && (base === "shield" ? faz(usa ? "Guardar o escudo" : "Usar o escudo", () => vestir({ ...roupa, escudo: usa ? null : { magico } }, usa ? "Escudo guardado." : "Escudo no braço."), { classe: "principal" })
+        v && (base === "shield" ? faz(usa ? "Guardar o escudo" : "Usar o escudo", () => vestir({ ...roupa, escudo: usa ? null : { magico } }, usa ? "Escudo guardado." : "Escudo no braço."), { classe: "principal" })
           : faz(usa ? "Tirar do corpo" : "Vestir", () => vestir({ ...roupa, armadura: usa ? null : { id: base, magico } }, usa ? "Armadura guardada." : `${ARMADURAS[base].nome} no corpo.`), { classe: "principal" })),
         venda && faz(`Vender ${venda.resta ? "1 " : ""}por ${dinheiro(venda.preco)}`, () => mexer(p, { tirar: [texto], por: venda.resta ? [venda.resta] : [], cobre: venda.preco })),
         r.n > 1 && !total && faz("Usar ou tirar 1", () => tirarUm()), faz(r.n > 1 && !total ? "Tirar tudo" : seGasta(item || {}) && !cura ? "Usar" : "Tirar da bolsa", () => mexer(p, { tirar: [texto] }))),
-      v && editar && !usaArmadura(classe, v, f.regras?.treino) && h("p", { classe: "dica" }, `${classe} não é treinado com isso: vestindo, tem desvantagem em testes de Força e Destreza e não conjura magias.`),
-      (a || v) && !editar && h("p", { classe: "dica" }, "O mestre fechou a edição da ficha: peça a ele para mudar os ataques ou a CA."),
+      v && !usaArmadura(classe, v, f.regras?.treino) && h("p", { classe: "dica" }, `${classe} não é treinado com isso: vestindo, tem desvantagem em testes de Força e Destreza e não conjura magias.`),
     ];
   };
   if (item) return mostrarItem(item, { titulo: texto, base: base || item.id, raridade: (item.versoes || []).find(([n]) => n === r.nome)?.[1] || item.raridade, acoes });
@@ -145,13 +144,13 @@ async function abrirDaBolsa(p, texto, { editar, golpear }) {
 }
 
 /** A parte de cima da aba Bolsa: dinheiro e equipamento. */
-export function bolsa(p, { editar, golpear }) {
+export function bolsa(p, { mestre, golpear }) {
   const m = mantimentos(p.ficha?.equipamento), dias = (n) => (n === 1 ? "1 dia" : `${n} dias`);
   const lista = (p.ficha?.equipamento || []).filter((t) => p.dinheiro != null || !/^[\d.]+ (PO|PP|PC)\b/.test(t));
   return [
-    h("div", { classe: "linha dinheiro" }, h("b", { classe: "cresce" }, dinheiro(dinheiroDe(p))), !mesa.ver && botao(editar ? "Gastar ou receber" : "Gastar", () => mudarDinheiro(p, editar), { classe: "pequeno" })),
-    h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, "Equipamento"), !mesa.ver && editar && botao("Pôr item", () => porItem(p), { classe: "pequeno" })),
-    h("p", { classe: "dica" }, m.comida || m.bebida ? `Mantimentos: comida para ${dias(m.comida)}, bebida para ${dias(m.bebida)}. Gastam no descanso longo.` : "Sem comida nem bebida para o descanso longo."),
-    lista.length ? h("ul", { classe: "simples bolsa" }, lista.map((t, i) => h("li", { chave: `${i}${t}` }, h("button", { type: "button", onclick: () => abrirDaBolsa(p, t, { editar, golpear }) }, t)))) : h("p", { classe: "dica" }, "A bolsa está vazia."),
+    h("div", { classe: "linha dinheiro" }, h("b", { classe: "cresce" }, dinheiro(dinheiroDe(p))), !mesa.ver && botao(mestre ? "Gastar ou receber" : "Gastar", () => mudarDinheiro(p, mestre), { classe: "pequeno" })),
+    h("div", { classe: "linha" }, h("h3", { classe: "cresce" }, "Equipamento"), !mesa.ver && mestre && botao("Pôr item", () => porItem(p), { classe: "pequeno" })),
+    h("p", { classe: "dica" }, m.comida || m.bebida ? `Mantimentos: ${[m.comida ? `comida para ${dias(m.comida)}` : "sem comida", m.bebida ? `bebida para ${dias(m.bebida)}` : "sem bebida"].join(", ")}. Gastam no descanso longo.` : "Sem comida nem bebida para o descanso longo."),
+    lista.length ? h("ul", { classe: "simples bolsa" }, lista.map((t, i) => h("li", { chave: `${i}${t}` }, h("button", { type: "button", onclick: () => abrirDaBolsa(p, t, { golpear }) }, t)))) : h("p", { classe: "dica" }, "A bolsa está vazia."),
   ];
 }

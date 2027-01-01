@@ -170,6 +170,13 @@ impl Muro {
         let alvo = |[i, j]: P| [f64::from(x) + i, f64::from(y) + j];
         [[0.51, 0.47], [0.2, 0.23], [0.8, 0.17], [0.17, 0.8], [0.83, 0.77]].into_iter().any(|p| self.livre(de, alvo(p)))
     }
+    /// De um ponto do mapa se vê alguma casa de uma peça de `casas` de lado?
+    pub fn se_veem(&self, de: P, ate: P, casas: f64) -> bool {
+        let (olho, meio) = (self.em_casas(de), self.em_casas(ate));
+        let n = casas.round().max(1.0) as i32;
+        let canto = |v: f64| (v - f64::from(n) / 2.0 + 0.5 + 1e-6).floor() as i32;
+        (0..n).any(|i| (0..n).any(|j| self.ve(olho, (canto(meio[0]) + i, canto(meio[1]) + j))))
+    }
     /// De `de`, com `raio` casas de alcance, ou mais longe onde uma luz bate, se vê esta casa?
     pub fn alguem_ve(&self, de: P, raio: f64, luzes: &[(P, f64)], longe: f64, c: Casa) -> bool {
         let (olho, meio) = (self.em_casas(de), [f64::from(c.0) + 0.5, f64::from(c.1) + 0.5]);

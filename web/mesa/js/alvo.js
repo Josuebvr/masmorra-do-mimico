@@ -30,9 +30,9 @@ const numero = (t) => parseInt(String(t).replace("−", "-"), 10);
 export const bonusDe = (t) => (/^\s*[+−-]?\d+\s*$/.test(t ?? "") ? numero(t) : null);
 const temDados = (t) => /\d/.test(t || "");
 /** Uma linha de ataque da ficha, [nome, bônus, dano, nota], vira um golpe. Nada se não há o que rolar. */
-export function golpeDe([nome, bonus, dano]) {
+export function golpeDe([nome, bonus, dano, nota]) {
   const b = bonusDe(bonus);
-  return b == null && !temDados(dano) ? null : { nome, bonus: b, efeito: dano || "" };
+  return b == null && !temDados(dano) ? null : { nome, bonus: b, efeito: dano || "", ...(nota && { nota }) };
 }
 /** O texto da magia diz se é cura e se pede ataque; quem joga pode trocar na hora. */
 export function dadosDaMagia([, nome, texto = ""], ataque) {
@@ -69,13 +69,17 @@ export function linhaDeAtaque(a, golpear) {
 const mandar = (g, alvos, st = {}) => {
   const teste = st.teste ?? testa(g), cura = !!(st.cura ?? g.cura);
   return enviar({ tipo: "atacar", personagem: g.personagem ?? null, participante: g.participante ?? null, nome: g.nome, bonus: teste ? g.bonus : null, efeito: g.efeito || "", cura, gente: st.gente || [], critico: !teste && !!st.critico, modo: st.modo || g.modo || "normal", alvos,
-    gasta: g.gasta || "acao", conjuro: g.conjuro ?? null, salva: (!teste && !cura && g.mira?.salva) || null, marca: g.mira?.marca ?? null });
+    gasta: g.gasta || "acao", conjuro: g.conjuro ?? null, salva: (!teste && !cura && g.mira?.salva) || null, marca: g.mira?.marca ?? null,
+    ...(g.nota && { nota: g.nota }), ...(g.alcance != null && alvos.length < 2 && { alcance: g.alcance }), ...(g.item && { item: g.item }) });
 };
 const modos = (atual, mudar) => h("div", { classe: "segmentos", role: "group", "aria-label": "Teste de ataque" }, [["desvantagem", "Desvantagem"], ["normal", "Normal"], ["vantagem", "Vantagem"]].map(([m, t]) => h("button", { type: "button", "aria-pressed": String(atual === m), onclick: () => mudar(m) }, t)));
 
 const ultimos = new Map(); // quem ataca -> [id, nome] dos alvos da última vez, só para o mestre
 /** Com calma, fora da luta, a lista é o grupo. */
 const oGrupo = () => (mesa.mestre ? todos("personagem").map((p) => ({ ...p, mini: rostoDe(p) })) : mesa.visao.grupo || []).map((p) => ({ id: p.id, personagem: p.id, nome: p.nome, mini: p.mini, cor: p.cor, lado: "Aliado" }));
+
+/** Quem pode receber ajuda: os personagens da luta, ou o grupo com calma. */
+export const aliados = () => { const v = naLuta().filter((p) => p.personagem != null && !p.caido); return v.length ? v : oGrupo(); };
 
 /** golpe: { nome, bonus?, efeito, cura?, modo?, magia?, mira?, personagem | participante }.
     `mira` vem da magia: { quem, max, salva, marca } (mira.js).
@@ -96,14 +100,16 @@ export async function atacar(golpe) {
   // Magia pessoal: é em quem conjura, e não há o que perguntar.
   if (golpe.mira?.quem === "eu" && !golpe.efeito && eu) return sair([[eu.id, 1]]);
   if (noGrupo && golpe.cura && lista.length < 2) return sair([[lista[0].id, 1]]);
-  const meuLado = eu ? eu.lado : golpe.personagem != null ? "Aliado" : "Inimigo", efeito = !golpe.efeito, max = golpe.mira?.max ?? (golpe.cura && !golpe.magia ? 1 : 30);
+  const meuLado = eu ? eu.lado : golpe.personagem != null ? "Aliado" : "Inimigo", efeito = !golpe.efeito, max = golpe.mira?.max ?? (!golpe.magia && (golpe.cura || testa(golpe)) ? 1 : 30);
   const st = { alvos: new Map(), modo: golpe.modo || "normal", critico: false, cura: !!golpe.cura, teste: testa(golpe) };
   const ajuda = () => st.cura || amiga, vale = (p) => ajuda() || !p.caido;
   // O jogador sempre escolhe o alvo. Para o mestre, o da última vez, ou o único que há, já vem escolhido.
   if (mesa.mestre && !amiga) for (const [id, nome] of ultimos.get(quem) || []) { const p = lista.find((x) => x.id === id && x.nome === nome); if (p && vale(p) && st.alvos.size < max) st.alvos.set(id, 1); }
   const rivais = lista.filter((p) => p.lado !== meuLado && !p.caido);
   if (mesa.mestre && !amiga && !st.alvos.size && rivais.length === 1) st.alvos.set(rivais[0].id, 1);
-  const partes = [[1, "Inteiro"], [0.5, "Metade"], [2, "Dobro"]], salva = golpe.mira?.salva;
+  const salva = golpe.mira?.salva, duas = !golpe.magia && golpe.nota?.match(/com duas mãos, (\d+d\d+)/i)?.[1];
+  // Resistência, fraqueza e imunidade já entram na conta do servidor. Isto é só para o que a regra não prevê.
+  const partes = [[1, "Normal"], [0.5, "Metade"], [2, "Dobro"]], ajusta = mesa.mestre && !testa(golpe), incerta = golpe.magia && !golpe.conhecida;
   // Dardos: repartem-se por igual entre os marcados, e o "+" traz um de quem tem mais.
   const repartir = () => { const ids = [...st.alvos.keys()]; ids.forEach((id, i) => st.alvos.set(id, Math.floor(golpe.dardos / ids.length) + (i < golpe.dardos % ids.length ? 1 : 0))); };
   const maisUm = (id) => { const de = [...st.alvos].filter(([x, n]) => x !== id && n > 1).sort((a, b) => b[1] - a[1])[0]; if (de) { st.alvos.set(de[0], de[1] - 1); st.alvos.set(id, st.alvos.get(id) + 1); } };
@@ -129,14 +135,15 @@ export async function atacar(golpe) {
           botao("+", () => { maisUm(p.id); repintar(); }, { "aria-label": `Mais um dardo em ${p.nome}`, disabled: !escolhidos.some((x) => x !== p && st.alvos.get(x.id) > 1) })))),
         st.teste && modos(st.modo, (m) => { st.modo = m; repintar(); }),
         !st.teste && !st.cura && salva && h("p", { classe: "dica" }, `Cada alvo rola a salvaguarda de ${salva.atributo} contra CD ${salva.cd}. Quem passa ${efeito ? "escapa" : salva.metade ? "sofre metade" : "não sofre nada"}.`),
-        golpe.efeito && !st.cura && h("details", { classe: "mais-opcoes", chave: "mais", open: !st.teste && !salva && !golpe.conhecida }, h("summary", null, "Mais opções"), h("div", { classe: "secoes" },
+        duas && h("div", { classe: "segmentos", role: "group", "aria-label": "Como segura a arma" }, [[false, "Uma mão"], [true, `Duas mãos, ${duas}`]].map(([v, t]) => h("button", { type: "button", "aria-pressed": String(!!st.duas === v), onclick: () => { st.duas = v; repintar(); } }, t))),
+        golpe.efeito && !st.cura && (ajusta || incerta) && h("details", { classe: "mais-opcoes", chave: "mais", open: incerta && !st.teste && !salva }, h("summary", null, ajusta ? "Ajuste do mestre" : "Mais opções"), h("div", { classe: "secoes" },
           golpe.bonus != null && golpe.magia && chave(`Com teste de ataque (${sinal(golpe.bonus)})`, st.teste, (v) => { st.teste = v; repintar(); }),
-          golpe.magia && chave("É cura", st.cura, (v) => { st.cura = v; if (v) st.teste = false; repintar(); }),
-          !st.teste && chave("Acerto crítico, dobra os dados", st.critico, (v) => { st.critico = v; }),
-          !noGrupo && !golpe.dardos && escolhidos.length > 0 && h("ul", { classe: "simples partes-alvo" }, escolhidos.map((p) => h("li", { chave: "f" + p.id, classe: "linha" }, h("span", { classe: "cresce" }, p.nome), escolha(st.alvos.get(p.id), partes, (v) => { st.alvos.set(p.id, +v); }, { "aria-label": `Quanto do dano ${p.nome} leva` })))),
-          !noGrupo && !golpe.dardos && escolhidos.length > 0 && h("p", { classe: "dica" }, salva ? "Metade: resistente. Dobro: vulnerável." : "Metade: passou no teste ou é resistente. Dobro: vulnerável."))),
+          incerta && chave("É cura", st.cura, (v) => { st.cura = v; if (v) st.teste = false; repintar(); }),
+          ajusta && !st.teste && chave("Acerto crítico, dobra os dados", st.critico, (v) => { st.critico = v; }),
+          ajusta && !noGrupo && !golpe.dardos && escolhidos.length > 0 && h("ul", { classe: "simples partes-alvo" }, escolhidos.map((p) => h("li", { chave: "f" + p.id, classe: "linha" }, h("span", { classe: "cresce" }, p.nome), escolha(st.alvos.get(p.id), partes, (v) => { st.alvos.set(p.id, +v); }, { "aria-label": `Quanto do dano ${p.nome} leva` })))),
+          ajusta && !noGrupo && !golpe.dardos && escolhidos.length > 0 && h("p", { classe: "dica" }, "Só para o que a regra não prevê: resistência, fraqueza e imunidade já entram sozinhas na conta."))),
         h("div", { classe: "dialogo-botoes" }, golpe.emOutraCoisa ? botao("Em outra coisa", () => fechar("outra"), { classe: "esquerda" }) : mesa.mestre && golpe.efeito && botao("Rolar sem alvo", () => fechar("solto"), { classe: "esquerda" }),
-          botao(golpe.magia ? "Conjurar" : st.teste ? "Atacar" : st.cura ? "Curar" : "Rolar o dano", () => {
+          botao(golpe.magia ? "Conjurar" : golpe.item ? "Dar a poção" : st.teste ? "Atacar" : st.cura ? "Curar" : "Rolar o dano", () => {
             if (!escolhidos.length) return avisar(ajuda() ? "Escolha quem recebe." : "Escolha o alvo.");
             fechar(escolhidos.map((p) => p.id));
           }, { classe: "principal", disabled: !escolhidos.length })));
@@ -145,6 +152,7 @@ export async function atacar(golpe) {
     return caixa;
   }, { classe: "medio" });
   if (!foi) return false;
+  if (st.duas) golpe = { ...golpe, efeito: golpe.efeito.replace(/^\d+d\d+/, duas) };
   if (foi === "outra") return golpe.emOutraCoisa();
   if (foi === "solto") return mandar(golpe, [], st);
   if (!st.cura && !amiga && !noGrupo) ultimos.set(quem, foi.map((id) => [id, lista.find((p) => p.id === id)?.nome]));

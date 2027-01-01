@@ -48,6 +48,15 @@ mod classe;
 /// O que já foi usado neste turno.
 #[path = "turno.rs"]
 mod turno;
+#[path = "juiz.rs"]
+mod juiz;
+#[path = "desfazer.rs"]
+mod desfazer;
+/// Quantas ações o mestre pode desfazer, uma por vez.
+pub const DESFAZER: usize = 20;
+#[path = "poder.rs"]
+mod poder;
+pub use poder::Volta;
 pub use classe::Evolucao;
 #[path = "magia.rs"]
 mod magia;
@@ -66,10 +75,16 @@ pub const TIPOS: &[&str] = &[
 const CONCENTRANDO: &str = "Concentrando";
 const INCONSCIENTE: &str = "Inconsciente";
 const CORRER: &str = "Correr";
+/// Poderes que deixam correr com a ação bônus.
+const LIGEIROS: [&str; 3] = ["Ação Ardilosa", "Foco do Monge", "Correria Instintiva"];
+/// A marca de quem está em fúria: resiste a dano físico.
+const FURIA: &str = "Em fúria";
 /// Com uma destas, o deslocamento é zero.
 const PRENDEM: &[&str] = &["Agarrado", "Contido", INCONSCIENTE, "Paralisado", "Petrificado"];
 /// Quem tem uma destas não consegue se concentrar.
 const INCAPACITAM: [&str; 5] = ["Atordoado", "Incapacitado", INCONSCIENTE, "Paralisado", "Petrificado"];
+/// Somem com um descanso longo.
+const PASSAGEIRAS: [&str; 11] = ["Agarrado", "Amedrontado", "Atordoado", "Caído", "Cego", "Contido", "Enfeitiçado", "Envenenado", "Incapacitado", "Paralisado", "Surdo"];
 const TEXTO_DO_JOGADOR: usize = 12_000;
 
 // ---------- leitura tolerante de JSON ----------
@@ -130,7 +145,13 @@ pub enum AcaoPersonagem {
     Recurso { nome: String, gasto: u32 },
     Condicao { nome: String },
     DadoDeVida,
+    /// O jogador testa uma vez fora da luta; na luta, rola sozinho no começo da vez.
     Morte,
+    /// O mestre deixa quem caiu fora da luta testar de novo.
+    LiberarMorte,
+    /// Um poder que cura ou protege. `em` é o personagem que recebe; `quanto`, os pontos gastos.
+    Poder { nome: String, #[serde(default)] em: Option<Id>, #[serde(default)] quanto: i32 },
+    Recuperar(Volta),
     Iniciativa { #[serde(default)] modo: Modo },
     Concentracao { #[serde(default)] modo: Modo },
     Inventario { texto: String },
@@ -193,7 +214,7 @@ pub enum AcaoCombate {
     /// Rola por quem não tem jogador. Com `todos`, também por quem demorou a rolar.
     RolarInimigos { #[serde(default)] todos: bool },
     Comecar,
-    Proximo,
+    Proximo { #[serde(default)] vez: Option<Id> },
     Vez { id: Id },
     Ordem { id: Id, passo: i32 },
     Dano { id: Id, n: i32, #[serde(default)] critico: bool },
@@ -287,6 +308,16 @@ pub struct Combate {
     pub golpes: u32,
     /// Já usou a ação deste turno tentando abrir algo trancado.
     pub tentou: bool,
+    /// Já usou o Surto de Ação neste turno.
+    pub surto: bool,
+    /// Quem já usou a reação. Cada um ganha outra quando a própria vez começa.
+    pub reagiram: Vec<Id>,
+    /// Quem se esquiva até a própria vez voltar.
+    pub esquivam: Vec<Id>,
+    /// O último golpe deste turno que acertou, e se foi crítico: é nele que entra o Ataque Furtivo.
+    pub acertou: Option<(Id, bool)>,
+    /// O dano extra de uma vez por turno já saiu.
+    pub furtivo: bool,
     /// Personagens que já gastaram um espaço de magia neste turno.
     pub gastaram: Vec<Id>,
     /// Abre a rodada 1 assim que todos tiverem iniciativa.
@@ -310,6 +341,9 @@ impl Combate {
         (self.vez, self.andou, self.corridas, self.sem_limite, self.tentou) = (id, 0.0, 0, false, false);
         self.gastaram.clear();
         (self.acao, self.bonus, self.golpes) = (String::new(), String::new(), 0);
+        (self.surto, self.acertou, self.furtivo) = (false, None, false);
+        self.reagiram.retain(|x| *x != id);
+        self.esquivam.retain(|x| *x != id);
     }
     fn personagem_da_vez(&self) -> Option<Id> {
         (self.rodada > 0).then(|| self.participantes.iter().find(|p| p.id == self.vez)?.personagem).flatten()
@@ -327,6 +361,7 @@ pub struct Nucleo {
     docs: BTreeMap<String, BTreeMap<Id, Value>>,
     /// O que mudou desde a última gravação.
     mudados: BTreeSet<(String, Id)>,
+    historico: desfazer::Historico,
     /// Sem o mestre na mesa, ninguém explora a névoa: é o navegador dele que refaz a cópia coberta.
     pub sem_mestre: bool,
 }
@@ -355,11 +390,13 @@ impl Nucleo {
     }
     fn por(&mut self, tipo: &str, id: Id, corpo: Value) {
         if self.doc(tipo, id) != Some(&corpo) {
+            self.lembrar(tipo, id);
             self.carregar(tipo, id, corpo);
             self.mudados.insert((tipo.into(), id));
         }
     }
     fn tirar(&mut self, tipo: &str, id: Id) {
+        self.lembrar(tipo, id);
         if self.docs.get_mut(tipo).is_some_and(|m| m.remove(&id).is_some()) {
             self.mudados.insert((tipo.into(), id));
         }
@@ -372,6 +409,9 @@ impl Nucleo {
         }
     }
 
+    pub fn aceita(tipo: &str, id: Id) -> bool {
+        TIPOS.contains(&tipo) && id >= 0
+    }
     /// Grava só os campos enviados: o que um jogador mudou ao mesmo tempo continua lá.
     pub fn gravar(&mut self, tipo: &str, id: Id, campos: Map<String, Value>) -> Result<(), &'static str> {
         if !TIPOS.contains(&tipo) || id < 0 {
@@ -480,10 +520,24 @@ impl Nucleo {
         let nome = texto(&p, "nome").to_string();
         let mestre = quem == Papel::Mestre;
         let mut feito = Feito::default();
+        // Vida, condições e cansaço mudam pelo que acontece na mesa, e não pela mão de quem joga.
+        let proibida = match &acao {
+            AcaoPersonagem::Dano { .. } | AcaoPersonagem::Cura { .. } | AcaoPersonagem::Temporarios { .. } | AcaoPersonagem::Exaustao { .. } | AcaoPersonagem::LiberarMorte => true,
+            AcaoPersonagem::Condicao { nome } => {
+                let dele = nome == FURIA || nome.ends_with(" acesa") || id_em(&p["magias"][nome.as_str()], "de") == Some(id);
+                nome != CONCENTRANDO && !(dele && textos(&p, "condicoes").contains(nome))
+            }
+            AcaoPersonagem::Recurso { nome, gasto } => i64::from(*gasto) < p["gastos"][nome.as_str()].as_i64().unwrap_or(0),
+            _ => false,
+        };
+        if proibida && !mestre {
+            return Err("so_o_mestre_muda");
+        }
         let cansaco = Self::cansaco(&p);
         let bonus = |n: i32| if n + cansaco == 0 { "d20".into() } else { format!("d20{:+}", n + cansaco) };
         match acao {
             AcaoPersonagem::Dano { n, critico } => feito.avisos = self.ferir(id, n.min(9999), critico),
+            AcaoPersonagem::Cura { .. } if Self::morto(&p) => return Err("esta_morto"),
             AcaoPersonagem::Cura { n } => self.curar(id, n.min(9999)),
             AcaoPersonagem::Temporarios { n } => {
                 // Pontos temporários não somam: vale o maior. Zero limpa.
@@ -518,18 +572,32 @@ impl Nucleo {
                 if Self::pv(&p) > 0 || Self::morto(&p) || inteiro(&p, "sucessos") >= 3 {
                     return Err("sem_recurso");
                 }
-                let r = dados::rolar(&bonus(0), Modo::Normal, false, dado).ok_or("dados_invalidos")?;
-                let marcar = |campo: &'static str, n: i32| move |p: &mut Value| p[campo] = (inteiro(p, campo) + n).min(3).into();
-                match r.natural.unwrap_or(0) {
-                    20 => self.curar(id, 1),
-                    _ if r.total >= 10 => self.mudar("personagem", id, marcar("sucessos", 1)),
-                    1 => self.mudar("personagem", id, marcar("falhas", 2)),
-                    _ => self.mudar("personagem", id, marcar("falhas", 1)),
+                if !mestre {
+                    if self.combate().is_some_and(|mut k| k.rodada > 0 && k.do_personagem(id).is_some()) {
+                        return Err("teste_na_vez");
+                    }
+                    if ligado(&p, "testou") {
+                        return Err("espera_o_mestre");
+                    }
+                    self.mudar("personagem", id, |p| p["testou"] = true.into());
                 }
-                feito.rolagem = Some((nome, "Teste contra a morte".into(), r));
+                feito.rolagem = self.testar_morte(id, dado);
             }
+            AcaoPersonagem::LiberarMorte => self.mudar("personagem", id, |p| p["testou"] = false.into()),
+            AcaoPersonagem::Poder { nome, em, quanto } => return self.usar_poder(id, &nome, em, quanto, dado),
+            AcaoPersonagem::Recuperar(volta) => return self.recuperar(id, volta),
             AcaoPersonagem::Iniciativa { modo } => {
-                let r = dados::rolar(&bonus(Self::modificador(&p, "DES")), modo, false, dado).ok_or("dados_invalidos")?;
+                // Vale a primeira: antes de a luta começar, só o mestre manda rolar de novo.
+                if !mestre && self.combate().is_some_and(|mut k| k.rodada == 0 && k.do_personagem(id).is_some_and(|x| x.iniciativa.is_some())) {
+                    return Err("ja_rolou");
+                }
+                let (soma, vantagem) = self.iniciativa_de(&p);
+                let modo = match modo {
+                    Modo::Desvantagem if vantagem => Modo::Normal,
+                    Modo::Normal if vantagem => Modo::Vantagem,
+                    m => m,
+                };
+                let r = dados::rolar(&bonus(soma - cansaco), modo, false, dado).ok_or("dados_invalidos")?;
                 // Depois que a luta começa, só o mestre mexe na ordem.
                 if let Some(mut k) = self.combate().filter(|k| k.rodada == 0) {
                     if let Some(x) = k.do_personagem(id) {
@@ -559,11 +627,11 @@ impl Nucleo {
             AcaoPersonagem::Bolsa { por, tirar, cobre, anunciar } => return self.mexer_na_bolsa(quem, id, por, tirar, cobre, anunciar),
             AcaoPersonagem::Comprar { loja, item, quantos, preco } => return self.comprar(quem, id, loja, item, quantos, preco),
             AcaoPersonagem::Ficha { mut ficha } => {
-                if !mestre && !ligado(&p, "ficha_aberta") {
-                    return Err(SEM_PERMISSAO);
-                }
                 if !ficha.is_object() || ficha.to_string().len() > 60_000 {
                     return Err("pedido_invalido");
+                }
+                if !mestre && !ligado(&p, "editavel") {
+                    ficha = self.so_o_que_e_do_jogo(&p, &ficha)?;
                 }
                 // O jogador não recebe o item especial antes da entrega: a ficha que ele salva vem sem.
                 if !mestre
@@ -598,7 +666,7 @@ impl Nucleo {
     }
 
     fn acordar(&mut self, id: Id) {
-        self.mudar("personagem", id, |p| (p["sucessos"], p["falhas"]) = (0.into(), 0.into()));
+        self.mudar("personagem", id, |p| (p["sucessos"], p["falhas"], p["testou"]) = (0.into(), 0.into(), false.into()));
         self.tirar_condicao(id, INCONSCIENTE);
     }
     fn curar(&mut self, id: Id, n: i32) {
@@ -772,14 +840,19 @@ impl Nucleo {
         }
     }
 
-    pub fn proximo_turno(&mut self, quem: Papel) -> Resposta {
+    /// `vez`: quem a pessoa via na vez. Se já passou, o segundo toque não pula ninguém.
+    pub fn proximo_turno(&mut self, quem: Papel, vez: Option<Id>, dado: Dado) -> Resposta {
         let mut k = self.combate().filter(|k| k.rodada > 0).ok_or("sem_combate")?;
+        if vez.is_some_and(|v| v != k.vez) {
+            return Ok(Feito::default());
+        }
         if let Papel::Jogador(_) = quem {
             self.conferir_dono(quem, k.personagem_da_vez().ok_or(SEM_PERMISSAO)?)?;
         }
         let mut avisos = vec![];
         let atual = k.vez;
         let mut acabaram = vec![];
+        let mut seguravam: Vec<Id> = vec![];
         if let Ok(p) = k.um(atual) {
             p.prazos.iter_mut().for_each(|x| x.rodadas = x.rodadas.saturating_sub(1));
             let nome = self.nome_de(p);
@@ -789,26 +862,32 @@ impl Nucleo {
             }
             p.prazos.retain(|x| x.rodadas > 0);
             if p.personagem.is_none() {
-                p.condicoes.retain(|c| !acabaram.contains(c));
-                p.magias.retain(|c, _| !acabaram.contains(c));
+                for c in &acabaram {
+                    seguravam.extend(p.magias.get(c).filter(|e| e.concentra).and_then(|e| e.de));
+                    Self::acabar_na_criatura(p, c);
+                }
             }
         }
         let personagem = k.personagem_da_vez();
         if !self.passar(&mut k) {
             avisos.push("Ninguém mais pode agir. Encerre o combate.".into());
         }
-        let proximo = k.personagem_da_vez();
         self.guardar_combate(Some(k));
         if let Some(id) = personagem {
-            acabaram.iter().for_each(|c| self.tirar_condicao(id, c));
+            for c in &acabaram {
+                seguravam.extend(self.doc("personagem", id).and_then(|p| Self::quem_segura(p, c)));
+                self.acabar_marca(id, c);
+            }
         }
-        if let Some(p) = proximo.and_then(|id| self.doc("personagem", id))
-            && Self::pv(p) == 0
-            && inteiro(p, "sucessos") < 3
-        {
-            avisos.push(format!("{} está a 0 PV: teste contra a morte", texto(p, "nome")));
+        // A magia acabou em todos: quem se concentrava nela não se concentra mais.
+        for de in seguravam {
+            if !self.ainda_segura(de) {
+                self.tirar_condicao(de, CONCENTRANDO);
+            }
         }
-        Ok(Feito { avisos, ..Default::default() })
+        let mut feito = Feito { avisos, ..Default::default() };
+        self.comeca_a_vez(&mut feito, dado);
+        Ok(feito)
     }
 
     /// Ações do mestre no combate. `agora` entra no diário quando a luta acaba.
@@ -830,10 +909,11 @@ impl Nucleo {
             self.guardar_combate(Some(k));
             return Ok(feito);
         }
-        if let AcaoCombate::Proximo = acao {
-            return self.proximo_turno(Papel::Mestre);
+        if let AcaoCombate::Proximo { vez } = acao {
+            return self.proximo_turno(Papel::Mestre, vez, dado);
         }
         let mut k = self.combate().ok_or("sem_combate")?;
+        let antes = (k.rodada > 0).then_some(k.vez);
         // Vida e condição de um personagem moram no documento dele, e não na luta.
         let personagem = match &acao {
             AcaoCombate::Dano { id, .. } | AcaoCombate::Cura { id, .. } | AcaoCombate::Temporarios { id, .. } | AcaoCombate::Condicao { id, .. } => k.um(*id)?.personagem,
@@ -857,7 +937,7 @@ impl Nucleo {
             return self.agir(Papel::Mestre, p, acao, dado);
         }
         match acao {
-            AcaoCombate::Montar { .. } | AcaoCombate::Proximo => unreachable!(),
+            AcaoCombate::Montar { .. } | AcaoCombate::Proximo { .. } => unreachable!(),
             AcaoCombate::Incluir { criatura, n } => {
                 self.incluir(&mut k, criatura, n);
                 self.por_no_mapa(&k);
@@ -1012,7 +1092,11 @@ impl Nucleo {
                 return Ok(feito);
             }
         }
+        let abriu = k.rodada > 0 && antes != Some(k.vez);
         self.guardar_combate(Some(k));
+        if abriu {
+            self.comeca_a_vez(&mut feito, dado);
+        }
         Ok(feito)
     }
 
@@ -1101,14 +1185,28 @@ impl Nucleo {
         if let Papel::Jogador(_) = quem {
             self.conferir_dono(quem, k.personagem_da_vez().ok_or(SEM_PERMISSAO)?)?;
         }
-        let vezes = vezes.min(3);
+        let mut vezes = vezes.min(3);
         if vezes > k.corridas {
-            // Com a ação já gasta, correr só pode ter vindo da ação bônus.
-            let onde = if k.acao.is_empty() { &mut k.acao } else { &mut k.bonus };
-            if onde.is_empty() {
-                *onde = CORRER.into();
+            vezes = k.corridas + 1;
+            // Com a ação já gasta, correr só com a ação bônus, e para quem tem um poder que deixa.
+            let da_vez = k.participantes.iter().find(|p| p.id == k.vez).ok_or(INEXISTENTE)?;
+            let agil = da_vez.personagem.and_then(|id| self.doc("personagem", id)).is_none_or(|p| LIGEIROS.iter().any(|x| self.tem_poder(p, x)));
+            let confere = self.confere_regras() && quem != Papel::Mestre;
+            if confere && self.parado(da_vez) {
+                return Err("caido_nao_age");
+            }
+            if k.acao.is_empty() {
+                k.acao = CORRER.into();
+            } else if k.bonus.is_empty() && (agil || !confere) {
+                k.bonus = CORRER.into();
+            } else if confere {
+                return Err("sem_acao");
             }
         } else if vezes < k.corridas {
+            let sem = Combate { corridas: vezes, ..k.clone() };
+            if quem != Papel::Mestre && k.andou > self.limite(&sem) + 0.1 {
+                return Err("ja_andou");
+            }
             let onde = if k.bonus == CORRER { &mut k.bonus } else { &mut k.acao };
             if onde == CORRER {
                 onde.clear();
@@ -1260,7 +1358,7 @@ impl Nucleo {
         let mut v = json!({ "id": id, "mini": self.rosto(p), "arte": self.arte(id_em(p, "retrato")), "nivel": self.nivel(p), "xp": self.xp(p) });
         for campo in [
             "nome", "epiteto", "ganho", "cor", "ficha", "ferimento", "temporarios", "dados_gastos", "gastos", "condicoes",
-            "inventario", "dinheiro", "achado", "anotacoes", "sucessos", "falhas", "ficha_aberta",
+            "inventario", "dinheiro", "achado", "anotacoes", "sucessos", "falhas", "editavel", "testou",
             "curtos", "exaustao", "fome", "concentra", "conjurou", "magias", "subida", "escolhas",
         ] {
             v[campo] = p[campo].clone();
@@ -1371,6 +1469,9 @@ impl Nucleo {
                     v["personagem"] = id.into();
                     v["alvo"] = p.id.into();
                     v["meu"] = meu(p).into();
+                    if meu(p) {
+                        v["reagiu"] = k.reagiram.contains(&p.id).into();
+                    }
                     v["ativo"] = ativo.into();
                     v["caido"] = Self::morto(x).into();
                     return v;
@@ -1385,7 +1486,10 @@ impl Nucleo {
         json!({ "rodada": rodada, "lista": ordem, "minha_vez": minha_vez, "andou": if minha_vez { json!(k.andou) } else { Value::Null },
             "limite": if minha_vez && !k.sem_limite && self.config("movimento") != "livre" { json!(self.limite(k)) } else { Value::Null },
             "corridas": if minha_vez { k.corridas } else { 0 }, "acao": if minha_vez { k.acao.as_str() } else { "" },
-            "bonus": if minha_vez { k.bonus.as_str() } else { "" }, "golpes": if minha_vez { k.golpes } else { 0 } })
+            "bonus": if minha_vez { k.bonus.as_str() } else { "" }, "golpes": if minha_vez { k.golpes } else { 0 },
+            "vez": if minha_vez { json!(k.vez) } else { Value::Null }, "surto": minha_vez && k.surto,
+            "ataques": k.participantes.iter().find(|p| minha_vez && p.id == k.vez).map_or(0, |p| self.golpes_por_acao(p)),
+            "furtivo": k.acertou.filter(|_| minha_vez && !k.furtivo).map(|x| x.0) })
     }
     fn visao_biblioteca(&self, nome: &str) -> Value {
         let mut v = vec![];

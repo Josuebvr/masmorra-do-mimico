@@ -107,6 +107,7 @@ const ICONES = {
   semOlho: "m3.300 2 18.700 18.700-1.300 1.300-3.500-3.500A11 11 0 0 1 12 19c-5 0-9-4-10-7a12 12 0 0 1 4-5.200L2 3.300zM7.400 8.200A10 10 0 0 0 4.200 12c1.100 2.300 4.100 5 7.800 5a8 8 0 0 0 3.700-.9l-1.600-1.600a3 3 0 0 1-4.600-4.600zM12 5c5 0 9 4 10 7a11 11 0 0 1-2.700 3.900l-1.400-1.400c.9-.8 1.500-1.700 1.900-2.500C18.700 9.700 15.700 7 12 7l-1.600.2L8.800 5.500A10 10 0 0 1 12 5",
   lixo: "M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z",
   mais: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z",
+  voltar: "M9 4v4h5a6 6 0 0 1 0 12H7v-2h7a4 4 0 0 0 0-8H9v4L3 9z",
   enviar: "M3 20.500 21 12 3 3.500 3 10l12 2-12 2z",
   casa: "M12 3 2 11h3v9h6v-6h2v6h6v-9h3z",
   mover: "m5 3 14 8-6 1.500L10 19z",
@@ -136,10 +137,14 @@ export function botao(texto, onclick, extra = {}) {
 
 /* ---------- Avisos e diálogos ---------- */
 
-export function avisar(texto, ms = 3600) {
+/** `acao`, [rótulo, o que fazer], põe um botão no aviso. */
+export function avisar(texto, ms = 3600, acao = null) {
   let caixa = $("#avisos");
   if (!caixa) document.body.append((caixa = h("div", { id: "avisos", role: "status", "aria-live": "polite", popover: "manual" })));
-  const el = h("div", { classe: "aviso-item" }, texto);
+  // O mesmo aviso não se empilha, e cabem só três de uma vez.
+  for (const x of [...caixa.children]) if (x.dataset.texto === texto) x.remove();
+  while (caixa.children.length > 2) caixa.firstChild.remove();
+  const el = h("div", { classe: "aviso-item", "data-texto": texto }, texto, acao && botao(acao[0], () => { el.remove(); acao[1](); }, { classe: "pequeno" }));
   caixa.append(el);
   // Reabre para ficar por cima de um diálogo aberto.
   if (caixa.matches(":popover-open")) caixa.hidePopover();
@@ -150,20 +155,32 @@ export function avisar(texto, ms = 3600) {
   }, ms);
 }
 
-/** Abre um diálogo. `conteudo(fechar)` devolve os elementos. Resolve com o valor dado a `fechar`. */
-export function dialogo(titulo, conteudo, { classe = "" } = {}) {
+/** Abre um diálogo. `conteudo(fechar)` devolve os elementos. Resolve com o valor dado a `fechar`.
+    `segurar()` devolve o que se perde ao sair pelo X ou pelo Esc; nesse caso, pergunta antes. */
+export function dialogo(titulo, conteudo, { classe = "", segurar } = {}) {
   return new Promise((resolver) => {
     let valor;
     const fechar = (v) => { valor = v; d.close(); };
     const d = h("dialog", { classe: "dialogo " + classe, "aria-label": titulo });
-    d.append(h("header", { classe: "dialogo-topo" }, h("h2", null, titulo), botaoIcone("fechar", "Fechar", () => fechar())));
-    const corpo = h("div", { classe: "dialogo-corpo" });
+    d.append(h("header", { classe: "dialogo-topo" }, h("h2", null, titulo), botaoIcone("fechar", "Fechar", () => sair())));
+    const sair = async () => { const perde = segurar?.(); if (!perde || await confirmar("Sair sem terminar?", perde, "Sair")) fechar(); };
+    if (segurar) d.addEventListener("cancel", (e) => { if (e.target === d) { e.preventDefault(); sair(); } });
+    // O navegador só deixa segurar o primeiro Esc; este pega todos.
+    if (segurar) d.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); sair(); } });
+    const corpo = h("div", { classe: "dialogo-corpo", tabindex: -1 });
     por(corpo, [conteudo(fechar)]);
     d.append(corpo);
     d.addEventListener("close", () => { d.remove(); resolver(valor); });
     document.body.append(d);
     d.showModal();
+    // Direto no que se preenche. No celular, não: o teclado taparia o resto.
+    if (!d.querySelector("[autofocus]")) ((matchMedia("(pointer: fine)").matches && corpo.querySelector("input:not([type=checkbox], [type=radio], [type=range], [type=color], [readonly], [disabled]), textarea:not([readonly])")) || corpo).focus({ preventScroll: true });
   });
+}
+/** Os testes contra a morte: três bolinhas de sucesso e três de falha. */
+export function marcasMorte([sucessos, falhas]) {
+  const tres = (n, c) => [0, 1, 2].map((i) => h("i", { classe: c + (i < n ? " cheio" : "") }));
+  return h("span", { classe: "morte", title: `${sucessos} sucessos e ${falhas} falhas` }, tres(sucessos, "sim"), tres(falhas, "nao"));
 }
 /** A assinatura de quem fez o site. */
 export const obra = () => h("a", { classe: "obra", href: "https://josuebvr.github.io/opificio/", target: "_blank", rel: "noopener", title: "Uma obra do Opifício" }, h("img", { src: "/assets/op0011-linha.svg", width: 85, height: 20, alt: "Op. 0011, uma obra do Opifício" }));
